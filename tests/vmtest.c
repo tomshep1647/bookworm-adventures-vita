@@ -12,11 +12,6 @@ static int stub_index(VM *L, Value *a, int n) {
 }
 static int stub_call(VM *L, Value *a, int n) { (void)a; (void)n; return vm_ret(L, newstub(L)); }
 static int stub_noop(VM *L, Value *a, int n) { (void)L; (void)a; (void)n; return 0; }
-static int stub_getclass(VM *L, Value *a, int n) {
-    (void)n; Value cur = table_get(L->globals, a[0]);   /* class tables live in globals under their name? keep separate */
-    (void)cur;
-    Value s = newstub(L); return vm_ret(L, s);
-}
 static int rd(const char *path, uint8_t **buf, size_t *len) {
     FILE *f = fopen(path, "rb"); if (!f) return 0;
     fseek(f, 0, SEEK_END); *len = (size_t)ftell(f); fseek(f, 0, SEEK_SET);
@@ -26,13 +21,16 @@ typedef struct { char msg[200]; int n; } Err;
 int main(int argc, char **argv) {
     if (argc < 3) { fprintf(stderr, "usage: vmtest <extracted_root> <filelist>\n"); return 2; }
     vm_script_root = argv[1];
-    vm_searchpath[0] = ""; vm_searchpath[1] = "scripts/"; vm_searchpath[2] = "scripts/common/"; vm_searchpath[3] = NULL;
+    /* script directories, so getclass() can load a base class that sorts after its subclass */
+    static const char *sp[] = {"", "scripts/", "scripts/common/", "scripts/effects/", "scripts/treasures/",
+        "scripts/creatures/", "scripts/MiniGames/", "scripts/attacks/", "scripts/defenses/", "scripts/items/",
+        "scripts/tiles/", "scripts/arenas/", "scripts/books/", "scripts/packs/", NULL};
+    for (int i = 0; sp[i] || (vm_searchpath[i] = NULL, 0); i++) vm_searchpath[i] = sp[i];
     VM *L = vm_new(); vm_openlibs(L);
     stubmeta = vm_newtable();
     table_sets(L, stubmeta, "__index", vcf(stub_index)); table_sets(L, stubmeta, "__call", vcf(stub_call));
     Table *gm = vm_newtable(); table_sets(L, gm, "__index", vcf(stub_index)); L->globals->meta = gm;
-    vm_register(L, "getclass", stub_getclass); vm_register(L, "RegisterLinkedClass", stub_noop);
-    vm_register(L, "setprot", stub_noop);
+    vm_register(L, "RegisterLinkedClass", stub_noop);   /* real one comes from ClassLink.lua once loaded */
     FILE *lf = fopen(argv[2], "r"); char line[1024]; int total = 0, loaded = 0, ran = 0, failed = 0;
     Err errs[200]; int nerr = 0;
     while (fgets(line, sizeof line, lf)) {

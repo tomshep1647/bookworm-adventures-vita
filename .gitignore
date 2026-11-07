@@ -6,3 +6,4 @@ build/
 *.o
 *.elf
 *.self
+__pycache__/

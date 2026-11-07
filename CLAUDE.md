@@ -23,14 +23,15 @@ and reports results and logs back.
 ```
 input/            the owner's main.pak (git-ignored)
 build/            extracted files and build output (git-ignored)
-src/vm/           lvm.c / lvm.h - interpreter for the game's Lua bytecode (portable C99)
+src/vm/           lvm.c / lvm.h - interpreter for the game's Lua bytecode (portable C99); lcompile.c - loadstring subset
 tests/            vmtest.c (load all scripts + run main chunks against stubs), vmcall.c (call real script functions)
 tools/            unpak.py (pak extractor), luac50.py (bytecode parser module), dis.py (disassembler)
 docs/opcodes.md   bytecode format and full opcode table
+docs/natives.md   library semantics and the evidence for them (0-based dialect)
 scripts/          run_vmtest.sh
 ```
 Commands: `make extract` (needs `input/main.pak`), `make` (build), `make test`.
-Disassemble a script: `python3 tools/dis.py build/extracted/scripts/BattleEngine.luc`.
+Disassemble a script: `python3 tools/dis.py build/extracted/scripts/BattleEngine.luc` (`-f NAME` or `-f LINE` for one function).
 
 ## What the pak contains (5,157 files)
 Extracted with `tools/unpak.py`. Paths use backslashes and mixed case (the game was written for Windows), so lookups must be
@@ -57,22 +58,26 @@ LuaPlus-style **Lua 5.0** dialect. Summary:
 - Instruction word: OP bits 0-5, C 6-14, B 15-23, A 24-31; Bx = bits 6-23; sBx = Bx - 131071; operand value >= 250 means constant.
 - Standard 5.0 ops, with numbering shifted by +2 from JMP onwards, plus PopCap extensions. The extensions only occur in
   functions where register 0 is `self` (class methods): 41 SETMEMBER, 42 GETMEMBER, 43 SELF_R0 (followed by 44 CALL_S / 45
-  TAILCALL_S), 46 INTCAST; and 36/37/38/40 are constant-operand forms of GETTABLE/GETGLOBAL/SETTABLE.
-- Vararg functions get an `arg` table in the register after the fixed params (as in 5.0).
+  TAILCALL_S), 46 INTCAST; 37/38/40 are constant-operand forms of GETGLOBAL/SETTABLE, and 36 is GETTABLE with a constant key
+  that also moves a staged first argument for static calls `T.f(x, ...)` (see docs/opcodes.md).
+- Vararg functions get an `arg` table in the register after the fixed params, 0-based (`arg[0]`, `arg.n`).
 - **Open question, TODO(verify):** op 43/44 on a name that is really a global (e.g. `setmetatable`). The VM looks it up on `self`,
   falls back to the global and drops the implicit self argument (marker `T_NOSELF`). Everything that has run so far is
   consistent with this, but method bodies are mostly unexercised.
 
 ## VM status (src/vm)
-- All 621 scripts load. 618 main chunks run against stubbed engine objects. The 3 failures (`packs/BossList*`) need the native
-  `table.contains`.
+- **The dialect is 0-based** (constructors, `#t`, `t[#t] = v`, varargs `arg[0]`, `unpack`, `pairs` order, and PopCap's
+  `string.sub(s, start0, length)` / `byte` / `find`). Evidence and every native's semantics: `docs/natives.md`. Keep it in
+  mind for anything the engine hands to Lua.
+- All 621 scripts load and all 621 main chunks run against stubbed engine objects (`tests/vmtest.c`).
+  `tests/vmcall.c` calls real script functions with hand-derived expected results (69 checks); `make test` fails on any
+  load/run error or failed check.
+- Natives done: base subset incl. real `require`/`_LOADED`, `loadstring` (subset compiler, `lcompile.c`), `getclass`,
+  `setprot` (no-op), `collectgarbage`, `debug.getinfo`; `string` (+ `find` with Lua 5.0 patterns, `tonum`, `addslashes`);
+  `table` (+ `contains`, `rawcontains`, `removeidx`); `math`; `bit`; `io.open/close` and file `lines/read/write/close`.
+- PopCap opcodes 36 (static call) and 41 (SETMEMBER) have non-obvious semantics; see `docs/opcodes.md`. Both are
+  TODO(verify) against the engine, but the class/constructor paths in vmcall depend on them and pass.
 - **No garbage collector yet** (objects are never freed). Must be added before running on the Vita (512 MB total RAM).
-- Missing natives, in rough priority (discover exact semantics from call sites; `grep`/`dis.py` them):
-  `table.contains`, `table.removeidx`, `table.rawcontains`; `string.find` (Lua patterns, ~34 uses), `string.tonum`,
-  `string.addslashes`; `loadstring`, `collectgarbage`, `setprot`, `getclass`; `io.open/close`.
-  `require` is currently an alias of `dofile`.
-- Done: base library subset, `string` (len, sub, byte, char, upper, lower, rep, format), `table` (getn, setn, insert, remove,
-  foreach, foreachi, sort), `math`, metatables (`__index`, `__newindex`, `__call`), upvalues, varargs, generic and numeric `for`.
 - The loader needs a search path: scripts call `dofile("ClassLink.lua")` and `dofile("scripts/MiniGames/X.lua")`; the files are
   `.luc`. See `vm_searchpath` in lvm.c.
 

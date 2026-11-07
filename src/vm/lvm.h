@@ -27,10 +27,10 @@ typedef struct Value {
 struct Str { Str *next; uint32_t hash; int len; char s[1]; };
 
 typedef struct { Value k, v; } Node;
-struct Table { Node *node; int cap, used; Table *meta; };
+struct Table { Value *arr; int asize; Node *node; int cap, used; Table *meta; };   /* arr: keys 0..asize-1 */
 
 struct Proto {
-    Str *src; int nups, np, is_vararg, maxstack;
+    Str *src; int linedefined, nups, np, is_vararg, maxstack;
     int nk; Value *k;
     int nproto; Proto **p;
     int ncode; uint32_t *code;
@@ -49,6 +49,7 @@ typedef struct { Proto *p; const uint32_t *pc; Value *limit; } Frame;
 struct VM {
     Value *stack, *top;
     Table *globals;
+    Table *registry;          /* objects referenced from C (e.g. the file metatable) */
     UpVal *openup;
     jmp_buf *errjmp;
     char errmsg[1024];
@@ -81,6 +82,9 @@ int table_next(Table *t, Value key, Value *ok, Value *ov);
 void vm_error(VM *L, const char *fmt, ...);
 Proto *vm_load(VM *L, const uint8_t *data, size_t len);
 Closure *vm_closure(Proto *p);
+Proto *vm_newproto(void);
+/* compile the Lua subset used by loadstring (see lcompile.c); NULL + message in err on failure */
+Proto *vm_compile(VM *L, const char *src, size_t len, const char *chunkname, char *err, size_t errsz);
 /* call value f with nargs args already placed at f+1..; results copied to f[0..]; returns count */
 int vm_call(VM *L, Value *f, int nargs);
 /* protected call; returns result count or -1 on error (message in L->errmsg) */
@@ -92,6 +96,13 @@ const char *vm_typename(VType t);
 const char *vm_tostr(VM *L, Value v, char *buf, size_t bufsz);
 int vm_loadfile_hook(VM *L, const char *path, Value *out_fn); /* provided by host (optional) */
 extern const char *vm_script_root;
-extern const char *vm_searchpath[8];
+#define VM_MAXSEARCH 32
+extern const char *vm_searchpath[VM_MAXSEARCH];   /* NULL-terminated prefixes for dofile/require/getclass */
+extern const char *vm_write_root;                  /* base for io.open writes; NULL = vm_script_root */
+
+/* garbage collector */
+void vm_gc_collect(VM *L);
+size_t vm_gc_bytes(void);
+int vm_gc_setparam(int stepmul, int value);
 
 #endif

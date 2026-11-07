@@ -2,14 +2,15 @@
 CC     ?= gcc
 CFLAGS ?= -O2 -Wall -Wextra
 B      := build
+VMSRC  := src/vm/lvm.c src/vm/lcompile.c
 
 .PHONY: all extract test clean
 all: $(B)/vmtest $(B)/vmcall
 
-$(B)/vmtest: src/vm/lvm.c src/vm/lvm.h tests/vmtest.c | $(B)
-	$(CC) $(CFLAGS) -std=c99 -Isrc/vm src/vm/lvm.c tests/vmtest.c -o $@ -lm
-$(B)/vmcall: src/vm/lvm.c src/vm/lvm.h tests/vmcall.c | $(B)
-	$(CC) $(CFLAGS) -std=gnu99 -Isrc/vm src/vm/lvm.c tests/vmcall.c -o $@ -lm
+$(B)/vmtest: $(VMSRC) src/vm/lvm.h tests/vmtest.c | $(B)
+	$(CC) $(CFLAGS) -std=c99 -Isrc/vm $(VMSRC) tests/vmtest.c -o $@ -lm
+$(B)/vmcall: $(VMSRC) src/vm/lvm.h tests/vmcall.c | $(B)
+	$(CC) $(CFLAGS) -std=gnu99 -Isrc/vm $(VMSRC) tests/vmcall.c -o $@ -lm
 $(B):
 	mkdir -p $(B)
 

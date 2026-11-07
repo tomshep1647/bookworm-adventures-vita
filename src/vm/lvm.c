@@ -6,6 +6,7 @@
 #include <string.h>
 #include <math.h>
 #include <stdarg.h>
+#include <ctype.h>
 #if !defined(__vita__) && !defined(_WIN32)
 #include <dirent.h>
 #include <strings.h>
@@ -34,7 +35,15 @@ Str *vm_str(const char *s, size_t len) {
 }
 Str *vm_cstr(const char *s) { return vm_str(s, strlen(s)); }
 
+/* allocation accounting for the GC (bytes; may be negative when memory is released) */
+static long gc_debt;
+static void gc_account(long bytes) { gc_debt += bytes; }
+
 /* ----------------------------------------------------------------- tables */
+/* The game's Lua dialect is 0-based (constructors, varargs, #t, t[#t] = v appends; see docs/natives.md),
+ * so a table has an array part for the integer keys 0..asize-1, kept in order for pairs()/next(), and an
+ * open-addressing hash part for everything else. Invariant: the hash never holds an integer key in
+ * [0, asize] (a key equal to asize grows the array instead), which keeps table_len() trivial. */
 Table *vm_newtable(void) { return (Table *)calloc(1, sizeof(Table)); }
 
 static uint32_t hashval(Value k) {
@@ -54,6 +63,14 @@ static int keyeq(Value a, Value b) {
     default: return a.v.u == b.v.u;
     }
 }
+/* integer index of a key, or -1 */
+static int intkey(Value k) {
+    if (k.t != T_NUM) return -1;
+    double d = k.v.n;
+    if (d < 0 || d >= 2147483647.0) return -1;
+    int i = (int)d;
+    return (double)i == d ? i : -1;
+}
 static Node *tfind(Table *t, Value k) {
     if (!t->cap) return NULL;
     uint32_t m = (uint32_t)t->cap - 1, i = hashval(k) & m;
@@ -64,7 +81,11 @@ static Node *tfind(Table *t, Value k) {
         i = (i + 1) & m;
     }
 }
-Value table_get(Table *t, Value k) { Node *n = tfind(t, k); return n ? n->v : NILV; }
+Value table_get(Table *t, Value k) {
+    int i = intkey(k);
+    if (i >= 0 && i < t->asize) return t->arr[i];
+    Node *n = tfind(t, k); return n ? n->v : NILV;
+}
 Value table_gets(Table *t, const char *k) { return table_get(t, vstr(vm_cstr(k))); }
 
 static void trehash(Table *t) {
@@ -80,31 +101,75 @@ static void trehash(Table *t) {
             t->node[j] = old[i]; t->used++;
         }
     }
+    gc_account((long)nc * (long)sizeof(Node) - (long)oc * (long)sizeof(Node));
     free(old);
 }
-void table_set(VM *L, Table *t, Value k, Value v) {
-    if (k.t == T_NIL) vm_error(L, "table index is nil");
-    if (k.t == T_NUM && k.v.n != k.v.n) vm_error(L, "table index is NaN");
+static void hset(VM *L, Table *t, Value k, Value v) {
     Node *n = tfind(t, k);
     if (n) { n->v = v; return; }
     if (v.t == T_NIL) return;
+    (void)L;
     if ((t->used + 1) * 4 > t->cap * 3) trehash(t);
     uint32_t m = (uint32_t)t->cap - 1, i = hashval(k) & m;
     while (t->node[i].k.t != T_NIL) i = (i + 1) & m;
     t->node[i].k = k; t->node[i].v = v; t->used++;
 }
-void table_sets(VM *L, Table *t, const char *k, Value v) { table_set(L, t, vstr(vm_cstr(k)), v); }
-int table_len(Table *t) {
-    Value nf = table_gets(t, "n");
-    if (nf.t == T_NUM) return (int)nf.v.n;
-    int n = 0; while (table_get(t, vnum(n + 1)).t != T_NIL) n++;
-    return n;
+/* grow the array part so that index `need` fits, moving hash entries that now belong in it */
+static void agrow(Table *t, int need) {
+    int na = t->asize ? t->asize : 4;
+    while (na <= need) na *= 2;
+    Value *a = (Value *)realloc(t->arr, (size_t)na * sizeof(Value));
+    for (int i = t->asize; i < na; i++) a[i] = NILV;
+    gc_account((long)(na - t->asize) * (long)sizeof(Value));
+    int old = t->asize; t->arr = a; t->asize = na;
+    if (t->used) {
+        for (int i = 0; i < t->cap; i++) {
+            Node *n = &t->node[i]; int ik;
+            if (n->v.t != T_NIL && (ik = intkey(n->k)) >= old && ik < na) { a[ik] = n->v; n->v = NILV; }
+        }
+    }
+    /* keep the invariant: the key equal to asize must not stay in the hash */
+    while (t->asize > 0 && t->used) {
+        Node *n = tfind(t, vnum(t->asize));
+        if (!n || n->v.t == T_NIL) break;
+        agrow(t, t->asize);
+    }
 }
+void table_set(VM *L, Table *t, Value k, Value v) {
+    if (k.t == T_NIL) vm_error(L, "table index is nil");
+    if (k.t == T_NUM && k.v.n != k.v.n) vm_error(L, "table index is NaN");
+    int i = intkey(k);
+    if (i >= 0) {
+        if (i < t->asize) { t->arr[i] = v; return; }
+        if (i == t->asize && v.t != T_NIL) { agrow(t, i); t->arr[i] = v; return; }
+    }
+    hset(L, t, k, v);
+}
+void table_sets(VM *L, Table *t, const char *k, Value v) { table_set(L, t, vstr(vm_cstr(k)), v); }
+/* element count for the 0-based dialect: an explicit numeric "n" field wins (5.0's getn convention, used by
+ * vararg tables); otherwise a border j with t[j-1] ~= nil and t[j] == nil, found by binary search. */
+int table_len(Table *t) {
+    Value nf = table_get(t, vstr(vm_cstr("n")));
+    if (nf.t == T_NUM) return (int)nf.v.n;
+    int n = t->asize;
+    if (n == 0 || t->arr[0].t == T_NIL) return 0;
+    if (t->arr[n - 1].t != T_NIL) return n;          /* t[asize] is never in the hash (invariant) */
+    int lo = 0, hi = n - 1;                          /* arr[lo] set, arr[hi] nil */
+    while (hi - lo > 1) { int m = (lo + hi) / 2; if (t->arr[m].t == T_NIL) hi = m; else lo = m; }
+    return hi;
+}
+/* traversal: array part in index order, then the hash part */
 int table_next(Table *t, Value key, Value *ok, Value *ov) {
-    int i = 0;
-    if (key.t != T_NIL) { Node *n = tfind(t, key); if (!n) return -1; i = (int)(n - t->node) + 1; }
-    for (; i < t->cap; i++)
-        if (t->node[i].k.t != T_NIL && t->node[i].v.t != T_NIL) { *ok = t->node[i].k; *ov = t->node[i].v; return 1; }
+    int i = 0, h = 0;
+    if (key.t != T_NIL) {
+        int ik = intkey(key);
+        if (ik >= 0 && ik < t->asize) i = ik + 1;
+        else { Node *n = tfind(t, key); if (!n) return -1; i = t->asize; h = (int)(n - t->node) + 1; }
+    }
+    for (; i < t->asize; i++)
+        if (t->arr[i].t != T_NIL) { *ok = vnum(i); *ov = t->arr[i]; return 1; }
+    for (; h < t->cap; h++)
+        if (t->node[h].k.t != T_NIL && t->node[h].v.t != T_NIL) { *ok = t->node[h].k; *ov = t->node[h].v; return 1; }
     return 0;
 }
 
@@ -123,9 +188,18 @@ const char *vm_tostr(VM *L, Value v, char *buf, size_t sz) {
     default: snprintf(buf, sz, "%s: %p", vm_typename(v.t), v.v.u); return buf;
     }
 }
+/* string -> number as Lua 5.0's luaO_str2d: decimal or 0x hex, surrounding whitespace allowed */
+static int str2d(const char *s, double *out) {
+    char *e; double d = strtod(s, &e);
+    if (e == s) return 0;
+    if (*e == 'x' || *e == 'X') d = (double)strtoul(s, &e, 16);
+    while (isspace((unsigned char)*e)) e++;
+    if (*e != 0) return 0;
+    *out = d; return 1;
+}
 static int tonum(Value v, double *out) {
     if (v.t == T_NUM) { *out = v.v.n; return 1; }
-    if (v.t == T_STR) { char *e; double d = strtod(v.v.s->s, &e); if (e != v.v.s->s && *e == 0) { *out = d; return 1; } }
+    if (v.t == T_STR) return str2d(v.v.s->s, out);
     return 0;
 }
 
@@ -154,8 +228,8 @@ static Str *rs(Rd *r) {
     Str *s = vm_str((const char *)r->d + r->p, n - 1); r->p += n; return s;
 }
 static Proto *rfunc(Rd *r, Str *parent) {
-    Proto *p = (Proto *)calloc(1, sizeof(Proto));
-    p->src = rs(r); if (!p->src) p->src = parent; ri(r); ri(r);
+    Proto *p = vm_newproto();
+    p->src = rs(r); if (!p->src) p->src = parent; p->linedefined = ri(r); ri(r);
     p->nups = rb(r); p->np = rb(r); p->is_vararg = rb(r); p->maxstack = rb(r);
     int n = ri(r); p->nline = n; p->line = (int *)malloc((size_t)(n + 1) * sizeof(int));
     for (int i = 0; i < n; i++) p->line[i] = ri(r);
@@ -186,6 +260,11 @@ Proto *vm_load(VM *L, const uint8_t *data, size_t len) {
     r.p = 23;
     return rfunc(&r, NULL);
 }
+Proto *vm_newproto(void) { return (Proto *)calloc(1, sizeof(Proto)); }
+/* GC placeholders (the collector is added in the next step) */
+void vm_gc_collect(VM *L) { (void)L; }
+size_t vm_gc_bytes(void) { return 0; }
+int vm_gc_setparam(int stepmul, int value) { static int prm[2] = {200, 200}; int o = prm[stepmul != 0]; if (value > 0) prm[stepmul != 0] = value; return o; }
 Closure *vm_closure(Proto *p) {
     Closure *c = (Closure *)calloc(1, sizeof(Closure));
     c->p = p; c->nup = p->nups; c->up = (UpVal **)calloc((size_t)p->nups + 1, sizeof(UpVal *));
@@ -260,6 +339,20 @@ static void vm_setindex(VM *L, Value obj, Value key, Value val) {
     }
 }
 
+/* SETMEMBER target. A bare name assigned inside a method is a field of self (537 names in the scripts) or a
+ * global (10 names: gApp, gCApp, gBattleEngine, CHEATED, ...). The original engine's rule is unknown and
+ * cannot be "self has a live value" alone: 60 members (mEnemyPtr, mWinner, ...) are initialised to nil
+ * before their first bare assignment, and gApp/gCApp are "declared" as nil globals. So: a live value on
+ * self wins, then a live global, then PopCap's naming convention (m + uppercase = member). This matches
+ * every SETMEMBER name in the 621 scripts. TODO(verify) against the engine. */
+static int member_is_self(VM *L, Value self, Value key) {
+    if (self.t != T_TABLE || key.t != T_STR) return 0;
+    if (vm_index(L, self, key).t != T_NIL) return 1;
+    if (table_get(L->globals, key).t != T_NIL) return 0;
+    const char *s = key.v.s->s;
+    return s[0] == 'm' && s[1] >= 'A' && s[1] <= 'Z';
+}
+
 static int rawequal(Value a, Value b) { return keyeq(a, b); }
 static int isfalse(Value v) { return v.t == T_NIL || (v.t == T_BOOL && !v.v.b); }
 
@@ -323,7 +416,7 @@ static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
     if (p->is_vararg) {
         Table *arg = vm_newtable();
         int extra = nargs > p->np ? nargs - p->np : 0;
-        for (i = 0; i < extra; i++) table_set(L, arg, vnum(i + 1), base[p->np + i]);
+        for (i = 0; i < extra; i++) table_set(L, arg, vnum(i), base[p->np + i]);     /* 0-based: arg[0] */
         table_sets(L, arg, "n", vnum(extra));
         for (i = nargs; i < p->np; i++) base[i] = NILV;
         base[p->np] = vtab(arg);
@@ -342,7 +435,18 @@ static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
         case 4: *ra = *cl->up[GB(ins)]->v; break;                            /* GETUPVAL */
         case 5: case 37: *ra = vm_index(L, vtab(L->globals), k[GBX(ins)]); break;    /* GETGLOBAL */
         case 6: { Value key = *RKC(ins); *ra = vm_index(L, base[GB(ins)], key); break; } /* GETTABLE */
-        case 36: { Value key = *RKC(ins); *ra = vm_index(L, base[GB(ins)], key); break; } /* GETTABLE_K */
+        case 36: {                                                            /* GETTABLE_K / static call */
+            /* Always emitted just before a call to R(A), right after a MOVE that staged the first argument.
+             * When that MOVE targeted A+2 (3255 of 3341 sites: `T.f(x, ...)`), the compiler reserved A..A+1
+             * as for SELF and this op moves the staged argument down into A+1. When it targeted A+1
+             * (`X.base.F(self, ...)`, the other 86) the argument is already in place. Derived from the
+             * callees' use of their first parameter; see docs/opcodes.md. TODO(verify) against the engine. */
+            Value key = *RKC(ins);
+            int pre = (pc - 2 >= p->code) ? (int)pc[-2] : -1;
+            *ra = vm_index(L, base[GB(ins)], key);
+            if (pre != -1 && (pre & 63) == 0 && GA((uint32_t)pre) == GA(ins) + 2) ra[1] = ra[2];
+            break;
+        }
         case 7: case 39: vm_setindex(L, vtab(L->globals), k[GBX(ins)], *ra); break;  /* SETGLOBAL */
         case 8: *cl->up[GB(ins)]->v = *ra; break;                            /* SETUPVAL */
         case 9: case 38: case 40: { Value key = *RKB(ins), val = *RKC(ins); vm_setindex(L, *ra, key, val); break; } /* SETTABLE */
@@ -427,19 +531,21 @@ static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
             if (ra->t == T_TABLE) { ra[1] = *ra; *ra = table_gets(L->globals, "next"); }
             pc += GSBX(ins); break;
         case 31: {                                                            /* TFORLOOP */
-            Value *cb = ra + 3;
-            cb[2] = ra[2]; cb[1] = ra[1]; cb[0] = ra[0];
+            /* Lua 5.0: R(A+2..A+2+C) := R(A)(R(A+1), R(A+2)); C+1 loop variables, R(A+2) is also the control */
+            int nvar = (int)GC(ins) + 1;
+            Value *cb = ra + nvar + 2;
+            cb[0] = ra[0]; cb[1] = ra[1]; cb[2] = ra[2];
             L->top = cb + 3;
             int nres = vm_call(L, cb, 2);
-            for (i = nres; i < (int)GC(ins); i++) cb[i] = NILV;
-            if (cb->t == T_NIL) pc++; else { cb[-1] = cb[0]; pc += GSBX(*pc) + 1; }
+            for (i = 0; i < nvar; i++) ra[2 + i] = i < nres ? cb[i] : NILV;
+            if (ra[2].t == T_NIL) pc++; else pc += GSBX(*pc) + 1;
             break;
         }
         case 33: case 34: {                                                   /* SETLIST SETLISTO */
             int bx = (int)GBX(ins), n;
             if ((ins & 63) == 33) n = bx % 32 + 1; else n = (int)(L->top - ra) - 1;
             int off = bx - bx % 32;
-            for (i = 1; i <= n; i++) table_set(L, ra->v.h, vnum(off + i), ra[i]);
+            for (i = 1; i <= n; i++) table_set(L, ra->v.h, vnum(off + i - 1), ra[i]);   /* 0-based constructors */
             break;
         }
         case 35: closeupvals(L, ra); break;                                   /* CLOSE */
@@ -454,7 +560,12 @@ static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
             ra->t = T_LFUNC; ra->v.c = nc; break;
         }
         /* --- LuaPlus extensions: member access relative to `self` (R0) --- */
-        case 41: vm_setindex(L, base[0], k[GBX(ins)], *ra); break;           /* SETMEMBER */
+        case 41: {                                                            /* SETMEMBER (bare name in a method) */
+            Value key = k[GBX(ins)];
+            if (member_is_self(L, base[0], key)) vm_setindex(L, base[0], key, *ra);
+            else vm_setindex(L, vtab(L->globals), key, *ra);
+            break;
+        }
         case 42: {                                                            /* GETMEMBER (self field, else global) */
             Value key = k[GBX(ins)];
             Value v = vm_index(L, base[0], key);
@@ -504,13 +615,13 @@ static int b_pairs(VM *L, Value *a, int n) {
     L->rbuf[0] = table_gets(L->globals, "next"); L->rbuf[1] = a[0]; L->rbuf[2] = NILV; return 3;
 }
 static int ipairs_aux(VM *L, Value *a, int n) {
-    (void)n; double i = a[1].v.n + 1; Value v = table_get(a[0].v.h, vnum(i));
+    (void)n; double i = a[1].v.n + 1; Value v = table_get(a[0].v.h, vnum(i));   /* starts at 0 (control -1) */
     if (v.t == T_NIL) return vm_ret(L, NILV);
     L->rbuf[0] = vnum(i); L->rbuf[1] = v; return 2;
 }
 static int b_ipairs(VM *L, Value *a, int n) {
     if (n < 1 || a[0].t != T_TABLE) vm_error(L, "bad argument #1 to 'ipairs' (table expected)");
-    L->rbuf[0] = vcf(ipairs_aux); L->rbuf[1] = a[0]; L->rbuf[2] = vnum(0); return 3;
+    L->rbuf[0] = vcf(ipairs_aux); L->rbuf[1] = a[0]; L->rbuf[2] = vnum(-1); return 3;
 }
 static int b_rawget(VM *L, Value *a, int n) { (void)n; return vm_ret(L, table_get(a[0].v.h, a[1])); }
 static int b_rawset(VM *L, Value *a, int n) { (void)n; table_set(L, a[0].v.h, a[1], a[2]); return vm_ret(L, a[0]); }
@@ -527,7 +638,7 @@ static int b_getmetatable(VM *L, Value *a, int n) {
 static int b_unpack(VM *L, Value *a, int n) {
     if (n < 1 || a[0].t != T_TABLE) vm_error(L, "bad argument #1 to 'unpack' (table expected)");
     int cnt = table_len(a[0].v.h); if (cnt >= RBUF) vm_error(L, "too many results to unpack");
-    for (int i = 0; i < cnt; i++) L->rbuf[i] = table_get(a[0].v.h, vnum(i + 1));
+    for (int i = 0; i < cnt; i++) L->rbuf[i] = table_get(a[0].v.h, vnum(i));   /* 0-based */
     return cnt;
 }
 static int b_error(VM *L, Value *a, int n) { char b[64]; vm_error(L, "%s", n ? vm_tostr(L, a[0], b, sizeof b) : "error"); return 0; }
@@ -574,50 +685,275 @@ static FILE *fopen_ci(const char *path) {
     return NULL;
 #endif
 }
-const char *vm_searchpath[8] = {"", "common/", NULL};   /* prefixes relative to vm_script_root */
-static FILE *open_script(const char *norm) {
-    char path[1200];
-    size_t nl = strlen(norm);
-    for (int s = 0; s < 8 && (s == 0 || vm_searchpath[s - 1]); s++) {
-        const char *pre = vm_searchpath[s] ? vm_searchpath[s] : NULL; if (!pre) break;
-        FILE *fp;
-        snprintf(path, sizeof path, "%s/%s%s", vm_script_root, pre, norm); if ((fp = fopen_ci(path))) return fp;
-        snprintf(path, sizeof path, "%s/%s%s.luc", vm_script_root, pre, norm); if ((fp = fopen_ci(path))) return fp;
-        if (nl > 4 && strcmp(norm + nl - 4, ".lua") == 0) {      /* the game asks for .lua, the pak holds compiled .luc */
-            snprintf(path, sizeof path, "%s/%s%.*sc", vm_script_root, pre, (int)(nl - 1), norm);
-            if ((fp = fopen_ci(path))) return fp;
-        }
+const char *vm_searchpath[VM_MAXSEARCH] = {"", "common/", NULL};   /* prefixes relative to vm_script_root */
+const char *vm_write_root = NULL;                                   /* io.open(..., "w") base; NULL = script root */
+
+static void normpath(char *dst, size_t dsz, const char *src) {
+    snprintf(dst, dsz, "%s", src);
+    for (char *c = dst; *c; c++) if (*c == '\\') *c = '/';
+}
+/* rel is relative to vm_script_root; also try REL.luc and REL.lua -> REL.luc (the pak holds compiled .luc) */
+static FILE *try_open(const char *rel) {
+    char path[1200]; FILE *fp; size_t nl = strlen(rel);
+    snprintf(path, sizeof path, "%s/%s", vm_script_root, rel); if ((fp = fopen_ci(path))) return fp;
+    snprintf(path, sizeof path, "%s/%s.luc", vm_script_root, rel); if ((fp = fopen_ci(path))) return fp;
+    if (nl > 4 && strcmp(rel + nl - 4, ".lua") == 0) {
+        snprintf(path, sizeof path, "%s/%.*sc", vm_script_root, (int)(nl - 1), rel);
+        if ((fp = fopen_ci(path))) return fp;
     }
     return NULL;
 }
+static FILE *open_script(const char *norm) {
+    char rel[1200];
+    for (int s = 0; s < VM_MAXSEARCH && vm_searchpath[s]; s++) {
+        snprintf(rel, sizeof rel, "%s%s", vm_searchpath[s], norm);
+        FILE *fp = try_open(rel); if (fp) return fp;
+    }
+    return NULL;
+}
+static Proto *load_fp(VM *L, FILE *fp, const char *name) {
+    fseek(fp, 0, SEEK_END); long sz = ftell(fp); fseek(fp, 0, SEEK_SET);
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz + 1);
+    if (!buf || fread(buf, 1, (size_t)sz, fp) != (size_t)sz) { fclose(fp); free(buf); vm_error(L, "cannot read %s", name); }
+    fclose(fp);
+    jmp_buf jb, *old = L->errjmp; L->errjmp = &jb;
+    if (setjmp(jb)) { L->errjmp = old; free(buf); if (old) longjmp(*old, 1); abort(); }
+    Proto *p = vm_load(L, buf, (size_t)sz);
+    L->errjmp = old; free(buf); return p;
+}
+/* run proto p with nargs arguments taken from args; results land in L->rbuf, count returned */
+static int run_proto(VM *L, Proto *p, Value *args, int nargs) {
+    Value *f = scratch(L), *old = L->top;
+    f->t = T_LFUNC; f->v.c = vm_closure(p);
+    for (int i = 0; i < nargs; i++) f[1 + i] = args[i];
+    L->top = f + 1 + nargs;
+    int r = vm_call(L, f, nargs);
+    if (r > RBUF) r = RBUF;
+    for (int i = 0; i < r; i++) L->rbuf[i] = f[i];
+    L->top = old; return r;
+}
 static int b_dofile(VM *L, Value *a, int n) {
-    if (n < 1 || a[0].t != T_STR) vm_error(L, "bad argument #1 to 'dofile'");
-    char norm[800]; strncpy(norm, a[0].v.s->s, sizeof norm - 1); norm[sizeof norm - 1] = 0;
-    for (char *c = norm; *c; c++) if (*c == '\\') *c = '/';
+    if (n < 1 || a[0].t != T_STR) vm_error(L, "bad argument #1 to `dofile' (string expected)");
+    char norm[800]; normpath(norm, sizeof norm, a[0].v.s->s);
     FILE *fp = open_script(norm);
     if (!fp) vm_error(L, "cannot open %s", norm);
-    fseek(fp, 0, SEEK_END); long sz = ftell(fp); fseek(fp, 0, SEEK_SET);
-    uint8_t *buf = (uint8_t *)malloc((size_t)sz); if (fread(buf, 1, (size_t)sz, fp) != (size_t)sz) { fclose(fp); vm_error(L, "read error"); }
-    fclose(fp);
-    Proto *p = vm_load(L, buf, (size_t)sz); free(buf);
-    Value *f = scratch(L); f->t = T_LFUNC; f->v.c = vm_closure(p); Value *old = L->top; L->top = f + 1;
-    int r = vm_call(L, f, 0); L->top = old; return r > 0 ? (L->rbuf[0] = f[0], 1) : 0;
+    return run_proto(L, load_fp(L, fp, norm), NULL, 0);
+}
+/* require as in Lua 5.0: _LOADED[name] caches the result; the file is found through the templates in the
+ * global LUA_PATH (main.lua sets "scripts/?;?;../LuaApp/scripts/?"), then through vm_searchpath. */
+static int b_require(VM *L, Value *a, int n) {
+    if (n < 1 || a[0].t != T_STR) vm_error(L, "bad argument #1 to `require' (string expected)");
+    Value lv = table_gets(L->globals, "_LOADED");
+    if (lv.t != T_TABLE) { lv = vtab(vm_newtable()); table_sets(L, L->globals, "_LOADED", lv); }
+    Value cached = table_get(lv.v.h, a[0]);
+    if (!isfalse(cached)) return vm_ret(L, cached);
+    char norm[800]; normpath(norm, sizeof norm, a[0].v.s->s);
+    FILE *fp = NULL;
+    Value pv = table_gets(L->globals, "LUA_PATH");
+    if (pv.t == T_STR) {
+        const char *t = pv.v.s->s;
+        while (*t && !fp) {
+            const char *e = strchr(t, ';'); size_t tl = e ? (size_t)(e - t) : strlen(t);
+            char tmpl[600], cand[1200]; size_t o = 0;
+            snprintf(tmpl, sizeof tmpl, "%.*s", (int)tl, t);
+            for (const char *q = tmpl; *q && o < sizeof cand - 1; q++) {
+                if (*q == '?') { size_t nl = strlen(norm); if (o + nl >= sizeof cand) break; memcpy(cand + o, norm, nl); o += nl; }
+                else cand[o++] = *q;
+            }
+            cand[o] = 0; for (char *c = cand; *c; c++) if (*c == '\\') *c = '/';
+            if (strncmp(cand, "../", 3) != 0) fp = try_open(cand);
+            t = e ? e + 1 : t + tl;
+        }
+    }
+    if (!fp) fp = open_script(norm);
+    if (!fp) vm_error(L, "could not load package `%s'", norm);
+    Proto *p = load_fp(L, fp, norm);
+    table_set(L, lv.v.h, a[0], vbool(1));
+    Value name = a[0];
+    int r = run_proto(L, p, &name, 1);
+    if (r > 0 && L->rbuf[0].t != T_NIL) table_set(L, lv.v.h, name, L->rbuf[0]);
+    return vm_ret(L, table_get(lv.v.h, name));
+}
+/* loadstring(s [, chunkname]): bytecode chunks are loaded as-is; source goes through the subset compiler
+ * in lcompile.c (the only source the game generates). Returns nil, message on failure. */
+static int b_loadstring(VM *L, Value *a, int n) {
+    if (n < 1 || a[0].t != T_STR) vm_error(L, "bad argument #1 to `loadstring' (string expected)");
+    Str *s = a[0].v.s; Proto *p;
+    if (s->len > 4 && memcmp(s->s, "\033Lua", 4) == 0) p = vm_load(L, (const uint8_t *)s->s, (size_t)s->len);
+    else {
+        char err[300], cname[200];
+        snprintf(cname, sizeof cname, "%s", n > 1 && a[1].t == T_STR ? a[1].v.s->s : s->s);   /* 5.0: chunk name = source */
+        p = vm_compile(L, s->s, (size_t)s->len, cname, err, sizeof err);
+        if (!p) { L->rbuf[0] = NILV; L->rbuf[1] = vstr(vm_cstr(err)); return 2; }
+    }
+    Value f; f.t = T_LFUNC; f.v.c = vm_closure(p);
+    return vm_ret(L, f);
+}
+/* getclass(name): returns the class table a script defined as global `name` (each class file does
+ * `X.base = getclass("Base"); setmetatable(X, X.base.mt)`). All 11 base classes asked for are script
+ * globals. Scripts are loaded in directory order by main.lua, so a derived class can come before its
+ * base: if the global is missing, load "name.lua" through the search path first. TODO(verify) whether
+ * the engine loads on demand or relies on load order. */
+static int b_getclass(VM *L, Value *a, int n) {
+    if (n < 1 || a[0].t != T_STR) vm_error(L, "bad argument #1 to `getclass' (string expected)");
+    Value c = table_get(L->globals, a[0]);
+    if (c.t != T_TABLE) {
+        char rel[300]; snprintf(rel, sizeof rel, "%s.lua", a[0].v.s->s);
+        FILE *fp = open_script(rel);
+        if (fp) { run_proto(L, load_fp(L, fp, rel), NULL, 0); c = table_get(L->globals, a[0]); }
+    }
+    if (c.t != T_TABLE) vm_error(L, "getclass: unknown class `%s'", a[0].v.s->s);
+    return vm_ret(L, c);
+}
+/* setprot(t [, flags]): PopCap table-protection switch. Flags seen: "li", "lid", "lidw", "" and none.
+ * main.lua starts with setprot(_G, "li") and then creates new globals, and setprot(DRAWMODE) is followed
+ * by DRAWMODE.NORMAL = 0, so it cannot forbid inserts; nothing in the scripts depends on it raising an
+ * error. It looks like a development aid (strict-mode checks) and is a no-op here. TODO(verify) */
+static int b_setprot(VM *L, Value *a, int n) {
+    if (n < 1 || a[0].t != T_TABLE) vm_error(L, "bad argument #1 to `setprot' (table expected)");
+    return 0;
+}
+/* collectgarbage([opt [, arg]]): main.lua calls collectgarbage("setstepmul", 50) (a 5.1-style option),
+ * other scripts call collectgarbage() for a full collection between screens. */
+static int b_collectgarbage(VM *L, Value *a, int n) {
+    const char *opt = (n > 0 && a[0].t == T_STR) ? a[0].v.s->s : "collect";
+    int arg = (n > 1 && a[1].t == T_NUM) ? (int)a[1].v.n : 0;
+    if (!strcmp(opt, "count")) return vm_ret(L, vnum((double)vm_gc_bytes() / 1024.0));
+    if (!strcmp(opt, "setstepmul") || !strcmp(opt, "setpause")) return vm_ret(L, vnum(vm_gc_setparam(opt[3] == 's' && opt[4] == 't', arg)));
+    vm_gc_collect(L);                       /* "collect", "step", a 5.0-style numeric limit, or nothing */
+    return vm_ret(L, vnum(0));
 }
 
+/* debug.getinfo(level | function): only source information is needed by the scripts. The base-class
+ * constructors use debug.getinfo(2).short_src to find which subclass file called them. Level 1 is the
+ * Lua function calling getinfo; C functions do not get levels in this VM. */
+static void chunkid(char *out, size_t sz, const char *src) {
+    if (*src == '=') snprintf(out, sz, "%s", src + 1);
+    else if (*src == '@') {
+        size_t l = strlen(++src);
+        if (l + 1 > sz) snprintf(out, sz, "...%s", src + l - (sz - 4)); else snprintf(out, sz, "%s", src);
+    } else snprintf(out, sz, "[string \"%.40s\"]", src);
+}
+static int db_getinfo(VM *L, Value *a, int n) {
+    Proto *p = NULL; int cur = -1, isc = 0;
+    if (n >= 1 && a[0].t == T_NUM) {
+        int level = (int)a[0].v.n;
+        if (level == 0) isc = 1;
+        else if (level < 0 || level > L->depth) return vm_ret(L, NILV);
+        else {
+            Frame *f = &L->fr[L->depth - level]; p = f->p;
+            int idx = (int)(f->pc - p->code) - 1;
+            cur = (p->line && idx >= 0 && idx < p->nline) ? p->line[idx] : -1;
+        }
+    } else if (n >= 1 && a[0].t == T_LFUNC) p = a[0].v.c->p;
+    else if (n >= 1 && a[0].t == T_CFUNC) isc = 1;
+    else vm_error(L, "bad argument #1 to `getinfo' (function or level expected)");
+    Table *t = vm_newtable(); char sid[64];
+    const char *src = isc ? "=[C]" : (p->src ? p->src->s : "=?");
+    chunkid(sid, sizeof sid, src);
+    table_sets(L, t, "source", vstr(vm_cstr(src)));
+    table_sets(L, t, "short_src", vstr(vm_cstr(sid)));
+    table_sets(L, t, "what", vstr(vm_cstr(isc ? "C" : (p->linedefined == 0 ? "main" : "Lua"))));
+    table_sets(L, t, "linedefined", vnum(isc ? -1 : p->linedefined));
+    table_sets(L, t, "currentline", vnum(cur));
+    table_sets(L, t, "nups", vnum(isc ? 0 : p->nups));
+    return vm_ret(L, vtab(t));
+}
+
+/* io: the scripts open files to test existence, read .lore text with f:lines() and (debug editor only)
+ * write files. A file is a table {__file = <FILE*>} with methods close/write/lines/read. Reads are
+ * relative to vm_script_root with the same case-insensitive lookup as scripts; writes are relative to
+ * vm_write_root. Like the Windows original in text mode, "\r\n" is read as "\n" unless the mode has "b". */
+static FILE *checkfile(VM *L, Value *a, int n, const char *fn) {
+    if (n < 1 || a[0].t != T_TABLE) vm_error(L, "bad argument #1 to `%s' (file expected)", fn);
+    Value u = table_gets(a[0].v.h, "__file");
+    if (u.t != T_UDATA) vm_error(L, "attempt to use a closed file");
+    return (FILE *)u.v.u;
+}
+static int f_close(VM *L, Value *a, int n) {
+    FILE *fp = checkfile(L, a, n, "close"); fclose(fp);
+    table_sets(L, a[0].v.h, "__file", NILV); return vm_ret(L, vbool(1));
+}
+static int f_write(VM *L, Value *a, int n) {
+    FILE *fp = checkfile(L, a, n, "write"); char b[64];
+    for (int i = 1; i < n; i++) {
+        if (a[i].t == T_STR) fwrite(a[i].v.s->s, 1, (size_t)a[i].v.s->len, fp);
+        else if (a[i].t == T_NUM) fputs(vm_tostr(L, a[i], b, sizeof b), fp);
+        else vm_error(L, "bad argument #%d to `write' (string expected, got %s)", i + 1, vm_typename(a[i].t));
+    }
+    return vm_ret(L, vbool(1));
+}
+static int read_line(VM *L, Value file, FILE *fp) {
+    size_t cap = 256, len = 0; char *b = (char *)malloc(cap); int c;
+    while ((c = fgetc(fp)) != EOF && c != '\n') { if (len + 1 >= cap) b = (char *)realloc(b, cap *= 2); b[len++] = (char)c; }
+    if (c == EOF && len == 0) { free(b); return vm_ret(L, NILV); }
+    if (len && b[len - 1] == '\r' && isfalse(table_gets(file.v.h, "__binary"))) len--;
+    Str *s = vm_str(b, len); free(b); return vm_ret(L, vstr(s));
+}
+static int f_lines_iter(VM *L, Value *a, int n) { return read_line(L, a[0], checkfile(L, a, n, "lines")); }
+static int f_lines(VM *L, Value *a, int n) {
+    checkfile(L, a, n, "lines");
+    /* C functions have no upvalues here, so the file goes in the generic-for state slot */
+    L->rbuf[0] = vcf(f_lines_iter); L->rbuf[1] = a[0]; L->rbuf[2] = NILV; return 3;
+}
+static int f_read(VM *L, Value *a, int n) {
+    FILE *fp = checkfile(L, a, n, "read");
+    const char *fmt = (n > 1 && a[1].t == T_STR) ? a[1].v.s->s : "*l";
+    if (!strncmp(fmt, "*a", 2)) {
+        size_t cap = 4096, len = 0, r; char *b = (char *)malloc(cap);
+        while ((r = fread(b + len, 1, cap - len, fp)) > 0) { len += r; if (len == cap) b = (char *)realloc(b, cap *= 2); }
+        Str *s = vm_str(b, len); free(b); return vm_ret(L, vstr(s));
+    }
+    if (!strncmp(fmt, "*n", 2)) { double d; return vm_ret(L, fscanf(fp, "%lf", &d) == 1 ? vnum(d) : NILV); }
+    return read_line(L, a[0], fp);
+}
+static int io_open(VM *L, Value *a, int n) {
+    if (n < 1 || a[0].t != T_STR) vm_error(L, "bad argument #1 to `open' (string expected)");
+    const char *mode = (n > 1 && a[1].t == T_STR) ? a[1].v.s->s : "r";
+    char norm[800], path[1200]; normpath(norm, sizeof norm, a[0].v.s->s);
+    FILE *fp;
+    int absolute = norm[0] == '/' || strchr(norm, ':') != NULL;
+    if (mode[0] == 'r' && !strchr(mode, '+')) {
+        if (absolute) snprintf(path, sizeof path, "%s", norm); else snprintf(path, sizeof path, "%s/%s", vm_script_root, norm);
+        fp = fopen_ci(path);
+    } else {
+        char fm[8]; snprintf(fm, sizeof fm, "%c%s", mode[0], strchr(mode, '+') ? "+b" : "b");
+        if (absolute) snprintf(path, sizeof path, "%s", norm);
+        else snprintf(path, sizeof path, "%s/%s", vm_write_root ? vm_write_root : vm_script_root, norm);
+        fp = fopen(path, fm);
+    }
+    if (!fp) { L->rbuf[0] = NILV; L->rbuf[1] = vstr(vm_cstr(norm)); L->rbuf[2] = NILV; return 2; }
+    Table *f = vm_newtable(); Value u; u.t = T_UDATA; u.v.u = fp;
+    table_sets(L, f, "__file", u);
+    if (strchr(mode, 'b')) table_sets(L, f, "__binary", vbool(1));
+    f->meta = table_gets(L->registry, "FILE*").v.h;
+    return vm_ret(L, vtab(f));
+}
+static int io_close(VM *L, Value *a, int n) { return f_close(L, a, n); }
+
 /* string / table / math (subset) */
+static const char *checkstr(VM *L, Value *a, int n, int i, const char *fn);
 static int s_len(VM *L, Value *a, int n) { (void)n; return vm_ret(L, vnum(a[0].v.s->len)); }
+/* PopCap's string library is 0-based, C++ style (verified from call sites, see docs/natives.md):
+ *   string.sub(s, start0 [, length])  like std::string::substr   e.g. sub(s, i, 1) is the character at i
+ *   string.byte(s [, index0])         default index 0
+ *   string.find(...)                  Lua 5.0 patterns, but init and returned positions are 0-based
+ * Out-of-range handling is not observable in the scripts: negative start is treated as 0, a missing or
+ * negative length means "to the end", and a start past the end gives "". TODO(verify) those edges. */
 static int s_sub(VM *L, Value *a, int n) {
-    if (n < 2 || a[0].t != T_STR) vm_error(L, "bad argument to 'sub'");
-    int l = a[0].v.s->len, i = (int)a[1].v.n, j = n > 2 ? (int)a[2].v.n : -1;
-    if (i < 0) { i = l + i + 1; if (i < 1) i = 1; } else if (i == 0) i = 1;
-    if (j < 0) j = l + j + 1; else if (j > l) j = l;
-    if (i > j) return vm_ret(L, vstr(vm_cstr("")));
-    return vm_ret(L, vstr(vm_str(a[0].v.s->s + i - 1, (size_t)(j - i + 1))));
+    checkstr(L, a, n, 0, "sub");
+    int l = a[0].v.s->len, i = (n > 1 && a[1].t == T_NUM) ? (int)a[1].v.n : 0;
+    int cnt = (n > 2 && a[2].t == T_NUM) ? (int)a[2].v.n : -1;
+    if (i < 0) i = 0;
+    if (i >= l) return vm_ret(L, vstr(vm_cstr("")));
+    if (cnt < 0 || cnt > l - i) cnt = l - i;
+    return vm_ret(L, vstr(vm_str(a[0].v.s->s + i, (size_t)cnt)));
 }
 static int s_byte(VM *L, Value *a, int n) {
-    int i = n > 1 ? (int)a[1].v.n : 1, l = a[0].v.s->len; if (i < 0) i = l + i + 1;
-    if (i < 1 || i > l) return 0;
-    return vm_ret(L, vnum((uint8_t)a[0].v.s->s[i - 1]));
+    checkstr(L, a, n, 0, "byte");
+    int i = (n > 1 && a[1].t == T_NUM) ? (int)a[1].v.n : 0, l = a[0].v.s->len;
+    if (i < 0 || i >= l) return 0;
+    return vm_ret(L, vnum((uint8_t)a[0].v.s->s[i]));
 }
 static int s_char(VM *L, Value *a, int n) {
     char b[256]; if (n > 255) n = 255; for (int i = 0; i < n; i++) b[i] = (char)(int)a[i].v.n;
@@ -638,6 +974,206 @@ static int s_rep(VM *L, Value *a, int n) {
     char *b = (char *)malloc((size_t)s->len * (size_t)c + 1);
     for (int i = 0; i < c; i++) memcpy(b + (size_t)i * (size_t)s->len, s->s, (size_t)s->len);
     Str *r = vm_str(b, (size_t)s->len * (size_t)c); free(b); return vm_ret(L, vstr(r));
+}
+/* --- Lua 5.0 pattern matching (port of lstrlib.c; string.find is the only user in the scripts) --- */
+#define L_ESC '%'
+#define PAT_SPECIALS "^$*+?.([%-"
+#define MAXCAPTURES 32
+#define CAP_UNFINISHED (-1)
+#define CAP_POSITION (-2)
+typedef struct {
+    const char *src_init, *src_end; VM *L; int level;
+    struct { const char *init; ptrdiff_t len; } capture[MAXCAPTURES];
+} MatchState;
+static const char *pmatch(MatchState *ms, const char *s, const char *p);
+static int uch(char c) { return (unsigned char)c; }
+static int check_capture(MatchState *ms, int l) {
+    l -= '1';
+    if (l < 0 || l >= ms->level || ms->capture[l].len == CAP_UNFINISHED) vm_error(ms->L, "invalid capture index");
+    return l;
+}
+static int capture_to_close(MatchState *ms) {
+    int level = ms->level;
+    for (level--; level >= 0; level--) if (ms->capture[level].len == CAP_UNFINISHED) return level;
+    vm_error(ms->L, "invalid pattern capture"); return 0;
+}
+static const char *classend(MatchState *ms, const char *p) {
+    switch (*p++) {
+    case L_ESC: if (*p == '\0') vm_error(ms->L, "malformed pattern (ends with `%%')"); return p + 1;
+    case '[':
+        if (*p == '^') p++;
+        do { if (*p == '\0') vm_error(ms->L, "malformed pattern (missing `]')"); if (*(p++) == L_ESC && *p != '\0') p++; } while (*p != ']');
+        return p + 1;
+    default: return p;
+    }
+}
+static int match_class(int c, int cl) {
+    int res;
+    switch (tolower(cl)) {
+    case 'a': res = isalpha(c); break; case 'c': res = iscntrl(c); break; case 'd': res = isdigit(c); break;
+    case 'l': res = islower(c); break; case 'p': res = ispunct(c); break; case 's': res = isspace(c); break;
+    case 'u': res = isupper(c); break; case 'w': res = isalnum(c); break; case 'x': res = isxdigit(c); break;
+    default: return cl == c;
+    }
+    if (isupper(cl)) res = !res;
+    return res;
+}
+static int matchbracketclass(int c, const char *p, const char *ec) {
+    int sig = 1;
+    if (*(p + 1) == '^') { sig = 0; p++; }
+    while (++p < ec) {
+        if (*p == L_ESC) { p++; if (match_class(c, uch(*p))) return sig; }
+        else if (*(p + 1) == '-' && p + 2 < ec) { p += 2; if (uch(*(p - 2)) <= c && c <= uch(*p)) return sig; }
+        else if (uch(*p) == c) return sig;
+    }
+    return !sig;
+}
+static int singlematch(int c, const char *p, const char *ep) {
+    switch (*p) {
+    case '.': return 1;
+    case L_ESC: return match_class(c, uch(*(p + 1)));
+    case '[': return matchbracketclass(c, p, ep - 1);
+    default: return uch(*p) == c;
+    }
+}
+static const char *matchbalance(MatchState *ms, const char *s, const char *p) {
+    if (*p == 0 || *(p + 1) == 0) vm_error(ms->L, "unbalanced pattern");
+    if (s >= ms->src_end || *s != *p) return NULL;
+    int b = *p, e = *(p + 1), cont = 1;
+    while (++s < ms->src_end) {
+        if (*s == e) { if (--cont == 0) return s + 1; }
+        else if (*s == b) cont++;
+    }
+    return NULL;
+}
+static const char *max_expand(MatchState *ms, const char *s, const char *p, const char *ep) {
+    ptrdiff_t i = 0;
+    while (s + i < ms->src_end && singlematch(uch(*(s + i)), p, ep)) i++;
+    while (i >= 0) { const char *res = pmatch(ms, s + i, ep + 1); if (res) return res; i--; }
+    return NULL;
+}
+static const char *min_expand(MatchState *ms, const char *s, const char *p, const char *ep) {
+    for (;;) {
+        const char *res = pmatch(ms, s, ep + 1);
+        if (res) return res;
+        if (s < ms->src_end && singlematch(uch(*s), p, ep)) s++; else return NULL;
+    }
+}
+static const char *start_capture(MatchState *ms, const char *s, const char *p, int what) {
+    int level = ms->level; const char *res;
+    if (level >= MAXCAPTURES) vm_error(ms->L, "too many captures");
+    ms->capture[level].init = s; ms->capture[level].len = what; ms->level = level + 1;
+    if ((res = pmatch(ms, s, p)) == NULL) ms->level--;
+    return res;
+}
+static const char *end_capture(MatchState *ms, const char *s, const char *p) {
+    int l = capture_to_close(ms); const char *res;
+    ms->capture[l].len = s - ms->capture[l].init;
+    if ((res = pmatch(ms, s, p)) == NULL) ms->capture[l].len = CAP_UNFINISHED;
+    return res;
+}
+static const char *match_capture(MatchState *ms, const char *s, int l) {
+    l = check_capture(ms, l); size_t len = (size_t)ms->capture[l].len;
+    if ((size_t)(ms->src_end - s) >= len && memcmp(ms->capture[l].init, s, len) == 0) return s + len;
+    return NULL;
+}
+static const char *pmatch(MatchState *ms, const char *s, const char *p) {
+init:
+    switch (*p) {
+    case '(':
+        if (*(p + 1) == ')') return start_capture(ms, s, p + 2, CAP_POSITION);
+        return start_capture(ms, s, p + 1, CAP_UNFINISHED);
+    case ')': return end_capture(ms, s, p + 1);
+    case L_ESC:
+        switch (*(p + 1)) {
+        case 'b': s = matchbalance(ms, s, p + 2); if (!s) return NULL; p += 4; goto init;
+        case 'f': {
+            p += 2;
+            if (*p != '[') vm_error(ms->L, "missing `[' after `%%f' in pattern");
+            const char *ep = classend(ms, p); char prev = (s == ms->src_init) ? '\0' : *(s - 1);
+            char cur = (s < ms->src_end) ? *s : '\0';
+            if (matchbracketclass(uch(prev), p, ep - 1) || !matchbracketclass(uch(cur), p, ep - 1)) return NULL;
+            p = ep; goto init;
+        }
+        default:
+            if (isdigit(uch(*(p + 1)))) { s = match_capture(ms, s, *(p + 1)); if (!s) return NULL; p += 2; goto init; }
+            goto dflt;
+        }
+    case '\0': return s;
+    case '$':
+        if (*(p + 1) == '\0') return (s == ms->src_end) ? s : NULL;
+        goto dflt;
+    default: dflt: {
+        const char *ep = classend(ms, p);
+        int m = s < ms->src_end && singlematch(uch(*s), p, ep);
+        switch (*ep) {
+        case '?': { const char *res; if (m && (res = pmatch(ms, s + 1, ep + 1)) != NULL) return res; p = ep + 1; goto init; }
+        case '*': return max_expand(ms, s, p, ep);
+        case '+': return m ? max_expand(ms, s + 1, p, ep) : NULL;
+        case '-': return min_expand(ms, s, p, ep);
+        default: if (!m) return NULL; s++; p = ep; goto init;
+        }
+    }
+    }
+}
+static Value capture_value(MatchState *ms, int i) {
+    if (ms->capture[i].len == CAP_UNFINISHED) vm_error(ms->L, "unfinished capture");
+    if (ms->capture[i].len == CAP_POSITION) return vnum((double)(ms->capture[i].init - ms->src_init));   /* 0-based */
+    return vstr(vm_str(ms->capture[i].init, (size_t)ms->capture[i].len));
+}
+static int posrelat(int pos, int len) { return pos >= 0 ? pos : len + pos + 1; }
+static const char *checkstr(VM *L, Value *a, int n, int i, const char *fn) {
+    if (i >= n || a[i].t != T_STR) vm_error(L, "bad argument #%d to `%s' (string expected, got %s)", i + 1, fn, i < n ? vm_typename(a[i].t) : "no value");
+    return a[i].v.s->s;
+}
+/* string.find(s, pattern [, init0 [, plain]]) - Lua 5.0 matching (including the implicit plain search when
+ * the pattern has no special characters) with PopCap's 0-based positions. Evidence: "Cerberus (Boss)" is
+ * cut with sub(name, 0, find(name, "(Boss)") - 2), which only yields "Cerberus" if "(Boss)" is a capture
+ * pattern and the result is 0-based; "BOOK1.luc" -> sub(name, 4, find(name, ".luc") - 4) == "1". */
+static int s_find(VM *L, Value *a, int n) {
+    const char *s = checkstr(L, a, n, 0, "find"), *p = checkstr(L, a, n, 1, "find");
+    int l1 = a[0].v.s->len, l2 = a[1].v.s->len;
+    int init0 = n > 2 && a[2].t == T_NUM ? (int)a[2].v.n : 0;            /* PopCap: 0-based init */
+    int init = posrelat(init0 >= 0 ? init0 + 1 : init0, l1) - 1;
+    if (init < 0) init = 0; else if (init > l1) init = l1;
+    if ((n > 3 && !isfalse(a[3])) || strpbrk(p, PAT_SPECIALS) == NULL) {
+        for (int i = init; i + l2 <= l1; i++)
+            if (memcmp(s + i, p, (size_t)l2) == 0) { L->rbuf[0] = vnum(i); L->rbuf[1] = vnum(i + l2 - 1); return 2; }
+    } else {
+        MatchState ms; int anchor = (*p == '^') ? (p++, 1) : 0;
+        const char *s1 = s + init;
+        ms.L = L; ms.src_init = s; ms.src_end = s + l1;
+        do {
+            const char *res; ms.level = 0;
+            if ((res = pmatch(&ms, s1, p)) != NULL) {
+                if (ms.level + 2 > RBUF) vm_error(L, "too many captures");
+                /* 0-based start (verified); end = 0-based last character, unverified (no script reads it) */
+                L->rbuf[0] = vnum((double)(s1 - s)); L->rbuf[1] = vnum((double)(res - s - 1));
+                for (int i = 0; i < ms.level; i++) L->rbuf[2 + i] = capture_value(&ms, i);
+                return ms.level + 2;
+            }
+        } while (s1++ < ms.src_end && !anchor);
+    }
+    return vm_ret(L, NILV);
+}
+/* string.tonum(s): PopCap addition. Call sites pass a string and test the result against nil, so it is
+ * taken to be tonumber() for strings. TODO(verify) */
+static int s_tonum(VM *L, Value *a, int n) {
+    double d; if (n >= 1 && tonum(a[0], &d)) return vm_ret(L, vnum(d));
+    return vm_ret(L, NILV);
+}
+/* string.addslashes(s): PopCap addition, only used by the debug property editor (DProps_Editor) when it
+ * writes values back out as Lua source. Implemented as PHP's addslashes: backslash before ' " \ and NUL. */
+static int s_addslashes(VM *L, Value *a, int n) {
+    checkstr(L, a, n, 0, "addslashes"); Str *s = a[0].v.s;
+    char *b = (char *)malloc((size_t)s->len * 2 + 1); size_t o = 0;
+    for (int i = 0; i < s->len; i++) {
+        char c = s->s[i];
+        if (c == '\'' || c == '"' || c == '\\') { b[o++] = '\\'; b[o++] = c; }
+        else if (c == 0) { b[o++] = '\\'; b[o++] = '0'; }
+        else b[o++] = c;
+    }
+    Str *r = vm_str(b, o); free(b); return vm_ret(L, vstr(r));
 }
 static int s_format(VM *L, Value *a, int n) {
     if (n < 1 || a[0].t != T_STR) vm_error(L, "bad argument #1 to 'format'");
@@ -661,56 +1197,105 @@ static int s_format(VM *L, Value *a, int n) {
     }
     return vm_ret(L, vstr(vm_str(out, o)));
 }
-static int t_getn(VM *L, Value *a, int n) { (void)n; return vm_ret(L, vnum(table_len(a[0].v.h))); }
-static int t_setn(VM *L, Value *a, int n) { (void)n; table_sets(L, a[0].v.h, "n", a[1]); return 0; }
+static Table *checktab(VM *L, Value *a, int n, int i, const char *fn) {
+    if (i >= n || a[i].t != T_TABLE) vm_error(L, "bad argument #%d to `%s' (table expected, got %s)", i + 1, fn, i < n ? vm_typename(a[i].t) : "no value");
+    return a[i].v.h;
+}
+/* luaL_setn as in 5.0 for tables without a sizes table: update an existing numeric "n" field */
+static void setn(VM *L, Table *t, int n) { if (table_gets(t, "n").t == T_NUM) table_sets(L, t, "n", vnum(n)); }
+static int t_getn(VM *L, Value *a, int n) { return vm_ret(L, vnum(table_len(checktab(L, a, n, 0, "getn")))); }
+static int t_setn(VM *L, Value *a, int n) { table_sets(L, checktab(L, a, n, 0, "setn"), "n", n > 1 ? a[1] : NILV); return 0; }
 static int t_insert(VM *L, Value *a, int n) {
-    Table *t = a[0].v.h; int len = 0; while (table_get(t, vnum(len + 1)).t != T_NIL) len++;
-    if (n == 2) { table_set(L, t, vnum(len + 1), a[1]); return 0; }
-    int pos = (int)a[1].v.n; for (int i = len; i >= pos; i--) table_set(L, t, vnum(i + 1), table_get(t, vnum(i)));
-    table_set(L, t, vnum(pos), a[2]); return 0;
+    Table *t = checktab(L, a, n, 0, "insert"); int len = table_len(t);
+    if (n <= 2) { table_set(L, t, vnum(len), n > 1 ? a[1] : NILV); setn(L, t, len + 1); return 0; }   /* 0-based append */
+    int pos = (int)a[1].v.n; for (int i = len - 1; i >= pos; i--) table_set(L, t, vnum(i + 1), table_get(t, vnum(i)));
+    table_set(L, t, vnum(pos), a[2]); setn(L, t, len + 1); return 0;
+}
+static int remove_at(VM *L, Table *t, int pos) {
+    int len = table_len(t);
+    if (len == 0) return 0;
+    Value r = table_get(t, vnum(pos));
+    for (int i = pos; i < len - 1; i++) table_set(L, t, vnum(i), table_get(t, vnum(i + 1)));
+    table_set(L, t, vnum(len - 1), NILV); setn(L, t, len - 1);
+    return vm_ret(L, r);
 }
 static int t_remove(VM *L, Value *a, int n) {
-    Table *t = a[0].v.h; int len = 0; while (table_get(t, vnum(len + 1)).t != T_NIL) len++;
-    if (len == 0) return 0;
-    int pos = n > 1 ? (int)a[1].v.n : len; Value r = table_get(t, vnum(pos));
-    for (int i = pos; i < len; i++) table_set(L, t, vnum(i), table_get(t, vnum(i + 1)));
-    table_set(L, t, vnum(len), NILV); return vm_ret(L, r);
+    Table *t = checktab(L, a, n, 0, "remove");
+    return remove_at(L, t, n > 1 ? (int)a[1].v.n : table_len(t) - 1);
 }
+/* table.removeidx(t, i): PopCap addition. Every call site (17 files) removes element i inside a
+ * `for i = 0, #t - 1` loop and then does i = i - 1, so it shifts the later elements down like
+ * table.remove(t, i) (0-based). The result is never used. */
+static int t_removeidx(VM *L, Value *a, int n) {
+    Table *t = checktab(L, a, n, 0, "removeidx");
+    if (n < 2 || a[1].t != T_NUM) vm_error(L, "bad argument #2 to `removeidx' (number expected)");
+    return remove_at(L, t, (int)a[1].v.n);
+}
+/* table.contains(t, key) / table.rawcontains(t, key): PopCap additions. Despite the name these test for a
+ * KEY: the 98 call sites pass field names ("mOwningClass", "CObjDeleted", "__index") or global names with
+ * _G ("gBoard", "SOUND_POISON"). contains follows __index (inherited class fields count), rawcontains does
+ * not; that is the only reading under which both need to exist. TODO(verify) the __index part. */
+static int t_contains(VM *L, Value *a, int n) {
+    if (n < 2 || a[0].t != T_TABLE || a[1].t == T_NIL) return vm_ret(L, vbool(0));
+    return vm_ret(L, vbool(vm_index(L, a[0], a[1]).t != T_NIL));
+}
+static int t_rawcontains(VM *L, Value *a, int n) {
+    if (n < 2 || a[0].t != T_TABLE || a[1].t == T_NIL) return vm_ret(L, vbool(0));
+    return vm_ret(L, vbool(table_get(a[0].v.h, a[1]).t != T_NIL));
+}
+/* foreach/foreachi/sort call back into Lua, so their working values live on the VM stack (above the
+ * arguments, below L->top) where the garbage collector can see them, never only in C locals. */
 static int t_foreach(VM *L, Value *a, int n) {
-    (void)n; Value k = NILV, v;
-    while (table_next(a[0].v.h, k, &k, &v) > 0) {
-        Value *f = L->top; f[0] = a[1]; f[1] = k; f[2] = v; L->top = f + 3;
-        int r = vm_call(L, f, 2); L->top = f; if (r > 0 && f[0].t != T_NIL) return vm_ret(L, f[0]);
+    checktab(L, a, n, 0, "foreach");
+    Value *st = L->top; st[0] = NILV; L->top = st + 1;      /* st[0]: iteration key */
+    Value v;
+    while (table_next(a[0].v.h, st[0], &st[0], &v) > 0) {
+        Value *f = st + 1; f[0] = a[1]; f[1] = st[0]; f[2] = v; L->top = f + 3;
+        int r = vm_call(L, f, 2); L->top = st + 1;
+        if (r > 0 && f[0].t != T_NIL) return vm_ret(L, f[0]);
     }
     return 0;
 }
 static int t_foreachi(VM *L, Value *a, int n) {
-    (void)n; int len = table_len(a[0].v.h);
-    for (int i = 1; i <= len; i++) {
+    int len = table_len(checktab(L, a, n, 0, "foreachi"));
+    for (int i = 0; i < len; i++) {                          /* 0-based */
         Value *f = L->top; f[0] = a[1]; f[1] = vnum(i); f[2] = table_get(a[0].v.h, vnum(i)); L->top = f + 3;
         int r = vm_call(L, f, 2); L->top = f; if (r > 0 && f[0].t != T_NIL) return vm_ret(L, f[0]);
     }
     return 0;
 }
-static int less_default(VM *L, Value *x, Value *y) { return lessthan(L, x, y, 0); }
 static int t_sort(VM *L, Value *a, int n) {
-    Table *t = a[0].v.h; int len = table_len(t); if (len < 2) return 0;
-    Value *arr = (Value *)malloc((size_t)len * sizeof(Value));
-    for (int i = 0; i < len; i++) arr[i] = table_get(t, vnum(i + 1));
+    Table *t = checktab(L, a, n, 0, "sort"); int len = table_len(t); if (len < 2) return 0;
+    Value *arr = L->top;
+    if (arr + len + 64 >= L->stack + STACKSZ) vm_error(L, "table too large to sort");
+    for (int i = 0; i < len; i++) arr[i] = table_get(t, vnum(i));   /* 0-based */
+    L->top = arr + len;
+    int usecmp = n > 1 && a[1].t != T_NIL;
     for (int i = 1; i < len; i++) {                      /* insertion sort (stable, fine for small lists) */
-        Value key = arr[i]; int j = i - 1;
+        Value *key = arr + len; *key = arr[i]; L->top = key + 1; int j = i - 1;
         while (j >= 0) {
             int lt;
-            if (n > 1 && a[1].t != T_NIL) { Value *f = L->top; f[0] = a[1]; f[1] = key; f[2] = arr[j]; L->top = f + 3; int r = vm_call(L, f, 2); L->top = f; lt = r > 0 && !isfalse(f[0]); }
-            else lt = less_default(L, &key, &arr[j]);
+            if (usecmp) { Value *f = key + 1; f[0] = a[1]; f[1] = *key; f[2] = arr[j]; L->top = f + 3; int r = vm_call(L, f, 2); L->top = key + 1; lt = r > 0 && !isfalse(f[0]); }
+            else lt = lessthan(L, key, &arr[j], 0);
             if (!lt) break;
             arr[j + 1] = arr[j]; j--;
         }
-        arr[j + 1] = key;
+        arr[j + 1] = *key;
     }
-    for (int i = 0; i < len; i++) table_set(L, t, vnum(i + 1), arr[i]);
-    free(arr); return 0;
+    for (int i = 0; i < len; i++) table_set(L, t, vnum(i), arr[i]);
+    L->top = arr; return 0;
 }
+/* bit.band etc.: used by common.URLEncode (bit.band(byte / 16, 15)). Operands are 32-bit integers. */
+static uint32_t toint32(VM *L, Value *a, int n, int i) {
+    if (i >= n || a[i].t != T_NUM) vm_error(L, "bad argument #%d to bit function (number expected)", i + 1);
+    double d = a[i].v.n; return (uint32_t)(int64_t)d;
+}
+static int bit_band(VM *L, Value *a, int n) { uint32_t r = toint32(L, a, n, 0); for (int i = 1; i < n; i++) r &= toint32(L, a, n, i); return vm_ret(L, vnum((int32_t)r)); }
+static int bit_bor(VM *L, Value *a, int n) { uint32_t r = toint32(L, a, n, 0); for (int i = 1; i < n; i++) r |= toint32(L, a, n, i); return vm_ret(L, vnum((int32_t)r)); }
+static int bit_bxor(VM *L, Value *a, int n) { uint32_t r = toint32(L, a, n, 0); for (int i = 1; i < n; i++) r ^= toint32(L, a, n, i); return vm_ret(L, vnum((int32_t)r)); }
+static int bit_bnot(VM *L, Value *a, int n) { return vm_ret(L, vnum((int32_t)~toint32(L, a, n, 0))); }
+static int bit_lshift(VM *L, Value *a, int n) { return vm_ret(L, vnum((int32_t)(toint32(L, a, n, 0) << (toint32(L, a, n, 1) & 31)))); }
+static int bit_rshift(VM *L, Value *a, int n) { return vm_ret(L, vnum((int32_t)(toint32(L, a, n, 0) >> (toint32(L, a, n, 1) & 31)))); }
 #define MATH1(name, expr) static int m_##name(VM *L, Value *a, int n) { (void)n; double x = a[0].v.n; return vm_ret(L, vnum(expr)); }
 MATH1(abs, fabs(x)) MATH1(floor, floor(x)) MATH1(ceil, ceil(x)) MATH1(sqrt, sqrt(x))
 MATH1(sin, sin(x)) MATH1(cos, cos(x)) MATH1(tan, tan(x)) MATH1(exp, exp(x)) MATH1(log, log(x))
@@ -733,13 +1318,25 @@ void vm_openlibs(VM *L) {
     vm_register(L, "ipairs", b_ipairs); vm_register(L, "rawget", b_rawget); vm_register(L, "rawset", b_rawset);
     vm_register(L, "rawequal", b_rawequal); vm_register(L, "setmetatable", b_setmetatable);
     vm_register(L, "getmetatable", b_getmetatable); vm_register(L, "unpack", b_unpack); vm_register(L, "error", b_error);
-    vm_register(L, "assert", b_assert); vm_register(L, "pcall", b_pcall); vm_register(L, "dofile", b_dofile); vm_register(L, "require", b_dofile);
+    vm_register(L, "assert", b_assert); vm_register(L, "pcall", b_pcall); vm_register(L, "dofile", b_dofile); vm_register(L, "require", b_require);
+    vm_register(L, "loadstring", b_loadstring); vm_register(L, "getclass", b_getclass); vm_register(L, "setprot", b_setprot);
+    vm_register(L, "collectgarbage", b_collectgarbage);
+    table_sets(L, L->globals, "_LOADED", vtab(vm_newtable()));
+    Table *db = vm_newtable(); table_sets(L, L->globals, "debug", vtab(db)); reg(L, db, "getinfo", db_getinfo);
+    Table *io = vm_newtable(); table_sets(L, L->globals, "io", vtab(io)); reg(L, io, "open", io_open); reg(L, io, "close", io_close);
+    Table *fm = vm_newtable(), *fmi = vm_newtable(); table_sets(L, fm, "__index", vtab(fmi)); table_sets(L, L->registry, "FILE*", vtab(fm));
+    reg(L, fmi, "close", f_close); reg(L, fmi, "write", f_write); reg(L, fmi, "lines", f_lines); reg(L, fmi, "read", f_read);
     Table *s = vm_newtable(); table_sets(L, L->globals, "string", vtab(s));
     reg(L, s, "len", s_len); reg(L, s, "sub", s_sub); reg(L, s, "byte", s_byte); reg(L, s, "char", s_char);
     reg(L, s, "upper", s_upper); reg(L, s, "lower", s_lower); reg(L, s, "rep", s_rep); reg(L, s, "format", s_format);
+    reg(L, s, "find", s_find); reg(L, s, "tonum", s_tonum); reg(L, s, "addslashes", s_addslashes);
     Table *t = vm_newtable(); table_sets(L, L->globals, "table", vtab(t));
     reg(L, t, "getn", t_getn); reg(L, t, "setn", t_setn); reg(L, t, "insert", t_insert); reg(L, t, "remove", t_remove);
     reg(L, t, "foreach", t_foreach); reg(L, t, "foreachi", t_foreachi); reg(L, t, "sort", t_sort);
+    reg(L, t, "contains", t_contains); reg(L, t, "rawcontains", t_rawcontains); reg(L, t, "removeidx", t_removeidx);
+    Table *bt = vm_newtable(); table_sets(L, L->globals, "bit", vtab(bt));
+    reg(L, bt, "band", bit_band); reg(L, bt, "bor", bit_bor); reg(L, bt, "bxor", bit_bxor); reg(L, bt, "bnot", bit_bnot);
+    reg(L, bt, "lshift", bit_lshift); reg(L, bt, "rshift", bit_rshift);
     Table *m = vm_newtable(); table_sets(L, L->globals, "math", vtab(m));
     reg(L, m, "abs", m_abs); reg(L, m, "floor", m_floor); reg(L, m, "ceil", m_ceil); reg(L, m, "sqrt", m_sqrt);
     reg(L, m, "sin", m_sin); reg(L, m, "cos", m_cos); reg(L, m, "tan", m_tan); reg(L, m, "exp", m_exp);
@@ -754,6 +1351,7 @@ VM *vm_new(void) {
     L->stack = (Value *)calloc(STACKSZ, sizeof(Value));
     L->top = L->stack + 1;
     L->globals = vm_newtable();
+    L->registry = vm_newtable();
     table_sets(L, L->globals, "_G", vtab(L->globals));
     return L;
 }
