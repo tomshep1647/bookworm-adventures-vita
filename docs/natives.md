@@ -62,7 +62,9 @@ The C++ engine side must follow the same convention when it hands tables to Lua 
   `setprot(_G, "li")` and then creates new globals; `setprot(DRAWMODE)` is followed by `DRAWMODE.NORMAL = 0`; nothing
   depends on an error from it. Looks like a strict-mode development aid. TODO(verify)
 - `collectgarbage([opt [, n]])`: `collectgarbage()` (full collection, used between screens) and
-  `collectgarbage("setstepmul", 50)` (a 5.1-style option, from main.lua) are used. Also supports `"count"`, `"setpause"`.
+  `collectgarbage("setstepmul", 50)` (a 5.1-style option, from main.lua) are used. Also supports `"count"` (KB) and
+  `"setpause"` (an automatic collection starts when the heap reaches pause% of what survived the last one; default 200).
+  The collector is not incremental, so stepmul is stored and returned but has no effect.
 - `debug.getinfo(level | f)`: returns source, short_src, what, linedefined, currentline, nups. The base-class constructors
   (Creature/Effect/Treasure) use `debug.getinfo(2).short_src` to find the subclass's source file, which becomes `mScript`
   and `mClassName`. Level 1 = the Lua function calling getinfo; C functions have no level in this VM.

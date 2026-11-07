@@ -30,7 +30,7 @@ docs/opcodes.md   bytecode format and full opcode table
 docs/natives.md   library semantics and the evidence for them (0-based dialect)
 scripts/          run_vmtest.sh
 ```
-Commands: `make extract` (needs `input/main.pak`), `make` (build), `make test`.
+Commands: `make extract` (needs `input/main.pak`), `make` (build), `make test`, `make test-gc` (GC stress + sanitizers).
 Disassemble a script: `python3 tools/dis.py build/extracted/scripts/BattleEngine.luc` (`-f NAME` or `-f LINE` for one function).
 
 ## What the pak contains (5,157 files)
@@ -77,7 +77,12 @@ LuaPlus-style **Lua 5.0** dialect. Summary:
   `table` (+ `contains`, `rawcontains`, `removeidx`); `math`; `bit`; `io.open/close` and file `lines/read/write/close`.
 - PopCap opcodes 36 (static call) and 41 (SETMEMBER) have non-obvious semantics; see `docs/opcodes.md`. Both are
   TODO(verify) against the engine, but the class/constructor paths in vmcall depend on them and pass.
-- **No garbage collector yet** (objects are never freed). Must be added before running on the Vita (512 MB total RAM).
+- **Garbage collector:** stop-the-world mark & sweep (lvm.c, "garbage collector"). Collections run only at interpreter
+  safepoints (NEWTABLE, CONCAT, CLOSURE, CALL, TFORLOOP) or via `collectgarbage()`/`vm_gc_collect`, never in the middle of a
+  native. Rules for C code: anything referenced only from C must live in `L->registry`; values a native keeps across a
+  call back into Lua must sit on the VM stack below `L->top` (see `t_sort`, `t_foreach`); writes above `L->top` need
+  `touch()`. `make test-gc` reruns both suites with a collection at every safepoint under ASan/UBSan/LSan (passes, ~10 s).
+  All 621 scripts loaded in one VM: 3.6 MB live heap (PC, 64-bit). One VM per process (collector state is global).
 - The loader needs a search path: scripts call `dofile("ClassLink.lua")` and `dofile("scripts/MiniGames/X.lua")`; the files are
   `.luc`. See `vm_searchpath` in lvm.c.
 
@@ -90,7 +95,8 @@ LuaPlus-style **Lua 5.0** dialect. Summary:
 - Globals the scripts read: `gApp`, `gCApp`, `gAppWidth`, `gAppHeight`, `gTileWidth`, ... (some are set by scripts, some by C++).
 
 ## Roadmap
-1. **VM completion:** the missing natives, then a simple mark-and-sweep GC, with regression tests in `tests/`.
+1. ~~**VM completion:** the missing natives, then a simple mark-and-sweep GC, with regression tests in `tests/`.~~ Done
+   (PC only; not yet compiled with VitaSDK). Open: the TODO(verify) items in docs/natives.md and docs/opcodes.md.
 2. **Resource layer:** parse `resources.xml`; image loading (JPG + GIF mask to RGBA, PNG, JP2), fonts, OGG audio. Keep all
    drawing behind a small `gfx_*` interface so PC (SDL2) and Vita backends can differ.
 3. **SDL2 PC frontend:** window, input, game loop that calls into the Lua `GameApp`. Read `gAppWidth/gAppHeight`; the Vita

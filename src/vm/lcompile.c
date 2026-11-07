@@ -245,6 +245,7 @@ Proto *vm_compile(VM *L, const char *src, size_t len, const char *chunkname, cha
     p->nline = c->ncode; p->line = (int *)malloc((size_t)c->ncode * sizeof(int));
     for (int i = 0; i < c->ncode; i++) p->line[i] = 1;
     p->p = (Proto **)calloc(1, sizeof(Proto *));
+    vm_gc_track((long)((size_t)c->nk * sizeof(Value) + (size_t)c->ncode * (4 + sizeof(int))));
     free(c);
     return p;
 }

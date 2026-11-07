@@ -29,6 +29,7 @@ int main(int argc, char **argv) {
     VM *L = vm_new(); vm_openlibs(L);
     stubmeta = vm_newtable();
     table_sets(L, stubmeta, "__index", vcf(stub_index)); table_sets(L, stubmeta, "__call", vcf(stub_call));
+    table_sets(L, L->registry, "stubmeta", vtab(stubmeta));   /* held from C: must be rooted for the GC */
     Table *gm = vm_newtable(); table_sets(L, gm, "__index", vcf(stub_index)); L->globals->meta = gm;
     vm_register(L, "RegisterLinkedClass", stub_noop);   /* real one comes from ClassLink.lua once loaded */
     FILE *lf = fopen(argv[2], "r"); char line[1024]; int total = 0, loaded = 0, ran = 0, failed = 0;
@@ -54,5 +55,10 @@ int main(int argc, char **argv) {
     }
     printf("files=%d loaded=%d main-chunk-ran-ok=%d failed=%d instructions=%llu\n", total, loaded, ran, failed, L->insn_count);
     for (int i = 0; i < nerr; i++) printf("  %3dx %s\n", errs[i].n, errs[i].msg);
+    VMGCStats gs = vm_gc_stats(); size_t before = vm_gc_bytes();
+    L->top = L->stack + 1; L->depth = 0; vm_gc_collect(L);
+    printf("heap: %zu KB before final collect, %zu KB live after (all 621 scripts' globals kept); %lu automatic collections\n",
+           before / 1024, vm_gc_bytes() / 1024, gs.collections);
+    fclose(lf); vm_free(L);
     return 0;
 }

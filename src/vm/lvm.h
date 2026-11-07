@@ -1,6 +1,7 @@
 /* lvm.h - minimal interpreter for the PopCap/LuaPlus-style Lua 5.0 bytecode found in main.pak.
  * Portable C99, no dependencies. Intended to run on PC (SDL2) and PS Vita (VitaSDK).
- * NOTE: no garbage collector yet (objects are never freed). */
+ * Memory: stop-the-world mark & sweep (see "garbage collector" in lvm.c). The collector state is
+ * process-global, so use one VM per process. Objects referenced only from C must be kept in L->registry. */
 #ifndef LVM_H
 #define LVM_H
 #include <stdint.h>
@@ -24,12 +25,16 @@ typedef struct Value {
     union { double n; int b; Str *s; Table *h; Closure *c; CFn f; void *u; } v;
 } Value;
 
-struct Str { Str *next; uint32_t hash; int len; char s[1]; };
+/* header shared by collectable objects (strings live in the intern table instead) */
+typedef struct GCHdr { struct GCHdr *gcnext; uint8_t gctype, marked; } GCHdr;
+
+struct Str { Str *next; uint32_t hash; int len; uint8_t marked; char s[1]; };
 
 typedef struct { Value k, v; } Node;
-struct Table { Value *arr; int asize; Node *node; int cap, used; Table *meta; };   /* arr: keys 0..asize-1 */
+struct Table { GCHdr gc; Value *arr; int asize; Node *node; int cap, used; Table *meta; };   /* arr: keys 0..asize-1 */
 
 struct Proto {
+    GCHdr gc;
     Str *src; int linedefined, nups, np, is_vararg, maxstack;
     int nk; Value *k;
     int nproto; Proto **p;
@@ -37,17 +42,18 @@ struct Proto {
     int nline; int *line;
 };
 
-struct UpVal { Value *v; Value closed; UpVal *next; };
-struct Closure { Proto *p; UpVal **up; int nup; };
+struct UpVal { GCHdr gc; Value *v; Value closed; UpVal *next; };
+struct Closure { GCHdr gc; Proto *p; UpVal **up; int nup; };
 
 #define STACKSZ 262144
 #define RBUF 1024
 #define MAXFR 400
 
-typedef struct { Proto *p; const uint32_t *pc; Value *limit; } Frame;
+typedef struct { Closure *cl; Proto *p; const uint32_t *pc; Value *limit; } Frame;
 
 struct VM {
     Value *stack, *top;
+    Value *hw;                /* highest stack slot written so far (GC clears stale slots up to here) */
     Table *globals;
     Table *registry;          /* objects referenced from C (e.g. the file metatable) */
     UpVal *openup;
@@ -69,6 +75,7 @@ static inline Value vtab(Table *h) { Value v; v.t = T_TABLE; v.v.h = h; return v
 static inline Value vcf(CFn f) { Value v; v.t = T_CFUNC; v.v.f = f; return v; }
 
 VM *vm_new(void);
+void vm_free(VM *L);            /* releases the VM and every object it allocated */
 Str *vm_str(const char *s, size_t len);
 Str *vm_cstr(const char *s);
 Table *vm_newtable(void);
@@ -100,9 +107,15 @@ extern const char *vm_script_root;
 extern const char *vm_searchpath[VM_MAXSEARCH];   /* NULL-terminated prefixes for dofile/require/getclass */
 extern const char *vm_write_root;                  /* base for io.open writes; NULL = vm_script_root */
 
-/* garbage collector */
+/* garbage collector: full collection now; bytes currently allocated; pause/stepmul parameters (returns old value;
+ * value <= 0 only reads). A collection starts automatically when allocation since the last one passes pause% of
+ * the memory that survived it (default 200 = memory may double). Collections only happen at interpreter safepoints
+ * or in vm_gc_collect, never inside a C function's own work. */
 void vm_gc_collect(VM *L);
 size_t vm_gc_bytes(void);
 int vm_gc_setparam(int stepmul, int value);
+typedef struct { unsigned long collections; size_t live_after_last, freed_last; } VMGCStats;
+VMGCStats vm_gc_stats(void);
+void vm_gc_track(long bytes);   /* internal: account for memory owned by a collectable object (lcompile.c) */
 
 #endif

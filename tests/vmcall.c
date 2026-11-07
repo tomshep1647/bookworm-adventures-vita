@@ -277,6 +277,43 @@ int main(int argc, char **argv) {
                    "\"scripts\\treasures\\AegisOfAthena.lua\"");
     }
 
+    puts("-- garbage collector");
+    {   Value big = vtab(vm_newtable());
+        for (int i = 0; i < 2000; i++) { char k[32]; snprintf(k, sizeof k, "key%d", i); table_set(L, big.v.h, vnum(i), vstr(vm_cstr(k))); }
+        table_sets(L, L->registry, "gc_keep", big);
+        vm_gc_collect(L); size_t base = vm_gc_bytes();      /* live data incl. the rooted table */
+        /* size of one copy made by a real script function, kept alive */
+        Buf o = {0}; put(&o, ""); callv(L, getpath(L, "DupTable"), &big, 1, &o); free(o.b);
+        table_sets(L, L->registry, "gc_copy", L->stack[1000]);
+        vm_gc_collect(L); size_t one = vm_gc_bytes() - base;
+        table_sets(L, L->registry, "gc_copy", NILV);
+        unsigned long c0 = vm_gc_stats().collections;
+        for (int round = 0; round < 50; round++) { o = (Buf){0}; put(&o, ""); callv(L, getpath(L, "DupTable"), &big, 1, &o); free(o.b); }
+        vm_gc_collect(L); size_t after = vm_gc_bytes();
+        printf("     heap: live %zu KB, one copy %zu KB, after 50 discarded copies + collect %zu KB (%lu automatic collections)\n",
+               base / 1024, one / 1024, after / 1024, vm_gc_stats().collections - c0 - 1);
+        check("a copy of the 2000-entry table is a real allocation", one > 1000 * sizeof(Value) ? "yes" : "no", "yes");
+        check("collect frees discarded copies (at most one may still sit in a stack slot)", after <= base + one + one / 4 ? "yes" : "no", "yes");
+        Value e = table_get(big.v.h, vnum(1999));
+        check("reachable table survives with its strings", e.t == T_STR ? e.v.s->s : "(lost)", "key1999");
+        table_sets(L, L->registry, "gc_keep", NILV);
+        vm_gc_collect(L);
+        check("unreferenced table is freed", vm_gc_bytes() < after ? "yes" : "no", "yes");
+    }
+    {   /* collect from inside a callback: the sort's working copy lives on the VM stack and must survive */
+        Value t = vtab(vm_newtable());
+        for (int i = 0; i < 40; i++) { char k[32]; snprintf(k, sizeof k, "s%02d", i); table_set(L, t.v.h, vnum(i), vstr(vm_cstr(k))); }
+        Value a[2] = {t, getpath(L, "collectgarbage")}; Buf o = {0}; put(&o, "");
+        callv(L, getpath(L, "table.sort"), a, 2, &o); free(o.b);
+        int ok = 1, seen[40] = {0};
+        for (int i = 0; i < 40; i++) { Value v = table_get(t.v.h, vnum(i)); int k;
+            if (v.t != T_STR || sscanf(v.v.s->s, "s%d", &k) != 1 || k < 0 || k >= 40 || seen[k]++) ok = 0; }
+        check("table.sort with collectgarbage as comparator keeps every element", ok ? "yes" : "no", "yes");
+    }
+    expect(L, "collectgarbage", "\"setpause\";150", "200");
+    expect(L, "collectgarbage", "\"setpause\";200", "150");
+
     printf("%d passed, %d failed\n", npass, nfail);
+    fflush(stdout); vm_free(L);
     return nfail;
 }

@@ -15,10 +15,148 @@
 
 const char *vm_script_root = ".";
 
-/* ---------------------------------------------------------------- strings */
+/* ------------------------------------------------------- garbage collector
+ * Stop-the-world mark & sweep; the scripts use no weak tables and no __gc, so nothing more is needed.
+ * - Tables, closures, prototypes and upvalues carry a GCHdr and are linked on G.all; strings are swept
+ *   from the intern table.
+ * - Roots: globals, the registry (objects held from C), rbuf, open upvalues, the running frames, and the VM
+ *   stack below the live boundary max(L->top, innermost frame limit). Stack slots above the boundary are
+ *   cleared on every collection, so no stale slot can ever point at freed memory.
+ * - A collection runs only at interpreter safepoints (NEWTABLE, CONCAT, CLOSURE, CALL) or from
+ *   vm_gc_collect / collectgarbage(). C functions therefore never see objects disappear in the middle of their
+ *   own work; the only requirement is that values they keep across a call back into Lua live on the VM stack. */
+enum { GCT_TABLE = 1, GCT_CLOSURE, GCT_PROTO, GCT_UPVAL };
+static struct {
+    GCHdr *all;
+    size_t total, threshold;            /* bytes allocated now; next automatic collection at */
+    int pause, stepmul;                 /* collectgarbage("setpause"/"setstepmul"); stepmul is kept for the API */
+    unsigned long ncollect; size_t live_last, freed_last;
+    GCHdr **gray; size_t ngray, capgray;
+} G = {NULL, 0, 4u << 20, 200, 200, 0, 0, 0, NULL, 0, 0};
+
+static void gc_account(long bytes) {
+    if (bytes < 0 && (size_t)(-bytes) > G.total) G.total = 0; else G.total = (size_t)((long)G.total + bytes);
+}
+void vm_gc_track(long bytes) { gc_account(bytes); }
+static void *gc_new(size_t sz, int type) {
+    GCHdr *o = (GCHdr *)calloc(1, sz);
+    if (!o) { fprintf(stderr, "lvm: out of memory\n"); abort(); }
+    o->gctype = (uint8_t)type; o->gcnext = G.all; G.all = o; G.total += sz;
+    return o;
+}
+#ifdef LVM_GC_STRESS
+#define GC_DUE() 1                      /* test builds: collect at every safepoint (make test-gc) */
+#else
+#define GC_DUE() (G.total >= G.threshold)
+#endif
+/* note a stack slot as written, so a later collection knows how far to clear */
+static void touch(VM *L, Value *p) { if (p > L->hw) L->hw = p; }
+
+static size_t proto_bytes(Proto *p) {
+    return sizeof(Proto) + (size_t)p->nk * sizeof(Value) + (size_t)p->nproto * sizeof(Proto *) +
+           (size_t)p->ncode * 4 + (size_t)p->nline * sizeof(int);
+}
+static void gc_free(GCHdr *o) {
+    switch (o->gctype) {
+    case GCT_TABLE: { Table *t = (Table *)o;
+        gc_account(-(long)(sizeof(Table) + (size_t)t->cap * sizeof(Node) + (size_t)t->asize * sizeof(Value)));
+        free(t->node); free(t->arr); break; }
+    case GCT_CLOSURE: { Closure *c = (Closure *)o;
+        gc_account(-(long)(sizeof(Closure) + (size_t)(c->nup + 1) * sizeof(UpVal *))); free(c->up); break; }
+    case GCT_PROTO: { Proto *p = (Proto *)o;
+        gc_account(-(long)proto_bytes(p)); free(p->k); free(p->p); free(p->code); free(p->line); break; }
+    case GCT_UPVAL: gc_account(-(long)sizeof(UpVal)); break;
+    }
+    free(o);
+}
+static void gc_markobj(GCHdr *o) {
+    if (!o || o->marked) return;
+    o->marked = 1;
+    if (G.ngray == G.capgray) {
+        G.capgray = G.capgray ? G.capgray * 2 : 1024;
+        G.gray = (GCHdr **)realloc(G.gray, G.capgray * sizeof(GCHdr *));
+        if (!G.gray) { fprintf(stderr, "lvm: out of memory (gc)\n"); abort(); }
+    }
+    G.gray[G.ngray++] = o;
+}
+static void gc_markvalue(Value v) {
+    switch (v.t) {
+    case T_STR: v.v.s->marked = 1; break;
+    case T_TABLE: gc_markobj(&v.v.h->gc); break;
+    case T_LFUNC: gc_markobj(&v.v.c->gc); break;
+    default: break;
+    }
+}
+static void gc_traverse(GCHdr *o) {
+    switch (o->gctype) {
+    case GCT_TABLE: { Table *t = (Table *)o;
+        if (t->meta) gc_markobj(&t->meta->gc);
+        for (int i = 0; i < t->asize; i++) gc_markvalue(t->arr[i]);
+        /* dead entries (nil value) keep their key only for pointer comparison; it is never dereferenced */
+        for (int i = 0; i < t->cap; i++) if (t->node[i].v.t != T_NIL) { gc_markvalue(t->node[i].k); gc_markvalue(t->node[i].v); }
+        break; }
+    case GCT_CLOSURE: { Closure *c = (Closure *)o;
+        gc_markobj(&c->p->gc);
+        for (int i = 0; i < c->nup; i++) if (c->up[i]) gc_markobj(&c->up[i]->gc);
+        break; }
+    case GCT_PROTO: { Proto *p = (Proto *)o;
+        if (p->src) p->src->marked = 1;
+        for (int i = 0; i < p->nk; i++) gc_markvalue(p->k[i]);
+        for (int i = 0; i < p->nproto; i++) if (p->p[i]) gc_markobj(&p->p[i]->gc);
+        break; }
+    case GCT_UPVAL: gc_markvalue(*((UpVal *)o)->v); break;
+    }
+}
+static void gc_sweep_strings(void);
 #define STRTAB 65536
 static Str *strtab[STRTAB];
 
+void vm_gc_collect(VM *L) {
+    size_t before = G.total;
+    /* live stack: everything below the boundary is kept (conservatively); everything above is cleared */
+    Value *bound = L->top;
+    if (L->depth > 0 && L->fr[L->depth - 1].limit > bound) bound = L->fr[L->depth - 1].limit;
+    if (bound > L->stack + STACKSZ) bound = L->stack + STACKSZ;
+    for (Value *p = bound; p <= L->hw && p < L->stack + STACKSZ; p++) *p = NILV;
+    L->hw = bound;
+    G.ngray = 0;
+    gc_markobj(&L->globals->gc);
+    gc_markobj(&L->registry->gc);
+    for (Value *p = L->stack; p < bound; p++) gc_markvalue(*p);
+    for (int i = 0; i < RBUF; i++) gc_markvalue(L->rbuf[i]);
+    for (int i = 0; i < L->depth; i++) { if (L->fr[i].cl) gc_markobj(&L->fr[i].cl->gc); gc_markobj(&L->fr[i].p->gc); }
+    for (UpVal *uv = L->openup; uv; uv = uv->next) gc_markobj(&uv->gc);
+    while (G.ngray > 0) gc_traverse(G.gray[--G.ngray]);
+    /* sweep */
+    GCHdr **pp = &G.all;
+    while (*pp) {
+        GCHdr *o = *pp;
+        if (o->marked) { o->marked = 0; pp = &o->gcnext; }
+        else { *pp = o->gcnext; gc_free(o); }
+    }
+    gc_sweep_strings();
+    G.ncollect++;
+    G.live_last = G.total; G.freed_last = before > G.total ? before - G.total : 0;
+    size_t next = G.total / 100 * (size_t)G.pause;
+    G.threshold = next > (1u << 20) ? next : (1u << 20);
+}
+size_t vm_gc_bytes(void) { return G.total; }
+int vm_gc_setparam(int stepmul, int value) {
+    int *prm = stepmul ? &G.stepmul : &G.pause, old = *prm;
+    if (value > 0) { *prm = value; if (!stepmul) { size_t next = G.live_last / 100 * (size_t)value; G.threshold = next > (1u << 20) ? next : (1u << 20); } }
+    return old;
+}
+/* free everything: all collectable objects, all strings, the GC's own buffers, the stack and the VM */
+void vm_free(VM *L) {
+    while (G.all) { GCHdr *o = G.all; G.all = o->gcnext; gc_free(o); }
+    for (int b = 0; b < STRTAB; b++) while (strtab[b]) { Str *x = strtab[b]; strtab[b] = x->next; free(x); }
+    free(G.gray); G.gray = NULL; G.ngray = G.capgray = 0;
+    G.total = 0; G.threshold = 4u << 20; G.live_last = G.freed_last = 0;
+    free(L->stack); free(L);
+}
+VMGCStats vm_gc_stats(void) { VMGCStats s; s.collections = G.ncollect; s.live_after_last = G.live_last; s.freed_last = G.freed_last; return s; }
+
+/* ---------------------------------------------------------------- strings */
 static uint32_t hash_bytes(const char *s, size_t n) {
     uint32_t h = 2166136261u ^ (uint32_t)n;
     for (size_t i = 0; i < n; i++) { h ^= (uint8_t)s[i]; h *= 16777619u; }
@@ -29,22 +167,30 @@ Str *vm_str(const char *s, size_t len) {
     for (Str *p = strtab[h & (STRTAB - 1)]; p; p = p->next)
         if (p->hash == h && (size_t)p->len == len && memcmp(p->s, s, len) == 0) return p;
     Str *n = (Str *)malloc(sizeof(Str) + len);
-    n->hash = h; n->len = (int)len; memcpy(n->s, s, len); n->s[len] = 0;
+    if (!n) { fprintf(stderr, "lvm: out of memory\n"); abort(); }
+    n->hash = h; n->len = (int)len; n->marked = 0; memcpy(n->s, s, len); n->s[len] = 0;
     n->next = strtab[h & (STRTAB - 1)]; strtab[h & (STRTAB - 1)] = n;
+    gc_account((long)(sizeof(Str) + len));
     return n;
 }
 Str *vm_cstr(const char *s) { return vm_str(s, strlen(s)); }
-
-/* allocation accounting for the GC (bytes; may be negative when memory is released) */
-static long gc_debt;
-static void gc_account(long bytes) { gc_debt += bytes; }
+static void gc_sweep_strings(void) {
+    for (int b = 0; b < STRTAB; b++) {
+        Str **pp = &strtab[b];
+        while (*pp) {
+            Str *x = *pp;
+            if (x->marked) { x->marked = 0; pp = &x->next; }
+            else { *pp = x->next; gc_account(-(long)(sizeof(Str) + (size_t)x->len)); free(x); }
+        }
+    }
+}
 
 /* ----------------------------------------------------------------- tables */
 /* The game's Lua dialect is 0-based (constructors, varargs, #t, t[#t] = v appends; see docs/natives.md),
  * so a table has an array part for the integer keys 0..asize-1, kept in order for pairs()/next(), and an
  * open-addressing hash part for everything else. Invariant: the hash never holds an integer key in
  * [0, asize] (a key equal to asize grows the array instead), which keeps table_len() trivial. */
-Table *vm_newtable(void) { return (Table *)calloc(1, sizeof(Table)); }
+Table *vm_newtable(void) { return (Table *)gc_new(sizeof(Table), GCT_TABLE); }
 
 static uint32_t hashval(Value k) {
     switch (k.t) {
@@ -251,6 +397,7 @@ static Proto *rfunc(Rd *r, Str *parent) {
     for (int i = 0; i < n; i++) p->p[i] = rfunc(r, p->src);
     n = ri(r); p->ncode = n; p->code = (uint32_t *)malloc((size_t)(n + 1) * 4);
     for (int i = 0; i < n; i++) p->code[i] = ru(r);
+    gc_account((long)(proto_bytes(p) - sizeof(Proto)));
     return p;
 }
 Proto *vm_load(VM *L, const uint8_t *data, size_t len) {
@@ -260,14 +407,11 @@ Proto *vm_load(VM *L, const uint8_t *data, size_t len) {
     r.p = 23;
     return rfunc(&r, NULL);
 }
-Proto *vm_newproto(void) { return (Proto *)calloc(1, sizeof(Proto)); }
-/* GC placeholders (the collector is added in the next step) */
-void vm_gc_collect(VM *L) { (void)L; }
-size_t vm_gc_bytes(void) { return 0; }
-int vm_gc_setparam(int stepmul, int value) { static int prm[2] = {200, 200}; int o = prm[stepmul != 0]; if (value > 0) prm[stepmul != 0] = value; return o; }
+Proto *vm_newproto(void) { return (Proto *)gc_new(sizeof(Proto), GCT_PROTO); }
 Closure *vm_closure(Proto *p) {
-    Closure *c = (Closure *)calloc(1, sizeof(Closure));
+    Closure *c = (Closure *)gc_new(sizeof(Closure), GCT_CLOSURE);
     c->p = p; c->nup = p->nups; c->up = (UpVal **)calloc((size_t)p->nups + 1, sizeof(UpVal *));
+    gc_account((long)((size_t)(p->nups + 1) * sizeof(UpVal *)));
     return c;
 }
 
@@ -275,7 +419,7 @@ Closure *vm_closure(Proto *p) {
 static UpVal *findupval(VM *L, Value *level) {
     UpVal **pp = &L->openup, *p;
     while ((p = *pp) != NULL && p->v >= level) { if (p->v == level) return p; pp = &p->next; }
-    UpVal *uv = (UpVal *)calloc(1, sizeof(UpVal));
+    UpVal *uv = (UpVal *)gc_new(sizeof(UpVal), GCT_UPVAL);
     uv->v = level; uv->next = *pp; *pp = uv;
     return uv;
 }
@@ -289,7 +433,9 @@ static Value gettm(Table *mt, const char *name) { return mt ? table_gets(mt, nam
 /* safe scratch area above both L->top and the running frame's registers */
 static Value *scratch(VM *L) {
     Value *lim = L->depth ? L->fr[L->depth - 1].limit : L->stack;
-    return L->top > lim ? L->top : lim;
+    Value *f = L->top > lim ? L->top : lim;
+    touch(L, f + 8);                      /* callers write a few slots from f before calling */
+    return f;
 }
 
 static Value vm_index(VM *L, Value obj, Value key) {
@@ -360,6 +506,7 @@ static int isfalse(Value v) { return v.t == T_NIL || (v.t == T_BOOL && !v.v.b); 
 static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs);
 
 int vm_call(VM *L, Value *f, int nargs) {
+    touch(L, f + 2 + nargs);
     if (f->t == T_TABLE) {
         Value h = gettm(f->v.h->meta, "__call");
         if (h.t == T_NIL) vm_error(L, "attempt to call a table value");
@@ -369,6 +516,7 @@ int vm_call(VM *L, Value *f, int nargs) {
     if (f->t == T_CFUNC) {
         L->top = f + 1 + nargs;
         int n = f->v.f(L, f + 1, nargs);
+        touch(L, f + n);
         for (int i = 0; i < n; i++) f[i] = L->rbuf[i];
         return n;
     }
@@ -412,7 +560,8 @@ static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
     int i;
     if (L->depth >= MAXFR - 1) vm_error(L, "stack overflow (call depth)");
     if (base + p->maxstack + 64 >= L->stack + STACKSZ) vm_error(L, "stack overflow");
-    L->fr[L->depth].p = p; L->fr[L->depth].pc = pc; L->fr[L->depth].limit = base + p->maxstack; L->depth++;
+    L->fr[L->depth].cl = cl; L->fr[L->depth].p = p; L->fr[L->depth].pc = pc; L->fr[L->depth].limit = base + p->maxstack; L->depth++;
+    touch(L, base + p->maxstack);
     if (p->is_vararg) {
         Table *arg = vm_newtable();
         int extra = nargs > p->np ? nargs - p->np : 0;
@@ -450,7 +599,7 @@ static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
         case 7: case 39: vm_setindex(L, vtab(L->globals), k[GBX(ins)], *ra); break;  /* SETGLOBAL */
         case 8: *cl->up[GB(ins)]->v = *ra; break;                            /* SETUPVAL */
         case 9: case 38: case 40: { Value key = *RKB(ins), val = *RKC(ins); vm_setindex(L, *ra, key, val); break; } /* SETTABLE */
-        case 10: *ra = vtab(vm_newtable()); break;                           /* NEWTABLE */
+        case 10: *ra = vtab(vm_newtable()); if (GC_DUE()) vm_gc_collect(L); break;   /* NEWTABLE (safepoint) */
         case 11: { Value obj = base[GB(ins)]; Value key = *RKC(ins); ra[1] = obj; *ra = vm_index(L, obj, key); break; } /* SELF */
         case 12: case 13: case 14: case 15: case 17: {                       /* ADD SUB MUL DIV MOD */
             double x, y; arith_num(L, RKB(ins), &x); arith_num(L, RKC(ins), &y);
@@ -485,7 +634,9 @@ static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
                 if (v->t == T_STR) { memcpy(buf + o, v->v.s->s, (size_t)v->v.s->len); o += (size_t)v->v.s->len; }
                 else { snprintf(nb, sizeof nb, "%.14g", v->v.n); size_t l = strlen(nb); memcpy(buf + o, nb, l); o += l; }
             }
-            *ra = vstr(vm_str(buf, total)); free(buf); break;
+            *ra = vstr(vm_str(buf, total)); free(buf);
+            if (GC_DUE()) vm_gc_collect(L);                                   /* safepoint */
+            break;
         }
         case 22: pc += GSBX(ins); break;                                      /* JMP */
         case 23: case 24: case 25: {                                          /* EQ LT LE */
@@ -504,6 +655,7 @@ static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
             int b = GB(ins), c = GC(ins), n;
             int op = (int)(ins & 63);
             if (b != 0) { n = b - 1; L->top = ra + b; } else n = (int)(L->top - (ra + 1));
+            if (GC_DUE()) vm_gc_collect(L);                                   /* safepoint: args are below L->top */
             if ((op == 44 || op == 45) && ra[1].t == T_NOSELF) { memmove(ra + 1, ra + 2, (size_t)(n - 1) * sizeof(Value)); n--; L->top--; }
             int nres = vm_call(L, ra, n);
             if (op == 28 || op == 45) {                                       /* tail call: return all results */
@@ -539,6 +691,7 @@ static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
             int nres = vm_call(L, cb, 2);
             for (i = 0; i < nvar; i++) ra[2 + i] = i < nres ? cb[i] : NILV;
             if (ra[2].t == T_NIL) pc++; else pc += GSBX(*pc) + 1;
+            if (GC_DUE()) vm_gc_collect(L);                                   /* safepoint (iterators allocate) */
             break;
         }
         case 33: case 34: {                                                   /* SETLIST SETLISTO */
@@ -557,7 +710,9 @@ static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
                 if ((d & 63) == 0) nc->up[i] = findupval(L, base + GB(d));
                 else nc->up[i] = cl->up[GB(d)];
             }
-            ra->t = T_LFUNC; ra->v.c = nc; break;
+            ra->t = T_LFUNC; ra->v.c = nc;
+            if (GC_DUE()) vm_gc_collect(L);                                   /* safepoint */
+            break;
         }
         /* --- LuaPlus extensions: member access relative to `self` (R0) --- */
         case 41: {                                                            /* SETMEMBER (bare name in a method) */
@@ -648,7 +803,7 @@ static int b_assert(VM *L, Value *a, int n) {
 }
 static int b_pcall(VM *L, Value *a, int n) {
     if (n < 1) vm_error(L, "bad argument #1 to 'pcall'");
-    Value *f = L->top; for (int i = 0; i < n; i++) f[i] = a[i]; L->top = f + n;
+    Value *f = L->top; touch(L, f + n); for (int i = 0; i < n; i++) f[i] = a[i]; L->top = f + n;
     int r = vm_pcall(L, f, n - 1);
     if (r < 0) { L->rbuf[0] = NILV; L->rbuf[1] = vstr(vm_cstr(L->errmsg)); return 2; }
     L->rbuf[0] = vbool(1); for (int i = 0; i < r; i++) L->rbuf[i + 1] = f[i];
@@ -724,6 +879,7 @@ static Proto *load_fp(VM *L, FILE *fp, const char *name) {
 /* run proto p with nargs arguments taken from args; results land in L->rbuf, count returned */
 static int run_proto(VM *L, Proto *p, Value *args, int nargs) {
     Value *f = scratch(L), *old = L->top;
+    touch(L, f + 1 + nargs);
     f->t = T_LFUNC; f->v.c = vm_closure(p);
     for (int i = 0; i < nargs; i++) f[1 + i] = args[i];
     L->top = f + 1 + nargs;
@@ -1247,7 +1403,7 @@ static int t_rawcontains(VM *L, Value *a, int n) {
  * arguments, below L->top) where the garbage collector can see them, never only in C locals. */
 static int t_foreach(VM *L, Value *a, int n) {
     checktab(L, a, n, 0, "foreach");
-    Value *st = L->top; st[0] = NILV; L->top = st + 1;      /* st[0]: iteration key */
+    Value *st = L->top; touch(L, st + 4); st[0] = NILV; L->top = st + 1;      /* st[0]: iteration key */
     Value v;
     while (table_next(a[0].v.h, st[0], &st[0], &v) > 0) {
         Value *f = st + 1; f[0] = a[1]; f[1] = st[0]; f[2] = v; L->top = f + 3;
@@ -1268,6 +1424,7 @@ static int t_sort(VM *L, Value *a, int n) {
     Table *t = checktab(L, a, n, 0, "sort"); int len = table_len(t); if (len < 2) return 0;
     Value *arr = L->top;
     if (arr + len + 64 >= L->stack + STACKSZ) vm_error(L, "table too large to sort");
+    touch(L, arr + len + 4);
     for (int i = 0; i < len; i++) arr[i] = table_get(t, vnum(i));   /* 0-based */
     L->top = arr + len;
     int usecmp = n > 1 && a[1].t != T_NIL;
@@ -1349,7 +1506,7 @@ void vm_openlibs(VM *L) {
 VM *vm_new(void) {
     VM *L = (VM *)calloc(1, sizeof(VM));
     L->stack = (Value *)calloc(STACKSZ, sizeof(Value));
-    L->top = L->stack + 1;
+    L->top = L->stack + 1; L->hw = L->top;
     L->globals = vm_newtable();
     L->registry = vm_newtable();
     table_sets(L, L->globals, "_G", vtab(L->globals));
