@@ -1,0 +1,104 @@
+# Project: run a PopCap PC game on the PS Vita
+
+## Goal
+Make a working PS Vita version of an old 2D PC game (it looks like *Bookworm Adventures Volume 2*; this is inferred from file
+names, not confirmed) from the files of the owner's own copy. The original source code is gone. The first milestone is **one
+playable battle encounter** on a real Vita, not the whole game. Everything built for that encounter is reused for the rest.
+
+The owner's setup: PC with WSL2, a hacked Vita (HENkaku/taiHEN) with the game data on an SD2Vita card (`ux0:`), and
+`ur0:data/libshacccg.suprx` installed so vitaGL apps work. Claude Code cannot touch the Vita: the owner copies builds over
+and reports results and logs back.
+
+## Rules (read first)
+- **Assets are not ours.** `input/` and `build/` are git-ignored. Never commit, upload or bundle anything extracted from the
+  pak. Only our own code goes in git. This is for the owner's personal use on their own device.
+- **Say what is verified.** Distinguish "ran on PC", "ran in the test suite" and "ran on the Vita". Never claim device behaviour
+  you have not seen the owner confirm.
+- **Evidence over guessing.** When the original behaviour of a script function or engine call is unclear, read the bytecode
+  (`tools/dis.py`) and the call sites before inventing semantics. Mark anything inferred with a `TODO(verify)` comment.
+- **Small steps, always green.** Run `make test` before saying something works. Commit after each working step.
+- Keep `src/vm/` portable C99, no dependencies, `-Wall -Wextra` clean (it must compile with VitaSDK's `arm-vita-eabi-gcc`).
+
+## Layout
+```
+input/            the owner's main.pak (git-ignored)
+build/            extracted files and build output (git-ignored)
+src/vm/           lvm.c / lvm.h - interpreter for the game's Lua bytecode (portable C99)
+tests/            vmtest.c (load all scripts + run main chunks against stubs), vmcall.c (call real script functions)
+tools/            unpak.py (pak extractor), luac50.py (bytecode parser module), dis.py (disassembler)
+docs/opcodes.md   bytecode format and full opcode table
+scripts/          run_vmtest.sh
+```
+Commands: `make extract` (needs `input/main.pak`), `make` (build), `make test`.
+Disassemble a script: `python3 tools/dis.py build/extracted/scripts/BattleEngine.luc`.
+
+## What the pak contains (5,157 files)
+Extracted with `tools/unpak.py`. Paths use backslashes and mixed case (the game was written for Windows), so lookups must be
+case-insensitive (the VM's loader does this on Linux; Vita FAT already is).
+- **Images (~3,900):** mostly `name.jpg` (colour) plus `name_.gif` (alpha mask, the PopCap convention); also ~40 `.jp2` and ~40 `.png`.
+- **Animations:** ~270 `.pam` (PopCap animation format). Reader not written yet.
+- **Audio:** ~160 `.ogg`, a few `.wav`, one `.mo3` (tracker music; check what it is used for before deciding anything).
+- **Data:** XML configs including `properties/resources.xml` (image/sound/font ids), bitmap font definitions, `.lore` text files,
+  `data/compressed.txt` (the dictionary, CRLF lines, verified by hand: each line is an optional decimal prefix length plus a
+  suffix; word = previous_word[:prefix] + suffix, and the prefix length carries over from the previous line when omitted.
+  Example: `aah`, `3ed`, `ing`, `s`, `2l`, `3iis` decodes to aah, aahed, aahing, aahs, aal, aaliis).
+- **Scripts:** 621 `.luc` files (compiled Lua). **The gameplay logic is here**: battle engine, board, creatures, dialogue.
+  The C++ engine only provides drawing, sound, input and a few services.
+
+### Pak format (implemented in tools/unpak.py)
+Every byte is XORed with 0xF7. `u32 magic 0xBAC04AC0, u32 version 0`, then index entries `u8 flags (0x80 = end), u8 name_len,
+name, u32 size, u64 filetime`, then the file bodies concatenated in index order.
+
+## The Lua bytecode (full table in docs/opcodes.md)
+LuaPlus-style **Lua 5.0** dialect. Summary:
+- Header `1B 'Lua'` + `56 01 01 04 04 04 06 08 09 09 08` + 8-byte double test number.
+- Function: source string, linedefined i32, lastlinedefined i32, nups/numparams/is_vararg/maxstack bytes, lineinfo, locvars,
+  upvalue names, constants (tag 0 nil, 1 bool, 3 double, 4 int32, 5 string), child protos, code. Debug info is intact.
+- Instruction word: OP bits 0-5, C 6-14, B 15-23, A 24-31; Bx = bits 6-23; sBx = Bx - 131071; operand value >= 250 means constant.
+- Standard 5.0 ops, with numbering shifted by +2 from JMP onwards, plus PopCap extensions. The extensions only occur in
+  functions where register 0 is `self` (class methods): 41 SETMEMBER, 42 GETMEMBER, 43 SELF_R0 (followed by 44 CALL_S / 45
+  TAILCALL_S), 46 INTCAST; and 36/37/38/40 are constant-operand forms of GETTABLE/GETGLOBAL/SETTABLE.
+- Vararg functions get an `arg` table in the register after the fixed params (as in 5.0).
+- **Open question, TODO(verify):** op 43/44 on a name that is really a global (e.g. `setmetatable`). The VM looks it up on `self`,
+  falls back to the global and drops the implicit self argument (marker `T_NOSELF`). Everything that has run so far is
+  consistent with this, but method bodies are mostly unexercised.
+
+## VM status (src/vm)
+- All 621 scripts load. 618 main chunks run against stubbed engine objects. The 3 failures (`packs/BossList*`) need the native
+  `table.contains`.
+- **No garbage collector yet** (objects are never freed). Must be added before running on the Vita (512 MB total RAM).
+- Missing natives, in rough priority (discover exact semantics from call sites; `grep`/`dis.py` them):
+  `table.contains`, `table.removeidx`, `table.rawcontains`; `string.find` (Lua patterns, ~34 uses), `string.tonum`,
+  `string.addslashes`; `loadstring`, `collectgarbage`, `setprot`, `getclass`; `io.open/close`.
+  `require` is currently an alias of `dofile`.
+- Done: base library subset, `string` (len, sub, byte, char, upper, lower, rep, format), `table` (getn, setn, insert, remove,
+  foreach, foreachi, sort), `math`, metatables (`__index`, `__newindex`, `__call`), upvalues, varargs, generic and numeric `for`.
+- The loader needs a search path: scripts call `dofile("ClassLink.lua")` and `dofile("scripts/MiniGames/X.lua")`; the files are
+  `.luc`. See `vm_searchpath` in lvm.c.
+
+## What the C++ engine must provide (found by scanning the scripts)
+- **Resource constants** `IMAGE_*`, `SOUND_*`, `FONT_*`, `MUSIC_*`... created as globals from `properties/resources.xml`.
+- **Tables:** `profile` (Get, Set, KeyExists, Save, Delete), `sexy` (NextRand, PlaySample, GetFilesInDirectory, PrintWarning,
+  GetPopAnimLabelFrame, DebugMsgBox, StrLess).
+- **Object methods:** fonts (StringWidth, GetAscent, GetHeight), images (GetCelWidth, GetCelHeight, GetWidth), and the widget
+  object behind `mCObj` (CreateLuaWidget, WrapWidget and friends; see `scripts/common/LuaWidget.luc` and `App.luc`).
+- Globals the scripts read: `gApp`, `gCApp`, `gAppWidth`, `gAppHeight`, `gTileWidth`, ... (some are set by scripts, some by C++).
+
+## Roadmap
+1. **VM completion:** the missing natives, then a simple mark-and-sweep GC, with regression tests in `tests/`.
+2. **Resource layer:** parse `resources.xml`; image loading (JPG + GIF mask to RGBA, PNG, JP2), fonts, OGG audio. Keep all
+   drawing behind a small `gfx_*` interface so PC (SDL2) and Vita backends can differ.
+3. **SDL2 PC frontend:** window, input, game loop that calls into the Lua `GameApp`. Read `gAppWidth/gAppHeight`; the Vita
+   screen is 960x544, so plan scaling. First visible goal: the main menu.
+4. **One battle:** Lex against one early enemy via `BattleEngine` (letter board, word entry, dictionary check, damage, enemy
+   animation via `.pam`, UI, sounds).
+5. **Vita port:** VitaSDK build (`VITASDK=/usr/local/vitasdk`), VPK packaging, data under `ux0:data/`. Rendering via vitaGL or
+   SDL2-for-Vita (decide then; libshacccg is installed on the owner's Vita). Log to `ux0:data/<app>/log.txt` so the owner can
+   send crashes back. Check memory early: texture budget and the GC.
+
+## Working notes
+- The dictionary check and many tuning values (gem bonuses, spawn chances, word-length bonuses) are in script constants and XML,
+  not C++ - read them there.
+- The scripts' error messages include the original source file and line (debug info is intact), which makes engine/stub
+  mismatches easy to locate.
+- Keep a short log of decisions and findings in `docs/` as you go (new formats, engine call semantics you verified).

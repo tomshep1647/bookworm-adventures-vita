@@ -1,0 +1,8 @@
+# The game's assets and anything extracted from them belong to EA/PopCap. Never commit them.
+input/
+build/
+*.pak
+*.vpk
+*.o
+*.elf
+*.self
