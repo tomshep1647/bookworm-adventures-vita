@@ -136,7 +136,7 @@ BUILD_ID     := $(shell git describe --always --dirty 2>/dev/null || echo nogit)
 VCFLAGS  := -O2 -Wall -Wextra -std=gnu99 -D_DEFAULT_SOURCE -DBUILD_ID='"$(BUILD_ID)"' -DTITLE_ID='"$(VITA_TITLEID)"' \
             -Isrc/vm -Isrc/res -Isrc/vita -Isrc/engine -Isrc/gfx -Isrc/screens -Ithird_party/stb -I$(VFONT_DIR) \
             -I$(VITASDK)/arm-vita-eabi/include/SDL2
-VITA_SRC := $(VMSRC) $(RESSRC) src/engine/engine.c $(GFXSRC) $(SCRSRC) src/gfx/painter_gfx.c src/gfx/gfx_sdl.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/applog.c src/vita/main.c tests/vmtest.c
+VITA_SRC := $(VMSRC) $(RESSRC) src/engine/engine.c $(GFXSRC) $(SCRSRC) src/gfx/painter_gfx.c src/gfx/gfx_sdl.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/applog.c src/vita/texprobe.c src/vita/main.c tests/vmtest.c
 VITA_OBJ := $(patsubst %.c,$(VB)/obj/%.o,$(VITA_SRC))
 # SDL2 (vdpm install sdl2) with the system stubs it needs (sdl2-config --libs lists them)
 VITA_LIBS := $(shell $(VITASDK)/arm-vita-eabi/bin/sdl2-config --libs 2>/dev/null) -lSceDisplay_stub -lSceCtrl_stub -lSceTouch_stub -lScePower_stub -lSceSysmem_stub -lSceLibKernel_stub -lm

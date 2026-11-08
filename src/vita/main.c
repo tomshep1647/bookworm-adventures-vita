@@ -28,6 +28,7 @@
 #include "fs.h"
 #include "gfx.h"
 #include "menuapp.h"
+#include "texprobe.h"
 #include "viewer.h"
 
 #define DATA_ROOT "ux0:data/bookworm"
@@ -199,6 +200,13 @@ int main(void) {
     SceCtrlData first;
     memset(&first, 0, sizeof first);
     sceCtrlPeekBufferPositive(0, &first, 1);
+    if (first.buttons & SCE_CTRL_RTRIGGER) {         /* R held: texture memory probe (texprobe.c), then quit */
+        log_line("R held at launch: texture memory probe");
+        texprobe_run();
+        log_line("texprobe: done");
+        sceKernelExitProcess(0);
+        return 0;
+    }
     if (!(first.buttons & SCE_CTRL_LTRIGGER)) {      /* menu mode: SDL owns the display */
         run_menu();
         sceKernelExitProcess(0);

@@ -59,3 +59,22 @@ twice). Device behaviour is not confirmed; only the analysis is.
 - `libogg libvorbis` for OGG music/sounds, unless we use stb_vorbis (header-only).
 - `vitaGL` (+ libmathneon, vitaShaRK, taihen, SceShaccCgExt; pulled automatically) or `sdl2_vitagl` only if we
   choose OpenGL rendering. No OpenJPEG package exists: JPEG 2000 needs offline conversion or vendoring.
+
+## Texture memory (why cdram free goes from 114,688 KB to 0)
+Source read: SDL2 branch, `src/render/vitagxm/SDL_render_vita_gxm_memory.c` and `..._tools.c` (fetched from libsdl-org/SDL; the
+installed `libSDL2.a` has the same functions `gxm_init`, `create_gxm_texture`). Not run on the device yet.
+- **Yes, SDL reserves a pool, and it is all of CDRAM.** On the first texture it calls `sceKernelGetFreeMemorySize`, rounds
+  `size_cdram` to 256 KB and allocates one block `gpu_texture_pool` of that size (minus 256 KB if rounding went over), maps it
+  into GXM and manages it with an mspace. That is the drop to 0. No hint or size setting exists (only `SDL_HINT_VITA_TOUCH_MOUSE_DEVICE`
+  is Vita-specific); the pool size is fixed by whatever CDRAM is free then.
+- **What is taken before the pool:** only the 3 display buffers (4 x 960 x 544 B, 256 KB aligned = 2 MB each, 6 MB; CDRAM). The ring buffers, depth/stencil,
+  patcher and vertex pools are `USER_RW_UNCACHE` main memory, not CDRAM. So the pool is about 114,688 - 6,144 = **108,544 KB (106 MB)**, estimated.
+  Our 800x600 canvas target (1.9 MB) is inside it.
+- **When the pool is full** `create_gxm_texture` logs `CDRAM texture allocation failed` and takes a separate `USER_RW_UNCACHE` block
+  per texture (counts against the app's main memory, not CDRAM); `SDL_CreateTexture` only fails if that fails too.
+  Textures are 4 bytes/pixel (ABGR8888), width rounded up to 8.
+- **Budget:** `TEX_BUDGET` (src/vita/menuapp.c) is now **64 MB** (was 24): about 60% of the estimated pool, leaving room
+  for the canvas, label textures and mspace fragmentation. The menu needs ~9 MB. This number is derived from the source, not measured.
+- **Test for the owner:** `make vita`, install, hold **R** while launching. `texprobe.c` creates 1 MB textures until SDL reports the
+  fallback, then 16 more, and logs `texprobe:` lines (free memory before/after the renderer and first texture, `RESULT n x 1 MB textures; m MB fit
+  in SDL's CDRAM pool`) to `ux0:data/bookworm/log.txt`, then exits. Expect m close to 100; if it is far lower, lower `TEX_BUDGET` to about 60% of m.

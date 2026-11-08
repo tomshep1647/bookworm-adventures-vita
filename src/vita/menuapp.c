@@ -16,7 +16,7 @@
 #define H 600
 #define STAT_FRAMES 300
 #define MAX_STAT_LINES 24      /* one line per 300 frames; stop logging after this many (the log is size-checked) */
-#define TEX_BUDGET (24ul * 1024 * 1024)   /* texture memory for the menu scene (it needs about 9 MB) */
+#define TEX_BUDGET (64ul * 1024 * 1024)   /* SDL gives textures all free CDRAM, about 106 MB (docs/vita.md, Texture memory); the menu needs about 9 MB */
 
 static int g_quit;
 static const MenuAppCfg *g_cfg;
