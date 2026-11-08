@@ -17,7 +17,7 @@ typedef struct {
     Image img;
     int have_img;
     char img_msg[600];              /* error or warning for the current image */
-    char line[VIEWER_LINES][128];   /* status lines set by the platform code (VM check, memory, ...) */
+    char line[VIEWER_LINES][200];   /* status lines set by the platform code (VM check, memory, ...) */
     uint32_t line_color[VIEWER_LINES];
 } Viewer;
 

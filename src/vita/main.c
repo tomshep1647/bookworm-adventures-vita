@@ -3,7 +3,11 @@
  *
  * No libraries beyond VitaSDK's own stubs: the screen is drawn in software (swfb.c) and handed to SceDisplay.
  * Game data is read from DATA_ROOT/main.pak (the game's own pak, read in place), or from the extracted files
- * in DATA_ROOT if there is no pak. Nothing from the pak is in the VPK. Output (stdout/stderr, including the VM check) goes to DATA_ROOT/log.txt.
+ * in DATA_ROOT if there is no pak. Nothing from the pak is in the VPK.
+ *
+ * Log: DATA_ROOT/log.txt through applog.c, one sceIoOpen/Write/Close per line (no stdio, nothing buffered), so it
+ * survives crashes. The earlier build reopened stdout and stderr onto the same file with freopen and left a 0-byte
+ * log on the device; see docs/vita.md. The log status (OK with line/byte count, or FAILED with the error) is on screen.
  *
  * Controls: Left/Right previous/next image, L/R jump 10, Triangle run the VM check (once), Start quit.
  */
@@ -15,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "applog.h"
 #include "swfb.h"
 #include "fs.h"
 #include "viewer.h"
@@ -31,6 +36,9 @@ const SceSize sceUserMainThreadStackSize = 1024 * 1024;
 #ifndef BUILD_ID
 #define BUILD_ID "dev"
 #endif
+#ifndef TITLE_ID
+#define TITLE_ID "?"
+#endif
 
 int vmtest_main(int argc, char **argv);   /* tests/vmtest.c, compiled with -Dmain=vmtest_main */
 
@@ -40,8 +48,9 @@ static int g_cur;
 static int display_init(void) {
     for (int i = 0; i < 2; i++) {
         SceUID uid = sceKernelAllocMemBlock("bookworm_fb", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, FB_BLOCK, NULL);
-        if (uid < 0) { printf("sceKernelAllocMemBlock(fb%d) = 0x%08X\n", i, (unsigned)uid); return -1; }
-        if (sceKernelGetMemBlockBase(uid, &g_fb[i]) < 0) return -1;
+        if (uid < 0) { log_line("sceKernelAllocMemBlock(fb%d) = 0x%08X", i, (unsigned)uid); return -1; }
+        int r = sceKernelGetMemBlockBase(uid, &g_fb[i]);
+        if (r < 0) { log_line("sceKernelGetMemBlockBase(fb%d) = 0x%08X", i, (unsigned)r); return -1; }
         memset(g_fb[i], 0, FB_BYTES);
     }
     return 0;
@@ -59,22 +68,44 @@ static void display_show(const uint32_t *frame) {
     fb.width = SCREEN_W;
     fb.height = SCREEN_H;
     int r = sceDisplaySetFrameBuf(&fb, SCE_DISPLAY_SETBUF_NEXTFRAME);
-    if (r < 0) printf("sceDisplaySetFrameBuf = 0x%08X\n", (unsigned)r);
+    if (r < 0) { static int logged; if (!logged++) log_line("sceDisplaySetFrameBuf = 0x%08X", (unsigned)r); }
     sceDisplayWaitVblankStart();
     g_cur = back;
 }
 
-static void set_line(Viewer *v, int i, uint32_t color, const char *text) {
-    snprintf(v->line[i], sizeof v->line[i], "%s", text);
+#define GREEN FB_RGB(120, 230, 120)
+#define RED FB_RGB(255, 90, 90)
+#define LINE_VM 0
+#define LINE_MEM 1
+#define LINE_LOG 2
+
+static void set_line(Viewer *v, int i, uint32_t color, const char *text, int to_log) {
+    snprintf(v->line[i], sizeof v->line[i], "%.190s", text);
     v->line_color[i] = color;
-    printf("%s\n", text);
+    if (to_log) log_line("%s", text);
+}
+
+/* the log's own status, refreshed before every frame */
+static void show_log_status(Viewer *v) {
+    set_line(v, LINE_LOG, log_ok() ? GREEN : RED, log_status(), 0);
+}
+
+static void memory_text(char *buf, size_t sz) {
+    struct mallinfo mi = mallinfo();
+    SceKernelFreeMemorySizeInfo fm;
+    memset(&fm, 0, sizeof fm);
+    fm.size = sizeof fm;
+    if (sceKernelGetFreeMemorySize(&fm) >= 0)
+        snprintf(buf, sz, "memory: malloc %d KB in use (arena %d KB); free: user %d KB, cdram %d KB, phycont %d KB",
+                 mi.uordblks / 1024, mi.arena / 1024, fm.size_user / 1024, fm.size_cdram / 1024, fm.size_phycont / 1024);
+    else
+        snprintf(buf, sz, "memory: malloc %d KB in use (arena %d KB)", mi.uordblks / 1024, mi.arena / 1024);
 }
 
 static void show_memory(Viewer *v) {
-    struct mallinfo mi = mallinfo();
-    char buf[128];
-    snprintf(buf, sizeof buf, "malloc: %d KB in use, %d KB arena", mi.uordblks / 1024, mi.arena / 1024);
-    set_line(v, 1, 0, buf);
+    char buf[200];
+    memory_text(buf, sizeof buf);
+    set_line(v, LINE_MEM, 0, buf, 1);
 }
 
 static void run_vm_check(Viewer *v) {
@@ -82,40 +113,53 @@ static void run_vm_check(Viewer *v) {
     char *argv[] = {"vmtest", DATA_ROOT, fs_pak_path() ? "-" : DATA_ROOT "/filelist.txt", NULL};
     if (!fs_pak_path()) {
         FILE *f = fopen(argv[2], "r");
-        if (!f) { set_line(v, 0, FB_RGB(255, 90, 90), "VM check: no main.pak and no " DATA_ROOT "/filelist.txt"); return; }
+        if (!f) { set_line(v, LINE_VM, RED, "VM check: no main.pak and no " DATA_ROOT "/filelist.txt", 1); return; }
         fclose(f);
     }
-    printf("--- VM check ---\n");
+    char mem[200];
+    memory_text(mem, sizeof mem);
+    log_line("--- VM check: start (script list: %s) ---", argv[2]);
+    log_line("before VM check: %s", mem);
     SceUInt64 t0 = sceKernelGetProcessTimeWide();
-    int rc = vmtest_main(3, argv);
+    int rc = vmtest_main(3, argv);   /* its report lines go to the log (vmtest.c, VMTEST_LOG) */
     SceUInt64 t1 = sceKernelGetProcessTimeWide();
     fs_mount(DATA_ROOT, NULL, 0);   /* vmtest_main mounted it again; reset to a clean state for the viewer */
-    char buf[128];
-    snprintf(buf, sizeof buf, "VM check: %s in %.1f s (details in log.txt)", rc == 0 ? "all scripts loaded and ran" : "FAILED",
+    char buf[160];
+    snprintf(buf, sizeof buf, "VM check: %s (rc %d) in %.2f s", rc == 0 ? "all scripts loaded and ran" : "FAILED", rc,
              (double)(t1 - t0) / 1e6);
-    set_line(v, 0, rc == 0 ? FB_RGB(120, 230, 120) : FB_RGB(255, 90, 90), buf);
+    set_line(v, LINE_VM, rc == 0 ? GREEN : RED, buf, 1);
     show_memory(v);
+    log_line("--- VM check: end ---");
 }
 
 int main(void) {
     /* log first, so even an early failure leaves a trace */
-    if (freopen(DATA_ROOT "/log.txt", "w", stdout)) {
-        setvbuf(stdout, NULL, _IONBF, 0);
-        if (freopen(DATA_ROOT "/log.txt", "a", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
-    }
-    printf("bookworm-vita test build " BUILD_ID "\n");
+    log_start(DATA_ROOT "/log.txt", "bookworm-vita test build " BUILD_ID " (title " TITLE_ID ")");
+    log_line("log: %s", log_status());
 
-    if (display_init() != 0) { sceKernelExitProcess(0); return 0; }
+    if (display_init() != 0) { log_line("display init failed, exiting"); sceKernelExitProcess(0); return 0; }
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_DIGITAL);
 
     uint32_t *frame = (uint32_t *)malloc(FB_BYTES);
-    if (!frame) { printf("out of memory for frame\n"); sceKernelExitProcess(0); return 0; }
+    if (!frame) { log_line("out of memory for the %d KB frame, exiting", FB_BYTES / 1024); sceKernelExitProcess(0); return 0; }
     Fb fb = {frame, SCREEN_W, SCREEN_H, SCREEN_W};
 
     static Viewer v;
+    SceUInt64 t0 = sceKernelGetProcessTimeWide();
     viewer_init(&v, DATA_ROOT, "IMAGE_DIALOG");
-    if (!v.have_manifest) printf("resources.xml: %s\n", v.m.err);
-    set_line(&v, 0, 0, "Triangle: run the script VM check (takes a while; screen freezes until done)");
+    SceUInt64 t1 = sceKernelGetProcessTimeWide();
+    log_line("data source: %s", v.source);
+    if (fs_pak_path())
+        log_line("pak: %s, %d files, index %u KB in memory (mounted in %.3f s)", fs_pak_path(), fs_pak_files(),
+                 (unsigned)(fs_pak_index_bytes() / 1024), (double)(t1 - t0) / 1e6);
+    if (v.have_manifest) {
+        int images = 0;
+        for (int i = 0; i < v.m.count; i++) images += v.m.res[i].type == RES_IMAGE;
+        log_line("resources.xml: %d resources, %d images", v.m.count, images);
+    } else {
+        log_line("resources.xml / data: %s", v.m.err[0] ? v.m.err : "not loaded");
+    }
+    set_line(&v, LINE_VM, 0, "Triangle: run the script VM check (takes a while; screen freezes until done)", 0);
     show_memory(&v);
 
     const char *title = "bookworm-vita test  " BUILD_ID;
@@ -135,14 +179,16 @@ int main(void) {
         if (pressed & SCE_CTRL_LTRIGGER) { viewer_step(&v, -10); dirty = 1; }
         if ((pressed & SCE_CTRL_TRIANGLE) && !vm_done) {
             vm_done = 1;
-            set_line(&v, 0, FB_RGB(255, 220, 90), "VM check running...");
+            set_line(&v, LINE_VM, FB_RGB(255, 220, 90), "VM check running...", 0);
+            show_log_status(&v);
             viewer_draw(&v, &fb, title, controls);
             display_show(frame);
             run_vm_check(&v);
             dirty = 1;
         }
         if (dirty) {
-            if (v.have_manifest) printf("show %s: %s\n", v.m.res[v.idx].id, v.have_img ? "ok" : v.img_msg);
+            if (v.have_manifest) log_line("show %s: %s", v.m.res[v.idx].id, v.have_img ? "ok" : v.img_msg);
+            show_log_status(&v);
             viewer_draw(&v, &fb, title, controls);
             display_show(frame);
             dirty = 0;
@@ -150,7 +196,7 @@ int main(void) {
             sceDisplayWaitVblankStart();
         }
     }
-    printf("exit\n");
+    log_line("exit (Start pressed); %s", log_ok() ? "log OK" : log_first_error());
     viewer_free(&v);
     free(frame);
     sceKernelExitProcess(0);

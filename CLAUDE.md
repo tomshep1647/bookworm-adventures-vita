@@ -35,9 +35,11 @@ src/res/          fs.c (data access: main.pak first, loose files as fallback), p
 src/gfx/          gfx.h drawing/input interface; gfx_sdl.c PC backend
 src/pc/           resview.c - SDL2 image viewer (`make resview`, needs libsdl2-dev)
 src/vita/         Vita test app: main.c (SceDisplay/SceCtrl), swfb.c + viewer.c (portable software screen), preview_pc.c
+                  applog.c (log.txt: open/append/close per line, size-checked; never freopen stdout)
 third_party/stb/  stb_image.h (vendored decoder, public domain)
 tests/            vmtest.c (load all scripts + run main chunks against stubs), vmcall.c (call real script functions),
-                  restest.c (manifest parse + decode every manifest image), paktest.c (pak reader + fs mount);
+                  restest.c (manifest parse + decode every manifest image), paktest.c (pak reader + fs mount),
+                  logtest.c (app logger);
                   with input/main.pak present, make test reruns restest and vmtest from the pak and diffs the results
 tools/            unpak.py (pak extractor), luac50.py (bytecode parser module), dis.py (disassembler)
 docs/opcodes.md   bytecode format and full opcode table

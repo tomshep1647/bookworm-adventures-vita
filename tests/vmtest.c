@@ -2,6 +2,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef VMTEST_LOG
+/* Vita build: report lines go to the app log (one open/append/close per line), not to stdout */
+#include "applog.h"
+#define printf log_printf
+#endif
 /* --- stubs standing in for the C++ engine --- */
 static Table *stubmeta;
 static Value newstub(VM *L) { Table *t = vm_newtable(); t->meta = stubmeta; (void)L; return vtab(t); }

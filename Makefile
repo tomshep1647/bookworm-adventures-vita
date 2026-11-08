@@ -12,7 +12,7 @@ SDL_CFLAGS := $(shell sdl2-config --cflags 2>/dev/null)
 SDL_LIBS   := $(shell sdl2-config --libs 2>/dev/null)
 
 .PHONY: all extract test test-gc clean resview
-all: $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak
+all: $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest
 
 $(B)/vmtest: $(VMSRC) src/vm/lvm.h tests/vmtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -Isrc/vm $(VMSRC) tests/vmtest.c -o $@ -lm
@@ -26,6 +26,10 @@ $(B)/paktest: $(RESSRC) $(RESHDR) tests/paktest.c | $(B)
 # vmtest reading the scripts through fs (main.pak or loose files), as the Vita build does
 $(B)/vmtest-pak: $(VMSRC) src/vm/lvm.h $(RESSRC) $(RESHDR) tests/vmtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -D_DEFAULT_SOURCE -DVMTEST_PAK -Isrc/vm $(RESINC) $(VMSRC) $(RESSRC) tests/vmtest.c -o $@ -lm
+
+# the Vita app's line logger, PC backend
+$(B)/logtest: src/vita/applog.c src/vita/applog.h tests/logtest.c | $(B)
+	$(CC) $(CFLAGS) -std=c99 -D_DEFAULT_SOURCE -Isrc/vita src/vita/applog.c tests/logtest.c -o $@
 
 # PC viewer: shows one image from resources.xml in an SDL2 window
 resview: $(B)/resview
@@ -51,7 +55,8 @@ test-gc: | $(B)
 	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) $(RESSRC) tests/restest.c -o $(B)/restest-gc -lm
 	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) $(RESSRC) tests/paktest.c -o $(B)/paktest-gc -lm
 	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE -DVMTEST_PAK -Isrc/vm $(RESINC) $(VMSRC) $(RESSRC) tests/vmtest.c -o $(B)/vmtest-pak-gc -lm
-	VMTEST=$(B)/vmtest-gc VMCALL=$(B)/vmcall-gc RESTEST=$(B)/restest-gc PAKTEST=$(B)/paktest-gc VMTESTPAK=$(B)/vmtest-pak-gc \
+	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE -Isrc/vita src/vita/applog.c tests/logtest.c -o $(B)/logtest-gc
+	VMTEST=$(B)/vmtest-gc VMCALL=$(B)/vmcall-gc RESTEST=$(B)/restest-gc PAKTEST=$(B)/paktest-gc VMTESTPAK=$(B)/vmtest-pak-gc LOGTEST=$(B)/logtest-gc \
 	  scripts/run_vmtest.sh
 
 clean:
@@ -69,9 +74,9 @@ VITA_NAME    := Bookworm Vita Test
 VITA_VER     := 01.00
 VFONT_DIR    := $(VITASDK)/share/gcc-arm-vita-eabi/samples/common
 BUILD_ID     := $(shell git describe --always --dirty 2>/dev/null || echo nogit)
-VCFLAGS  := -O2 -Wall -Wextra -std=gnu99 -D_DEFAULT_SOURCE -DBUILD_ID='"$(BUILD_ID)"' \
+VCFLAGS  := -O2 -Wall -Wextra -std=gnu99 -D_DEFAULT_SOURCE -DBUILD_ID='"$(BUILD_ID)"' -DTITLE_ID='"$(VITA_TITLEID)"' \
             -Isrc/vm -Isrc/res -Isrc/vita -Ithird_party/stb -I$(VFONT_DIR)
-VITA_SRC := $(VMSRC) $(RESSRC) src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/main.c tests/vmtest.c
+VITA_SRC := $(VMSRC) $(RESSRC) src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/applog.c src/vita/main.c tests/vmtest.c
 VITA_OBJ := $(patsubst %.c,$(VB)/obj/%.o,$(VITA_SRC))
 VITA_LIBS := -lSceDisplay_stub -lSceCtrl_stub -lSceSysmem_stub -lSceLibKernel_stub -lm
 
@@ -83,7 +88,7 @@ $(VB)/obj/%.o: %.c $(wildcard src/*/*.h) | $(B)
 	@test -x $(VCC) || { echo "arm-vita-eabi-gcc not found; set VITASDK (now $(VITASDK))"; exit 1; }
 	$(VCC) $(VCFLAGS) -c $< -o $@
 # vmtest.c becomes a function the Vita app calls (Triangle on the test screen)
-$(VB)/obj/tests/vmtest.o: VCFLAGS += -Dmain=vmtest_main -DVMTEST_PAK
+$(VB)/obj/tests/vmtest.o: VCFLAGS += -Dmain=vmtest_main -DVMTEST_PAK -DVMTEST_LOG
 
 $(VB)/bookworm.elf: $(VITA_OBJ)
 	$(VCC) -Wl,-q $(VITA_OBJ) -o $@ $(VITA_LIBS)
@@ -100,5 +105,5 @@ $(VB)/bookworm-test.vpk: $(VB)/eboot.bin $(VB)/param.sfo
 # The same test screen rendered on PC to build/vita-preview.ppm (check layout without the device)
 vita-preview: $(RESSRC) src/vita/*.c src/vita/*.h | $(B)
 	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE -Isrc/res -Isrc/vita -Ithird_party/stb -I$(VFONT_DIR) \
-	  $(RESSRC) src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/preview_pc.c -o $(B)/vita-preview -lm
+	  $(RESSRC) src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/applog.c src/vita/preview_pc.c -o $(B)/vita-preview -lm
 	$(B)/vita-preview $(if $(wildcard input/main.pak),input,$(B)/extracted) $(B)/vita-preview.ppm

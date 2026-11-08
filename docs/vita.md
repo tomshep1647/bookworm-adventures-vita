@@ -10,9 +10,31 @@ no vdpm packages are needed yet. The VPK contains only `eboot.bin` and `sce_sys/
 - `swfb.c` / `viewer.c` (portable): software drawing, 8x8 PSPSDK debug font (included from the SDK samples at build
   time, `font8x8.c`), the image viewer. `make vita-preview` renders the same screen on PC to `build/vita-preview.ppm`.
 - Data: `ux0:data/bookworm/main.pak` (the game's own pak, read in place, see docs/resources.md). Without a pak the
-  extracted files in the same folder are used. Log: `ux0:data/bookworm/log.txt` (stdout+stderr).
+  extracted files in the same folder are used. Log: `ux0:data/bookworm/log.txt` (see Log below).
 - Triangle runs `tests/vmtest.c` on the device (compiled in as `vmtest_main`, with `-DVMTEST_PAK`). With a pak the
   script list comes from the pak index; with loose files it needs `ux0:data/bookworm/filelist.txt` (`build/filelist.txt`).
+
+## Log (src/vita/applog.c)
+Every line is its own `sceIoOpen(WRONLY|CREAT|APPEND)` / `sceIoWrite` / `sceIoClose`, timestamped in seconds since start.
+The first line uses `TRUNC` instead of `APPEND`, so each launch starts a new log. Nothing goes through newlib stdio,
+and only one handle is ever open. After every line, `sceIoGetstat` must report the number of bytes written so far.
+The on-screen line shows "log <path> OK (n lines, n bytes)" in green, or "FAILED: <first error>" in red.
+If writes fail and a later one succeeds, the log gets a note saying how many lines were lost.
+The VM check's report (`vmtest_main`) goes through `log_printf` (`-DVMTEST_LOG`). Not captured: the VM's
+`fprintf(stderr)` just before `abort()` on out-of-memory, and Lua `print`. Both go to newlib's stdout/stderr.
+PC test: `tests/logtest.c` (same code, stdio backend).
+
+**Why build 1d2d405 left a 0-byte log** (owner report: images shown, VM check OK, `log.txt` 0 bytes after a clean quit,
+twice). Device behaviour is not confirmed; only the analysis is.
+- The old code called `freopen(log, "w", stdout)` + `setvbuf(_IONBF)`, then `freopen(log, "a", stderr)`.
+- Every report used `printf`. The path and folder were right, and the folder is writable: the file was created.
+- Disassembly of VitaSDK's libc.a (`_fcntl2sony`, `_write_r`) shows the flag translation (w -> WRONLY|CREAT|TRUNC,
+  a -> WRONLY|CREAT|APPEND) and the `sceIoWrite` path are correct.
+- So the file was created and truncated, and then the writes were lost. That leaves the code's own risks:
+  - two write handles on the same file at once;
+  - the stdout handle was never closed (`sceKernelExitProcess` skips stdio cleanup);
+  - `setvbuf` was unchecked, and buffered output would never be flushed.
+- Which of these the Vita's FAT/exFAT driver actually trips on is TODO(verify), but the new logger has none of them.
 
 ## Portability checks done (PC, not device)
 - VM + resource layer compile with arm-vita-eabi-gcc 15.2 `-Wall -Wextra`: no warnings.

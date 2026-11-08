@@ -29,6 +29,10 @@ if ${PAKTEST:-./build/paktest} "$PAKTMP" "$@" > build/paktest.out; then
 else
     grep -E '^FAIL' build/paktest.out | head -20; tail -1 build/paktest.out; exit 1
 fi
+echo "log checks:"
+LOGTMP=build/logtest.tmp; rm -rf "$LOGTMP"
+${LOGTEST:-./build/logtest} "$LOGTMP" > build/logtest.out || { grep -E '^FAIL' build/logtest.out; tail -1 build/logtest.out; exit 1; }
+tail -1 build/logtest.out
 if [ -f input/main.pak ]; then
     # same suites again, reading everything from the pak: results must match the loose-file runs
     echo "resource checks from main.pak:"
