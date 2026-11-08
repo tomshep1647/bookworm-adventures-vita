@@ -30,10 +30,16 @@ and reports results and logs back.
 input/            the owner's main.pak (git-ignored)
 build/            extracted files and build output (git-ignored)
 src/vm/           lvm.c / lvm.h - interpreter for the game's Lua bytecode (portable C99); lcompile.c - loadstring subset
-tests/            vmtest.c (load all scripts + run main chunks against stubs), vmcall.c (call real script functions)
+src/res/          fs.c (case-insensitive game paths), resources.c (resources.xml), image.c (JPG/PNG/GIF + mask -> RGBA)
+src/gfx/          gfx.h drawing/input interface; gfx_sdl.c PC backend
+src/pc/           resview.c - SDL2 image viewer (`make resview`, needs libsdl2-dev)
+third_party/stb/  stb_image.h (vendored decoder, public domain)
+tests/            vmtest.c (load all scripts + run main chunks against stubs), vmcall.c (call real script functions),
+                  restest.c (manifest parse + decode every manifest image)
 tools/            unpak.py (pak extractor), luac50.py (bytecode parser module), dis.py (disassembler)
 docs/opcodes.md   bytecode format and full opcode table
 docs/natives.md   library semantics and the evidence for them (0-based dialect)
+docs/resources.md resources.xml, image/mask conventions, what is decoded and what is not
 scripts/          run_vmtest.sh
 ```
 Commands: `make extract` (needs `input/main.pak`), `make` (build), `make test`, `make test-gc` (GC stress + sanitizers).
@@ -103,8 +109,9 @@ LuaPlus-style **Lua 5.0** dialect. Summary:
 ## Roadmap
 1. ~~**VM completion:** the missing natives, then a simple mark-and-sweep GC, with regression tests in `tests/`.~~ Done
    (PC only; not yet compiled with VitaSDK). Open: the TODO(verify) items in docs/natives.md and docs/opcodes.md.
-2. **Resource layer:** parse `resources.xml`; image loading (JPG + GIF mask to RGBA, PNG, JP2), fonts, OGG audio. Keep all
-   drawing behind a small `gfx_*` interface so PC (SDL2) and Vita backends can differ.
+2. **Resource layer** (in progress, PC only; see docs/resources.md). Done: `resources.xml` parser, JPG/PNG/GIF + mask to
+   RGBA (test suite), `gfx_*` interface + SDL2 viewer (compiles; not yet run). Open: JPEG 2000 (19 manifest images),
+   fonts, OGG audio. Keep all drawing behind `gfx_*` so PC (SDL2) and Vita backends can differ.
 3. **SDL2 PC frontend:** window, input, game loop that calls into the Lua `GameApp`. Read `gAppWidth/gAppHeight`; the Vita
    screen is 960x544, so plan scaling. First visible goal: the main menu.
 4. **One battle:** Lex against one early enemy via `BattleEngine` (letter board, word entry, dictionary check, damage, enemy

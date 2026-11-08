@@ -15,3 +15,9 @@ if ${VMCALL:-./build/vmcall} build/extracted > build/vmcall.out; then
 else
     grep -A2 '^FAIL' build/vmcall.out; tail -1 build/vmcall.out; exit 1
 fi
+echo "resource checks:"
+if ${RESTEST:-./build/restest} build/extracted > build/restest.out; then
+    grep -E '^(images:|[0-9]+ passed)' build/restest.out
+else
+    grep -E '^FAIL' build/restest.out | head -20; tail -1 build/restest.out; exit 1
+fi

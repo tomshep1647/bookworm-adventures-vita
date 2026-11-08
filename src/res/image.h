@@ -1,0 +1,21 @@
+/* image.h - load a game image to 32-bit RGBA, PopCap style.
+ *
+ * Image paths have no extension. The colour image is name.{jpg,png,gif,jp2} and the optional alpha mask
+ * is name_.{gif,png,jpg,jp2} or _name.* in the same directory (SexyAppFramework convention). The mask's
+ * blue channel becomes the alpha of the colour image; a mask without a colour image gives a white image
+ * with that alpha. See docs/resources.md.
+ */
+#ifndef IMAGE_H
+#define IMAGE_H
+
+typedef struct {
+    int w, h;
+    unsigned char *rgba;    /* w*h*4 bytes, R G B A, not premultiplied */
+} Image;
+
+/* Load the image at rel (relative to the fs root, no extension needed). Returns 0 on success; on failure
+ * returns -1 and writes a message to err. warn (may be NULL) receives a non-fatal note, e.g. an ignored mask. */
+int img_load(Image *img, const char *rel, char *err, int errsz, char *warn, int warnsz);
+void img_free(Image *img);
+
+#endif
