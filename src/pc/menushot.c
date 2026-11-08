@@ -129,6 +129,7 @@ int main(int argc, char **argv) {
     MainMenu m;
     mm_init(&m, "Lex");
     mm_read_profile(&m);
+    mm_load_anim(&m);                  /* frame 0 of Lex's idle loop */
     Canvas c;
     canvas_init(&c, 800, 600);
     mm_draw(&m, &c);

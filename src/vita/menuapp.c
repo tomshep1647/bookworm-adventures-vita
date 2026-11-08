@@ -134,6 +134,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
     MainMenu m;
     mm_init(&m, "Lex");                /* TODO: the real profile (users/NAME.dat) and its name */
     mm_read_profile(&m);
+    log_line("Lex animation (mmlex.pam): %s", mm_load_anim(&m) == 0 ? "loaded" : "NOT loaded, menu has no Lex");
     m.focus = mm_default_focus(&m);    /* D-pad starts on Adventure; the first touch or mouse move clears it */
     log_line("first focus: %s", mm_name(m.focus));
     if (gfx_init("Bookworm Adventures (rebuild)", W, H, 960, 544) != 0) { log_line("gfx_init failed"); return -1; }
@@ -150,7 +151,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
 
     double sum_work = 0, worst_work = 0, sum_frame = 0, worst_frame = 0, sum_draw = 0;
     int worst_work_at = 0, frames = 0, win_frames = 0, stat_lines = 0, win_start = 1;
-    double frame_start = cfg->now();
+    double frame_start = cfg->now(), last_anim = frame_start;
     log_line("menu loop: start");
     while (!g_quit && (cfg->max_frames == 0 || frames < cfg->max_frames)) {
         cfg->poll();
@@ -159,6 +160,8 @@ int menuapp_run(const MenuAppCfg *cfg) {
         if (g_quit) break;
 
         double a = cfg->now();
+        mm_update(&m, a - last_anim);
+        last_anim = a;
         gfx_painter_frame(&gp);
         gfx_clear(0, 0, 0);
         mm_paint(&m, &gp.base);
@@ -197,6 +200,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
     gfx_painter_free(&gp);
     gfx_texture_destroy(lab);
     gfx_texture_destroy(hint);
+    mm_free(&m);
     gfx_shutdown();
     eng_shutdown();
     return 0;

@@ -159,6 +159,7 @@ int main(int argc, char **argv) {
     MainMenu m;
     mm_init(&m, "Lex");                /* TODO: the real profile (users/NAME.dat) and its name */
     mm_read_profile(&m);
+    mm_load_anim(&m);                  /* Lex idling (src/anim); the menu works without him if the file is missing */
     Canvas c;
     canvas_init(&c, W, H);
     if (self) SDL_setenv("SDL_VIDEODRIVER", "dummy", 0);
@@ -171,7 +172,11 @@ int main(int argc, char **argv) {
         static GfxPainter gp;          /* the same path the Vita uses: textures uploaded once, drawn as quads */
         gfx_painter_init(&gp, NULL);
         gfx_painter_scene(&gp, "mainmenu", 24ul * 1024 * 1024);
+        unsigned last_ms = SDL_GetTicks();
         while (!g_quit) {
+            unsigned now_ms = SDL_GetTicks();
+            mm_update(&m, (now_ms - last_ms) / 1000.0);
+            last_ms = now_ms;
             GfxEvent ev;
             while (gfx_poll(&ev) != GFX_EV_NONE) activate(&m, handle(&m, &ev));
             gfx_painter_frame(&gp);
@@ -186,6 +191,7 @@ int main(int argc, char **argv) {
     gfx_texture_destroy(screen);
     gfx_shutdown();
     canvas_free(&c);
+    mm_free(&m);
     eng_shutdown();
     return rc;
 }

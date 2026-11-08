@@ -11,4 +11,8 @@ static void cp_blit(Painter *p, const char *key, const Image *img, int sx, int s
 static void cp_fill(Painter *p, int x, int y, int w, int h, Rgba c) {
     canvas_fill_rect(((CanvasPainter *)p)->canvas, x, y, w, h, c, CANVAS_NORMAL);
 }
-void canvas_painter_init(CanvasPainter *p, Canvas *c) { p->base.blit = cp_blit; p->base.fill = cp_fill; p->canvas = c; }
+static void cp_quad(Painter *p, const char *key, const Image *img, const GfxQuad *q) {
+    (void)key;
+    canvas_blit_quad(((CanvasPainter *)p)->canvas, img, q);
+}
+void canvas_painter_init(CanvasPainter *p, Canvas *c) { p->base.blit = cp_blit; p->base.fill = cp_fill; p->base.draw_quad = cp_quad; p->canvas = c; }

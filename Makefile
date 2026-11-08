@@ -6,9 +6,10 @@ VMSRC  := src/vm/lvm.c src/vm/lcompile.c
 RESSRC := src/res/fs.c src/res/pak.c src/res/resources.c src/res/image.c src/res/font.c
 RESHDR := src/res/fs.h src/res/pak.h src/res/resources.h src/res/image.h src/res/font.h
 GFXSRC := src/gfx/canvas.c src/gfx/painter.c
-ENGSRC = src/engine/engine.c $(VMSRC) $(RESSRC) $(GFXSRC)
+ANIMSRC := src/anim/pam.c
+ENGSRC = src/engine/engine.c $(VMSRC) $(RESSRC) $(GFXSRC) $(ANIMSRC)
 SCRSRC = src/screens/mainmenu.c
-ENGINC = -Isrc/engine -Isrc/vm -Isrc/gfx -Isrc/screens $(RESINC)
+ENGINC = -Isrc/anim -Isrc/engine -Isrc/vm -Isrc/gfx -Isrc/screens $(RESINC)
 RESINC := -Isrc/res -Ithird_party/stb
 
 # SDL2 is only needed for the PC frontend; everything else builds without it.
@@ -25,7 +26,7 @@ pseudo:
 # exe names vs script calls (needs the owner's build/exe_strings_ascii.txt; never commit it)
 exe-api:
 	python3 tools/exe_api.py $(B)/exe_strings_ascii.txt $(B)/pseudo
-all: $(B)/vitamenu $(B)/menuinput $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot $(if $(SDL_LIBS),$(B)/game)
+all: $(B)/pamtest_c $(B)/pamdump $(B)/vitamenu $(B)/menuinput $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot $(if $(SDL_LIBS),$(B)/game)
 
 $(B)/vmtest: $(VMSRC) src/vm/lvm.h tests/vmtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -Isrc/vm $(VMSRC) tests/vmtest.c -o $@ -lm
@@ -39,6 +40,13 @@ $(B)/paktest: $(RESSRC) $(RESHDR) tests/paktest.c | $(B)
 # vmtest reading the scripts through fs (main.pak or loose files), as the Vita build does
 $(B)/vmtest-pak: $(VMSRC) src/vm/lvm.h $(RESSRC) $(RESHDR) tests/vmtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -D_DEFAULT_SOURCE -DVMTEST_PAK -Isrc/vm $(RESINC) $(VMSRC) $(RESSRC) tests/vmtest.c -o $@ -lm
+
+# the PAM player: synthetic-file unit test, and a one-frame renderer for tests/pamplayer_test.py
+PAMDEPS := src/anim/pam.c src/anim/pam.h $(RESSRC) $(RESHDR) $(GFXSRC) src/gfx/*.h
+$(B)/pamtest_c: $(PAMDEPS) tests/pamtest_c.c | $(B)
+	$(CC) $(CFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) -Isrc/gfx -Isrc/anim $(RESSRC) $(GFXSRC) src/anim/pam.c tests/pamtest_c.c -o $@ -lm
+$(B)/pamdump: $(PAMDEPS) src/pc/pamdump.c | $(B)
+	$(CC) $(CFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) -Isrc/gfx -Isrc/anim $(RESSRC) $(GFXSRC) src/anim/pam.c src/pc/pamdump.c -o $@ -lm
 
 # bitmap fonts + canvas
 $(B)/fonttest: $(RESSRC) $(RESHDR) $(GFXSRC) src/gfx/canvas.h tests/fonttest.c | $(B)
@@ -119,6 +127,7 @@ test-gc: | $(B)
 	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE -Isrc/vita src/vita/applog.c tests/logtest.c -o $(B)/logtest-gc
 	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) -Isrc/gfx $(RESSRC) $(GFXSRC) tests/fonttest.c -o $(B)/fonttest-gc -lm
 	$(CC) $(GCFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) src/pc/boot.c -o $(B)/boot-gc -lm
+	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) -Isrc/gfx -Isrc/anim $(RESSRC) $(GFXSRC) src/anim/pam.c tests/pamtest_c.c -o $(B)/pamtest_c-gc -lm && $(B)/pamtest_c-gc | tail -1
 	VMTEST=$(B)/vmtest-gc VMCALL=$(B)/vmcall-gc RESTEST=$(B)/restest-gc PAKTEST=$(B)/paktest-gc VMTESTPAK=$(B)/vmtest-pak-gc LOGTEST=$(B)/logtest-gc FONTTEST=$(B)/fonttest-gc BOOT=$(B)/boot-gc CHURN=1 \
 	  scripts/run_vmtest.sh
 
@@ -138,9 +147,9 @@ VITA_VER     := 01.00
 VFONT_DIR    := $(VITASDK)/share/gcc-arm-vita-eabi/samples/common
 BUILD_ID     := $(shell git describe --always --dirty 2>/dev/null || echo nogit)
 VCFLAGS  := -O2 -Wall -Wextra -std=gnu99 -D_DEFAULT_SOURCE -DBUILD_ID='"$(BUILD_ID)"' -DTITLE_ID='"$(VITA_TITLEID)"' \
-            -Isrc/vm -Isrc/res -Isrc/vita -Isrc/engine -Isrc/gfx -Isrc/screens -Ithird_party/stb -I$(VFONT_DIR) \
+            -Isrc/vm -Isrc/res -Isrc/vita -Isrc/anim -Isrc/engine -Isrc/gfx -Isrc/screens -Ithird_party/stb -I$(VFONT_DIR) \
             -I$(VITASDK)/arm-vita-eabi/include/SDL2
-VITA_SRC := $(VMSRC) $(RESSRC) src/engine/engine.c $(GFXSRC) $(SCRSRC) src/gfx/painter_gfx.c src/gfx/gfx_sdl.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/applog.c src/vita/texprobe.c src/vita/main.c tests/vmtest.c
+VITA_SRC := $(VMSRC) $(RESSRC) $(ANIMSRC) src/engine/engine.c $(GFXSRC) $(SCRSRC) src/gfx/painter_gfx.c src/gfx/gfx_sdl.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/applog.c src/vita/texprobe.c src/vita/main.c tests/vmtest.c
 VITA_OBJ := $(patsubst %.c,$(VB)/obj/%.o,$(VITA_SRC))
 # SDL2 (vdpm install sdl2) with the system stubs it needs (sdl2-config --libs lists them)
 VITA_LIBS := $(shell $(VITASDK)/arm-vita-eabi/bin/sdl2-config --libs 2>/dev/null) -lSceDisplay_stub -lSceCtrl_stub -lSceTouch_stub -lScePower_stub -lSceSysmem_stub -lSceLibKernel_stub -lm

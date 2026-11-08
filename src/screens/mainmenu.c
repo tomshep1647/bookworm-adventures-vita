@@ -57,6 +57,23 @@ void mm_read_profile(MainMenu *m) {
     m->unlocked[MM_TOME] = profile_flag("UnlockedBestiary");   /* "Bestiary unlocked" = Tome of Knowledge, TODO(verify) */
 }
 
+int mm_load_anim(MainMenu *m) {
+    if (m->lex_pam) return 0;
+    Pam *p = (Pam *)calloc(1, sizeof *p);
+    char err[160];
+    if (!p) return -1;
+    if (pam_load(p, "images/pam/mmlex.pam", err, sizeof err) != 0) { fprintf(stderr, "menu: Lex not loaded: %s\n", err); free(p); return -1; }
+    int stop = pam_find_stop(p, 0);
+    pam_player_init(&m->lex, p, 0, stop >= 0 ? stop : p->main.nframes - 1);
+    m->lex_pam = p;
+    return 0;
+}
+void mm_update(MainMenu *m, double dt) { if (m->lex_pam) pam_player_update(&m->lex, dt); }
+void mm_free(MainMenu *m) {
+    if (m->lex_pam) { pam_free(m->lex_pam); free(m->lex_pam); }
+    m->lex_pam = NULL;
+}
+
 static void draw_id(Painter *p, const char *id, int x, int y) {
     const Image *img = eng_image(id, NULL, NULL);
     if (img) p->blit(p, id, img, 0, 0, img->w, img->h, x, y, NULL);
@@ -83,7 +100,7 @@ void mm_paint(const MainMenu *m, Painter *c) {
     /* hovered building: its highlighted copy over the painted one */
     int h = m->hover >= 0 ? m->hover : m->focus;
     if (h >= 0 && B[h].over && m->unlocked[h] && h != MM_TOME) draw_id(c, B[h].over, B[h].ox, B[h].oy);
-    /* Lex (mmlex.pam) would be drawn here: not yet, needs the PAM reader */
+    if (m->lex_pam) pam_draw(m->lex_pam, m->lex.frame, c, (float)MM_LEX_X, (float)MM_LEX_Y, NULL);    /* above the buildings, below the tome */
     draw_id(c, h == MM_TOME && m->unlocked[MM_TOME] ? "IMAGE_MM_TOME_OVER" : "IMAGE_MM_TOME", 320, 444);
     for (int b = 0; b < MM_COUNT; b++)
         if (B[b].padlock && !m->unlocked[b])

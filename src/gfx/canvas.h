@@ -7,6 +7,7 @@
 #ifndef CANVAS_H
 #define CANVAS_H
 #include "image.h"
+#include "gfx.h"                 /* GfxQuad only */
 
 typedef struct { unsigned char r, g, b, a; } Rgba;
 typedef struct {
@@ -28,6 +29,9 @@ void canvas_blit(Canvas *c, const Image *img, int sx, int sy, int sw, int sh, in
 /* same, stretched to dw x dh (nearest neighbour) */
 void canvas_blit_scaled(Canvas *c, const Image *img, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh,
                         const Rgba *tint, int mode);
+/* general quad, same geometry and blending as gfx_draw_quad (gfx.h): src rect into the dst rect, rotated by angle around the pivot,
+ * nearest neighbour sampled at pixel centres; r,g,b multiply the texel, a multiplies alpha; GFX_BLEND_ADD = additive */
+void canvas_blit_quad(Canvas *c, const Image *img, const GfxQuad *q);
 /* write an 8-bit RGB PNG (stored deflate blocks, no compression). Returns 0. */
 int canvas_write_png(const Canvas *c, const char *path);
 

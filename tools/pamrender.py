@@ -11,10 +11,14 @@ def dec(path,pix):
     w,h=int(p[0]),int(p[1])
     raw=subprocess.run(['ffmpeg','-v','error','-i',path,'-f','rawvideo','-pix_fmt',pix,'-'],capture_output=True).stdout
     return w,h,raw
+_idx=None
 def find(base):
+    """case-insensitive lookup of base.{jpg,gif,png} in the part image folder (the pak's names are mixed case)"""
+    global _idx
+    if _idx is None: _idx={os.path.basename(f).lower():f for f in glob.glob(R+'*')}
     for e in ('.jpg','.gif','.png'):
-        g=glob.glob(R+base+e)
-        if g: return g[0]
+        f=_idx.get((base+e).lower())
+        if f: return f
 cache={}
 def image(name):
     b=name.replace('(add)','').lower()
@@ -41,13 +45,14 @@ def state_at(tl,k):
             o=live[c['id']]; o['m']=rotm(c.get('rot',0),c['x'],c['y']); 
             if 'color' in c: o['col']=c['color']
     return live
-def draw(h,tl,k,M,canvas,W,H):
+def draw(h,tl,k,M,canvas,W,H,pc=(255,255,255,255)):
     live=state_at(tl,k)
     for id in sorted(live):
         o=live[id]; a=o['a']; MM=mul(M,o['m'])
+        col=tuple(pc[i]*(o['col'][i] if o['col'] else 255)//255 for i in range(4))   # colour is inherited down the sprite chain; RGB tints the texel, A scales alpha (same rule as src/anim/pam.c)
         if a['sprite']:
             sp=h['sprites'][a['res']]
-            draw(h,sp,(k-o['start'])%len(sp),MM,canvas,W,H)
+            draw(h,sp,(k-o['start'])%len(sp),MM,canvas,W,H,col)
         else:
             name=h['parts'][a['res']][0]; w,hh,px=image(name)
             r,x,y=pam.image_transform(h['parts'][a['res']][1])
@@ -66,13 +71,14 @@ def draw(h,tl,k,M,canvas,W,H):
                     if 0<=iu<w and 0<=iv<hh:
                         q=(iv*w+iu)*4; al=px[q+3]
                         if al==0: continue
-                        if o['col']: al=al*o['col'][3]//255
+                        al=al*col[3]//255
+                        rgb=[px[q+i]*col[i]//255 for i in range(3)]
                         if name.startswith('(add)'):
-                            p=canvas[Y*W+X]; canvas[Y*W+X]=tuple(min(255,p[i]+px[q+i]*al//255) for i in range(3))+(255,)
+                            p=canvas[Y*W+X]; canvas[Y*W+X]=tuple(min(255,p[i]+rgb[i]*al//255) for i in range(3))+(255,)
                         elif al==255 or canvas[Y*W+X][3]==0:
-                            canvas[Y*W+X]=(px[q],px[q+1],px[q+2],al)
+                            canvas[Y*W+X]=(rgb[0],rgb[1],rgb[2],al)
                         else:
-                            p=canvas[Y*W+X]; canvas[Y*W+X]=tuple((px[q+i]*al+p[i]*(255-al))//255 for i in range(3))+(max(al,p[3]),)
+                            p=canvas[Y*W+X]; canvas[Y*W+X]=tuple((rgb[i]*al+p[i]*(255-al))//255 for i in range(3))+(max(al,p[3]),)
 def png(path,W,H,canvas):
     raw=b''.join(b'\0'+bytes(v for p in canvas[y*W:(y+1)*W] for v in p) for y in range(H))
     def ch(t,d): return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))

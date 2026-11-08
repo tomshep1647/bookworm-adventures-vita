@@ -1,4 +1,5 @@
 /* canvas.c - see canvas.h */
+#include <math.h>
 #include "canvas.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -82,6 +83,40 @@ void canvas_blit_scaled(Canvas *c, const Image *img, int sx, int sy, int sw, int
 
 void canvas_blit(Canvas *c, const Image *img, int sx, int sy, int sw, int sh, int dx, int dy, const Rgba *tint, int mode) {
     canvas_blit_scaled(c, img, sx, sy, sw, sh, dx, dy, sw, sh, tint, mode);
+}
+
+void canvas_blit_quad(Canvas *c, const Image *img, const GfxQuad *q) {
+    if (!img || !img->rgba || q->sw <= 0 || q->sh <= 0 || q->dw <= 0 || q->dh <= 0) return;
+    float ca = cosf(q->angle), sa = sinf(q->angle);
+    float pvx = q->dx + q->cx, pvy = q->dy + q->cy;
+    float xs[4] = {q->dx, q->dx + q->dw, q->dx, q->dx + q->dw}, ys[4] = {q->dy, q->dy, q->dy + q->dh, q->dy + q->dh};
+    float minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f;
+    for (int i = 0; i < 4; i++) {
+        float rx = pvx + (xs[i] - pvx) * ca - (ys[i] - pvy) * sa, ry = pvy + (xs[i] - pvx) * sa + (ys[i] - pvy) * ca;
+        if (rx < minx) minx = rx;
+        if (rx > maxx) maxx = rx;
+        if (ry < miny) miny = ry;
+        if (ry > maxy) maxy = ry;
+    }
+    int x0 = (int)floorf(minx), x1 = (int)ceilf(maxx), y0 = (int)floorf(miny), y1 = (int)ceilf(maxy);
+    if (x0 < c->cx0) x0 = c->cx0;
+    if (y0 < c->cy0) y0 = c->cy0;
+    if (x1 > c->cx1) x1 = c->cx1;
+    if (y1 > c->cy1) y1 = c->cy1;
+    int mode = q->blend == GFX_BLEND_ADD ? CANVAS_ADDITIVE : CANVAS_NORMAL;
+    for (int py = y0; py < y1; py++) {
+        for (int px = x0; px < x1; px++) {
+            float rx = (float)px + 0.5f - pvx, ry = (float)py + 0.5f - pvy;
+            float ux = pvx + rx * ca + ry * sa - q->dx, uy = pvy - rx * sa + ry * ca - q->dy;     /* inverse rotation */
+            if (ux < 0 || uy < 0 || ux >= q->dw || uy >= q->dh) continue;
+            int u = q->sx + (int)(ux * (float)q->sw / q->dw), v = q->sy + (int)(uy * (float)q->sh / q->dh);
+            if (u < 0 || v < 0 || u >= img->w || v >= img->h) continue;
+            const unsigned char *s = img->rgba + ((size_t)v * (size_t)img->w + (size_t)u) * 4;
+            unsigned a = s[3] * q->a / 255;
+            if (!a) continue;
+            blend(c->px + ((size_t)py * (size_t)c->w + (size_t)px) * 4, s[0] * q->r / 255, s[1] * q->g / 255, s[2] * q->b / 255, a, mode);
+        }
+    }
 }
 
 /* ---- PNG writer: RGB, filter 0, zlib stream of stored blocks ---- */

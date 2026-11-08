@@ -4,12 +4,13 @@
  * Known from the screenshot (idle, fresh profile): background (bubble and "Welcome Back," are painted in), logo,
  * locked tome, padlocks on the tent, colosseum and tome, the profile name and "(Click here to change users)".
  * Estimated (TODO(verify) with hover screenshots): the hover images' positions; hit areas = their alpha.
- * Not drawn yet: Lex (mmlex.pam needs the PAM reader), the tooltip scroll and captions shown on hover, the film reel.
+ * Lex idles (mmlex.pam, src/anim). Not drawn yet: the tooltip scroll and captions shown on hover, the film reel.
  */
 #ifndef MAINMENU_H
 #define MAINMENU_H
 #include "canvas.h"
 #include "painter.h"
+#include "pam.h"
 
 enum { MM_ADVENTURE, MM_MINIGAMES, MM_ARENA, MM_HALLOFFAME, MM_OPTIONS, MM_QUIT, MM_TOME, MM_CHANGE_USER, MM_COUNT };
 
@@ -19,11 +20,20 @@ typedef struct {
     int hover;                  /* MM_* under the mouse, -1 none */
     int focus;                  /* keyboard selection, -1 none */
     int pressed;                /* button under a held mouse button, -1 none */
+    Pam *lex_pam;               /* images/pam/mmlex.pam, NULL until mm_load_anim succeeds */
+    PamPlayer lex;              /* idle loop */
 } MainMenu;
 
 void mm_init(MainMenu *m, const char *profile_name);
 /* read the unlock flags from the profile (keys named in the exe: UnlockedMiniGames, UnlockedArena, UnlockedBestiary) */
 void mm_read_profile(MainMenu *m);
+/* Lex: load images/pam/mmlex.pam (needs fs mounted) and loop frames 0 .. the first stop (the `idle` label, docs/pam.md). Returns 0, or -1 and
+ * the menu simply has no Lex. Looping idle is our assumption, TODO(verify) (label jumps and the reactions are step 2). */
+int mm_load_anim(MainMenu *m);
+void mm_update(MainMenu *m, double dt_seconds);     /* advance the animation */
+void mm_free(MainMenu *m);
+#define MM_LEX_X 290        /* animation origin on the 800x600 screen: a fit to the native screenshot (docs/pam.md Checkpoint 3), TODO(verify) */
+#define MM_LEX_Y 269
 void mm_paint(const MainMenu *m, Painter *p);    /* the menu through any painter (software or GPU) */
 void mm_draw(const MainMenu *m, Canvas *c);      /* = mm_paint with the software canvas painter */
 /* the button at (x, y) in 800x600 coordinates, -1 if none (locked buttons are not hit) */

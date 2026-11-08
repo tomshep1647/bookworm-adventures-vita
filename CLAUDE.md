@@ -40,6 +40,7 @@ src/res/          fs.c (data access: overlay, then main.pak, then loose files), 
                   resources.c (resources.xml), image.c (JPG/PNG/GIF + mask -> RGBA)
 src/gfx/          gfx.h drawing/input interface; gfx_sdl.c PC backend
 src/engine/       engine.c - natives the exe gave the scripts (resource globals, profile, sexy, app, image, font, graphics)
+src/anim/         pam.c/pam.h - .pam animation player (parse, draw list, quad drawing; step 1: main timeline only), portable C99
 src/screens/      mainmenu.c - the main menu (C++ in the original), canvas drawing + input, portable
 src/pc/           game.c (SDL2 window), boot.c, menushot.c, findpos.c, fontsheet.c, resview.c (needs libsdl2-dev)
 src/vita/         Vita test app: main.c (SceDisplay/SceCtrl), swfb.c + viewer.c (portable software screen), preview_pc.c
@@ -143,7 +144,7 @@ LuaPlus-style **Lua 5.0** dialect. Summary:
 ## Roadmap
 1. ~~**VM completion:** the missing natives, then a simple mark-and-sweep GC, with regression tests in `tests/`.~~ Done
    (compiles with VitaSDK, warning-free; runs on PC only so far). Open: the TODO(verify) items in docs/natives.md and docs/opcodes.md.
-2. **Resource layer** (in progress, PC only; see docs/resources.md). Done: `resources.xml` parser, JPG/PNG/GIF + mask to
+2. **Resource layer** (in progress; PAM player step 1 done, docs/pam.md Checkpoint 4, PC only; see docs/resources.md). Done: `resources.xml` parser, JPG/PNG/GIF + mask to
    RGBA (test suite), `gfx_*` interface + SDL2 viewer (compiles; not yet run), JPEG 2000 via a PNG overlay
    (`make overlay`, needs `libopenjp2-tools`; pipeline tested with stand-in PNGs). Open: fonts, OGG audio. Keep all drawing behind `gfx_*` so PC (SDL2) and Vita backends can differ.
 3. **SDL2 PC frontend:** window, input, game loop that calls into the Lua `GameApp`. Read `gAppWidth/gAppHeight`; the Vita

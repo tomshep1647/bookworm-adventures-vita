@@ -73,7 +73,7 @@ Method (`make findpos`, src/pc/findpos.c):
 | padlock on the colosseum (arena) | `IMAGE_MM_LOCKED_RIGHT` 84x72 | 503, 277 | 96% | |
 | profile name "Lex" | `FONT_SMALL` (Humanst521BT10), colour (107,39,2) | pen 386, baseline 192 | ink overlap 0.95 | `FONT_MEDIUM` fits 0.88; centring rule unknown (one sample) |
 | "(Click here to change users)" | `FONT_MEDIUM` (Humanst521BT11), colour (200,2,2) | pen 313, baseline 212 | ink width 176 = StringWidth 176 | centred on x 401 (bubble 286..516); 1 px underline at y 215 over the full width |
-| Lex | `images/pam/mmlex.pam` (labels idle, welcome, adventure, arena, ...) | - | - | needs the PAM reader; not drawn yet |
+| Lex | `images/pam/mmlex.pam` (labels idle, welcome, adventure, arena, ...) | 290, 269 (animation origin) | fit, docs/pam.md Checkpoint 3 | drawn and looping idle since the C player (docs/pam.md Checkpoint 4) |
 
 Not in this state, so no position yet:
 - The `MM_*` caption images (ADVENTURE, ARENA, MINIGAMES, HIGHSCORES, OPTIONS, QUITGAME, 16-27 px tall) and

@@ -79,3 +79,20 @@ Drew mmlex's main timeline (frames 0..160 of `idle`) with the rules above (parts
   colour tint and the additive parts. Lex's shadow edge and the book overlap were excluded.
 - Placement TODO(verify): (290, 269) is a fit, not a rule from the files; the header position is 0,0. The menu code may centre or offset the
   animation (the original calls with some origin).
+
+## Checkpoint 4: the C player, step 1 (`src/anim/pam.c`; PC tests pass, **not yet run on the Vita**)
+Portable C99 port of `pam.py` + `pamrender.py`: parse (rejects what pam.py rejects), part images via `img_load` (`images/pam/images/<name>`, mask folded
+into alpha), a draw list per main-timeline frame (`pam_drawlist`: image, 2x3 matrix including the part's own rot/x/y, RGBA, additive from the `(add)`
+prefix, layer), and `pam_draw` through the painter's `draw_quad` (GPU: `gfx_draw_quad`; canvas: `canvas_blit_quad`). `PamPlayer` steps at the file's fps
+through a frame range and wraps. A frame is replayed from frame 0 of its timeline each time (no cached state; the files are short).
+- **Colour (new rule, TODO(verify) against the engine):** an object's `r,g,b,a` is inherited down the sprite chain (product /255); RGB multiplies the texel, A
+  scales its alpha. 17,283 of 112,179 change records carry a non-white colour, so it matters. `pamrender.py` got the same rule (its screenshot fit is unchanged: 2.38 at 290,269).
+- **Not done (step 2):** commands/events, label jumps, sub-sprite stop frames, `sexy:LoadPAMFile`. Labels and stops are parsed and kept; the menu only loops frames 0..first stop (168).
+- **Checks** (`make test`): `tests/pamtest_c.c` (hand-built file: parse, rejects, matrix/colour maths, drawing, player wrap; no owner files needed);
+  `tests/pamplayer_test.py`: all 269 files' part/sprite/frame/fps counts and draw-item counts at frame 0 and the middle frame equal the Python reference; pixels of
+  mmlex (12 frames incl. the blinks at 70/72 and a reaction at 400) and of MG1-5 (1 part), FG2-8 (19), 4WereHawk (23), 3SeaWitch (non-zero part transforms), SupaMedusa (63 parts,
+  136 sprites) against pamrender over black. **Tolerance: >= 99.5% of pixels within 8 levels and mean |diff| <= 1.0.** Measured: worst share 99.72% (SupaMedusa), worst mean 0.19 (FG2-8),
+  mmlex 0.06-0.08; the rest is float rounding on rotated edges. This proves the C player equals the Python reference; the reference itself is only checked against the screenshot (Checkpoint 3).
+- **Lex in the menu:** looped idle at (290, 269) above the buildings and below the tome. Whole-menu match against the native screenshot: 89.9% -> **94.6%** within 12 levels (test floor raised to 94).
+  Idle animation is mostly still (blink swaps at frames 14/16, 69-75, 128/130). Menu textures: 13 resident, 3.19 MB.
+- Gotcha: newlib on the Vita `#define`s `quad`, so the Painter member is `draw_quad`.

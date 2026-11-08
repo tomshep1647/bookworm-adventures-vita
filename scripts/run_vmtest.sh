@@ -45,7 +45,7 @@ if [ -f reference/native/menu.png ] && [ -f input/main.pak ]; then
     grep "within 12" build/menushot.out
     pct=$(sed -n 's/.*: \([0-9.]*\)% of pixels.*/\1/p' build/menushot.out)
     # 89.9% with Lex missing (PAM reader) and JPEG 2000 edge differences; a layout regression drops it well below
-    if [ "$(echo "$pct < 88" | bc)" = 1 ]; then echo "FAIL: main menu matches only $pct% of the native screenshot"; exit 1; fi
+    if [ "$(echo "$pct < 94" | bc)" = 1 ]; then echo "FAIL: main menu matches only $pct% of the native screenshot"; exit 1; fi
 fi
 if [ -x build/game ] && [ -f input/main.pak ]; then
     echo "game window self-test (SDL dummy driver, scripted mouse and keys):"
@@ -60,6 +60,9 @@ echo "menu input checks (mapping, touch snapping, D-pad navigation, key repeat):
 tail -1 build/menuinput.out
 echo "PAM header checks:"
 python3 tests/pamtest.py | tail -1 || exit 1
+./build/pamtest_c | tail -1 || exit 1
+python3 tests/pamplayer_test.py > build/pamplayer.out || { grep -E 'FAIL' build/pamplayer.out; exit 1; }
+grep -E 'mmlex.pam +frame +(0|72):|all checks|skipped' build/pamplayer.out
 python3 tests/pamrender_test.py > build/pamrender.out || { cat build/pamrender.out; exit 1; }
 tail -2 build/pamrender.out
 echo "log checks:"
