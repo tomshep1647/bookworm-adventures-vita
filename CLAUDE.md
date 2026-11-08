@@ -39,7 +39,9 @@ src/vm/           lvm.c / lvm.h - interpreter for the game's Lua bytecode (porta
 src/res/          fs.c (data access: overlay, then main.pak, then loose files), pak.c (pak reader, index in memory),
                   resources.c (resources.xml), image.c (JPG/PNG/GIF + mask -> RGBA)
 src/gfx/          gfx.h drawing/input interface; gfx_sdl.c PC backend
-src/pc/           resview.c - SDL2 image viewer (`make resview`, needs libsdl2-dev)
+src/engine/       engine.c - natives the exe gave the scripts (resource globals, profile, sexy, app, image, font, graphics)
+src/screens/      mainmenu.c - the main menu (C++ in the original), canvas drawing + input, portable
+src/pc/           game.c (SDL2 window), boot.c, menushot.c, findpos.c, fontsheet.c, resview.c (needs libsdl2-dev)
 src/vita/         Vita test app: main.c (SceDisplay/SceCtrl), swfb.c + viewer.c (portable software screen), preview_pc.c
                   applog.c (log.txt: open/append/close per line, size-checked; never freopen stdout)
 third_party/stb/  stb_image.h (vendored decoder, public domain)
@@ -63,6 +65,8 @@ scripts/          run_vmtest.sh
 ```
 Commands: `make extract` (needs `input/main.pak`), `make` (build), `make test`, `make test-gc` (GC stress + sanitizers),
 `make vita` (VPK, VitaSDK in `~/vitasdk`), `make vita-preview` (render the Vita test screen on PC).
+`make game` (SDL2 window: boot + main menu), `make boot` (start-up log), `make menushot` (menu to PNGs),
+`make fontsheet`, `make findpos` (positions in reference/native/menu.png).
 Disassemble a script: `python3 tools/dis.py build/extracted/scripts/BattleEngine.luc` (`-f NAME` or `-f LINE` for one function).
 
 ## What the pak contains (5,157 files)

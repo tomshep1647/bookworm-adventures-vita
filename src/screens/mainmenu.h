@@ -17,6 +17,7 @@ typedef struct {
     int unlocked[MM_COUNT];     /* 0 = padlock, not clickable (Adventure, Hall of fame, Options, Quit start unlocked) */
     int hover;                  /* MM_* under the mouse, -1 none */
     int focus;                  /* keyboard selection, -1 none */
+    int pressed;                /* button under a held mouse button, -1 none */
 } MainMenu;
 
 void mm_init(MainMenu *m, const char *profile_name);
@@ -26,5 +27,15 @@ void mm_draw(const MainMenu *m, Canvas *c);
 /* the button at (x, y) in 800x600 coordinates, -1 if none (locked buttons are not hit) */
 int mm_hit(const MainMenu *m, int x, int y);
 const char *mm_name(int button);
+
+/* Input. Each returns the button activated by this event, or -1.
+ * Mouse: activation on release over the button that was pressed (TODO(verify): SexyApp buttons fire on release).
+ * Keys (our addition for the Vita pad; the PC original was driven by the mouse, TODO(verify) whether it had keys):
+ * Left/Right/Up/Down/Tab move the selection over the unlocked buttons in screen order, Enter activates it. */
+enum { MMK_LEFT, MMK_RIGHT, MMK_UP, MMK_DOWN, MMK_NEXT, MMK_ACTIVATE };
+int mm_mouse_move(MainMenu *m, int x, int y);
+int mm_mouse_down(MainMenu *m, int x, int y);
+int mm_mouse_up(MainMenu *m, int x, int y);
+int mm_key(MainMenu *m, int key);
 
 #endif

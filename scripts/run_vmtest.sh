@@ -47,6 +47,11 @@ if [ -f reference/native/menu.png ] && [ -f input/main.pak ]; then
     # 89.9% with Lex missing (PAM reader) and JPEG 2000 edge differences; a layout regression drops it well below
     if [ "$(echo "$pct < 88" | bc)" = 1 ]; then echo "FAIL: main menu matches only $pct% of the native screenshot"; exit 1; fi
 fi
+if [ -x build/game ] && [ -f input/main.pak ]; then
+    echo "game window self-test (SDL dummy driver, scripted mouse and keys):"
+    ./build/game --selftest input/main.pak > build/game_selftest.out 2>&1 || { grep -E "FAIL" build/game_selftest.out; tail -2 build/game_selftest.out; exit 1; }
+    grep -E "^(frame|selftest):" build/game_selftest.out
+fi
 echo "log checks:"
 LOGTMP=build/logtest.tmp; rm -rf "$LOGTMP"
 ${LOGTEST:-./build/logtest} "$LOGTMP" > build/logtest.out || { grep -E '^FAIL' build/logtest.out; tail -1 build/logtest.out; exit 1; }

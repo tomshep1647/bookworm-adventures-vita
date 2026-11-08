@@ -117,3 +117,17 @@ Pixels never seen in a screenshot are guesses. Hit areas use the hover images' a
 9. **A profile with mini-games, arena and tome unlocked** (later in the game): idle + hover on those three, plus the
    film reel if "Clips and Giggles" is unlocked. This places them and checks the unlock keys.
 10. Optional: 3-4 idle frames a second apart, for checking Lex's animation once the PAM reader exists.
+
+## Step 4 result: the SDL2 window (src/pc/game.c, `make game`)
+- Boots the game as in step 1, then shows the menu in an 800x600 window. The window is resizable; SDL letterboxes the
+  canvas and reports the mouse in game pixels. The software path costs about 2 ms per frame on PC.
+- **Mouse:** hover highlights unlocked buildings and the link. A click activates on release over the same button.
+  Locked buildings do nothing.
+- **Keys:** Left/Right/Up/Down/Tab move a selection over the unlocked buttons in screen order, Enter/Space activate,
+  Esc closes. This is our addition for the Vita pad; whether the original had keys is TODO(verify).
+- **Activation:** logged to the console. Quit closes (the original's "really quit?" dialog is not built). Adventure and
+  the others print "not built yet": the book map, dialogs and mini-games come later; nothing is faked.
+- `build/game --selftest` pushes scripted SDL mouse and key events through the dummy video driver. It checks hover,
+  click, press-and-slide-off, locked buttons, keyboard selection, Enter and Esc (10 checks), and runs in `make test`.
+- Verified here: the self-test, and that the window opens on WSLg (ran until a timeout, no errors). How it looks and
+  feels in the window is for the owner to confirm.

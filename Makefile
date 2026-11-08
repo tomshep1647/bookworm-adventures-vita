@@ -15,7 +15,7 @@ RESINC := -Isrc/res -Ithird_party/stb
 SDL_CFLAGS := $(shell sdl2-config --cflags 2>/dev/null)
 SDL_LIBS   := $(shell sdl2-config --libs 2>/dev/null)
 
-.PHONY: all extract test test-gc clean resview overlay fontsheet pseudo exe-api boot findpos menushot
+.PHONY: all extract test test-gc clean resview overlay fontsheet pseudo exe-api boot findpos menushot game
 
 # pseudo-Lua of every script into build/pseudo (reading aid, tools/pseudo.py)
 pseudo:
@@ -25,7 +25,7 @@ pseudo:
 # exe names vs script calls (needs the owner's build/exe_strings_ascii.txt; never commit it)
 exe-api:
 	python3 tools/exe_api.py $(B)/exe_strings_ascii.txt $(B)/pseudo
-all: $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot
+all: $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot $(if $(SDL_LIBS),$(B)/game)
 
 $(B)/vmtest: $(VMSRC) src/vm/lvm.h tests/vmtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -Isrc/vm $(VMSRC) tests/vmtest.c -o $@ -lm
@@ -60,6 +60,13 @@ $(B)/menushot: $(ENGSRC) $(SCRSRC) src/engine/engine.h src/screens/mainmenu.h sr
 	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) $(SCRSRC) src/pc/menushot.c -o $@ -lm
 menushot: $(B)/menushot
 	$(B)/menushot
+
+# the PC game window (SDL2): boot + main menu. make game runs it; --selftest drives it with scripted events
+$(B)/game: $(ENGSRC) $(SCRSRC) src/engine/engine.h src/screens/mainmenu.h src/gfx/gfx.h src/gfx/gfx_sdl.c src/pc/game.c | $(B)
+	@command -v sdl2-config >/dev/null || { echo "SDL2 not found: sudo apt install libsdl2-dev"; exit 1; }
+	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(SDL_CFLAGS) $(ENGSRC) $(SCRSRC) src/gfx/gfx_sdl.c src/pc/game.c -o $@ $(SDL_LIBS) -lm
+game: $(B)/game
+	$(B)/game
 
 # main-menu element positions in a native screenshot (owner's reference/native/menu.png; never commit it)
 $(B)/findpos: $(RESSRC) $(RESHDR) $(GFXSRC) src/gfx/canvas.h src/pc/findpos.c | $(B)

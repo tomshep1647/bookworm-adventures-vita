@@ -35,7 +35,7 @@ const char *mm_name(int b) { return b >= 0 && b < MM_COUNT ? B[b].name : "none";
 void mm_init(MainMenu *m, const char *profile_name) {
     memset(m, 0, sizeof *m);
     snprintf(m->name, sizeof m->name, "%s", profile_name ? profile_name : "");
-    m->hover = m->focus = -1;
+    m->hover = m->focus = m->pressed = -1;
     m->unlocked[MM_ADVENTURE] = m->unlocked[MM_HALLOFFAME] = m->unlocked[MM_OPTIONS] = m->unlocked[MM_QUIT] = 1;
     m->unlocked[MM_CHANGE_USER] = 1;
 }
@@ -109,5 +109,41 @@ int mm_hit(const MainMenu *m, int x, int y) {
         int u = x - B[b].ox, v = y - B[b].oy;
         if (u >= 0 && v >= 0 && u < img->w && v < img->h && img->rgba[((size_t)v * img->w + u) * 4 + 3] >= 128) return b;
     }
+    return -1;
+}
+
+int mm_mouse_move(MainMenu *m, int x, int y) {
+    m->hover = mm_hit(m, x, y);
+    m->focus = -1;                       /* the mouse takes over from the keyboard selection */
+    return -1;
+}
+int mm_mouse_down(MainMenu *m, int x, int y) {
+    m->hover = mm_hit(m, x, y);
+    m->pressed = m->hover;
+    return -1;
+}
+int mm_mouse_up(MainMenu *m, int x, int y) {
+    int b = mm_hit(m, x, y), was = m->pressed;
+    m->pressed = -1;
+    m->hover = b;
+    return b >= 0 && b == was ? b : -1;
+}
+
+/* screen order, left to right by the hover images' x (docs/mainmenu.md), the link after the library */
+static const int ORDER[] = {MM_OPTIONS, MM_MINIGAMES, MM_ADVENTURE, MM_CHANGE_USER, MM_TOME, MM_ARENA, MM_HALLOFFAME, MM_QUIT};
+#define NORDER ((int)(sizeof ORDER / sizeof ORDER[0]))
+int mm_key(MainMenu *m, int key) {
+    if (key == MMK_ACTIVATE) return m->focus >= 0 && m->unlocked[m->focus] ? m->focus : -1;
+    int step = key == MMK_LEFT || key == MMK_UP ? -1 : 1;
+    int at = -1;
+    int cur = m->focus >= 0 ? m->focus : m->hover;
+    for (int i = 0; i < NORDER; i++) if (ORDER[i] == cur) at = i;
+    if (at < 0) at = step > 0 ? -1 : 0;
+    for (int n = 0; n < NORDER; n++) {
+        at = (at + step + NORDER) % NORDER;
+        if (m->unlocked[ORDER[at]]) break;
+    }
+    m->focus = ORDER[at];
+    m->hover = -1;
     return -1;
 }

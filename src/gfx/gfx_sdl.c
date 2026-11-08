@@ -38,6 +38,9 @@ GfxTexture *gfx_texture_create(int w, int h, const unsigned char *rgba) {
     t->w = w; t->h = h;
     return t;
 }
+void gfx_texture_update(GfxTexture *t, const unsigned char *rgba) {
+    if (t) SDL_UpdateTexture(t->tex, NULL, rgba, t->w * 4);
+}
 void gfx_texture_destroy(GfxTexture *t) {
     if (!t) return;
     SDL_DestroyTexture(t->tex);
@@ -62,7 +65,16 @@ void gfx_present(void) { SDL_RenderPresent(g_ren); }
 int gfx_poll(GfxEvent *ev) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
-        if (e.type == SDL_QUIT) { ev->type = GFX_EV_QUIT; ev->key = 0; return ev->type; }
+        ev->key = ev->x = ev->y = ev->button = 0;
+        if (e.type == SDL_QUIT) { ev->type = GFX_EV_QUIT; return ev->type; }
+        /* with SDL_RenderSetLogicalSize, SDL reports mouse positions in logical (game) pixels */
+        if (e.type == SDL_MOUSEMOTION) { ev->type = GFX_EV_MOUSE_MOVE; ev->x = e.motion.x; ev->y = e.motion.y; return ev->type; }
+        if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) {
+            ev->type = e.type == SDL_MOUSEBUTTONDOWN ? GFX_EV_MOUSE_DOWN : GFX_EV_MOUSE_UP;
+            ev->x = e.button.x; ev->y = e.button.y;
+            ev->button = e.button.button == SDL_BUTTON_LEFT ? 1 : e.button.button == SDL_BUTTON_MIDDLE ? 2 : 3;
+            return ev->type;
+        }
         if (e.type == SDL_KEYDOWN) {
             ev->type = GFX_EV_KEY;
             switch (e.key.keysym.sym) {
@@ -72,6 +84,8 @@ int gfx_poll(GfxEvent *ev) {
             case SDLK_DOWN: ev->key = GFX_KEY_DOWN; break;
             case SDLK_ESCAPE: ev->key = GFX_KEY_ESCAPE; break;
             case SDLK_SPACE: ev->key = GFX_KEY_SPACE; break;
+            case SDLK_RETURN: case SDLK_KP_ENTER: ev->key = GFX_KEY_ENTER; break;
+            case SDLK_TAB: ev->key = GFX_KEY_TAB; break;
             default: ev->key = GFX_KEY_OTHER; break;
             }
             return ev->type;
