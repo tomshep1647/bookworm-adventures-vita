@@ -57,6 +57,7 @@ docs/vita.md      Vita build, test screen, portability checks, vdpm packages
 docs/fonts.md     bitmap font format (SexyApp ImageFont) with evidence
 docs/engine.md    what the C++ engine did: 800x600, main menu not in scripts, engine surface counts
 docs/engine_api.md exe strings vs script calls: API names, Lua entry points, product/version
+docs/mainmenu.md  main menu rebuild plan and its evidence
 docs/gc.md        GC trigger policy and measurements
 scripts/          run_vmtest.sh
 ```
