@@ -25,6 +25,13 @@ static char *rdstr(Rd *r) {
     return s;
 }
 static void skipstr(Rd *r) { free(rdstr(r)); }
+static int ieq(const char *a, const char *b) {
+    for (; *a && *b; a++, b++) {
+        int x = *a >= 'A' && *a <= 'Z' ? *a + 32 : *a, y = *b >= 'A' && *b <= 'Z' ? *b + 32 : *b;
+        if (x != y) return 0;
+    }
+    return *a == *b;
+}
 static unsigned rdcount(Rd *r) { unsigned n = rd8(r); return n == 255 ? rd16(r) : n; }
 
 static void fail(char *err, int errsz, const char *msg, unsigned long at) {
@@ -32,7 +39,12 @@ static void fail(char *err, int errsz, const char *msg, unsigned long at) {
 }
 
 static void free_timeline(PamTimeline *t) {
-    for (int i = 0; i < t->nframes; i++) { free(t->f[i].rem); free(t->f[i].app); free(t->f[i].chg); free(t->f[i].label); }
+    for (int i = 0; i < t->nframes; i++) {
+        PamFrame *f = &t->f[i];
+        free(f->rem); free(f->app); free(f->chg); free(f->label);
+        for (int c = 0; c < f->ncmd; c++) { free(f->cmd[c]); free(f->par[c]); }
+        free(f->cmd); free(f->par);
+    }
     free(t->f); t->f = NULL; t->nframes = 0;
 }
 
@@ -82,9 +94,38 @@ static int parse_timeline(Rd *r, PamTimeline *t, const char **why) {
         }
         if (fl & 8) f->label = rdstr(r);
         if (fl & 0x10) f->stop = 1;
-        if (fl & 0x20) { unsigned n = rd8(r); for (unsigned i = 0; i < n && !r->bad; i++) { skipstr(r); skipstr(r); } }   /* commands: not used in step 1 */
+        if (fl & 0x20) {                                /* commands: u8 n, n x (string command, string parameter) = fscommand(command, parameter) */
+            unsigned n = rd8(r);
+            f->cmd = (char **)calloc((size_t)n + 1, sizeof(char *));
+            f->par = (char **)calloc((size_t)n + 1, sizeof(char *));
+            if (!f->cmd || !f->par) { free(f->cmd); free(f->par); f->cmd = f->par = NULL; *why = "out of memory"; return -1; }
+            for (unsigned i = 0; i < n && !r->bad; i++) { f->cmd[i] = rdstr(r); f->par[i] = rdstr(r); f->ncmd = (int)i + 1; }
+        }
     }
     return 0;
+}
+
+static void set_part_name(PamPart *pt, const char *nm) {
+    snprintf(pt->name, sizeof pt->name, "%s", nm);
+    const char *base = pt->name;
+    pt->additive = 0;
+    if (strncmp(base, "(add)", 5) == 0) { pt->additive = 1; base += 5; }
+    snprintf(pt->key, sizeof pt->key, "pam:%.59s", base);       /* keys are cut at 59 chars: tests/pamplayer_test.py checks no two parts collide */
+    for (char *c = pt->key; *c; c++) if (*c >= 'A' && *c <= 'Z') *c = (char)(*c - 'A' + 'a');
+}
+
+int pam_remap(Pam *p, const char *from, const char *to) {
+    int n = 0;
+    for (int i = 0; i < p->nparts; i++) {
+        PamPart *pt = &p->parts[i];
+        if (!ieq(pt->name + (pt->additive ? 5 : 0), from)) continue;
+        char nm[96];
+        snprintf(nm, sizeof nm, "%s%s", pt->additive ? "(add)" : "", to);
+        if (pt->loaded) { img_free(&pt->img); pt->loaded = 0; }
+        set_part_name(pt, nm);
+        n++;
+    }
+    return n;
 }
 
 int pam_parse(Pam *p, const unsigned char *d, size_t n, char *err, int errsz) {
@@ -105,12 +146,8 @@ int pam_parse(Pam *p, const unsigned char *d, size_t n, char *err, int errsz) {
         char *nm = rdstr(&r);
         if (!nm) break;
         PamPart *pt = &p->parts[i];
-        snprintf(pt->name, sizeof pt->name, "%s", nm);
+        set_part_name(pt, nm);
         free(nm);
-        const char *base = pt->name;
-        if (strncmp(base, "(add)", 5) == 0) { pt->additive = 1; base += 5; }
-        snprintf(pt->key, sizeof pt->key, "pam:%.59s", base);       /* keys are cut at 59 chars: tests/pamplayer_test.py checks no two parts collide */
-        for (char *c = pt->key; *c; c++) if (*c >= 'A' && *c <= 'Z') *c = (char)(*c - 'A' + 'a');
         pt->rot = (float)rd16s(&r) / 1000.0f; pt->x = (float)rd16s(&r) / 20.0f; pt->y = (float)rd16s(&r) / 20.0f;
     }
     if (!r.bad) {
@@ -142,10 +179,84 @@ int pam_load_images(Pam *p) {
     return p->missing_images ? -1 : 0;
 }
 
-int pam_load(Pam *p, const char *rel, char *err, int errsz) {
+static int has_suffix(const char *s, const char *suf) {
+    size_t a = strlen(s), b = strlen(suf);
+    return a >= b && ieq(s + a - b, suf);
+}
+static void errmsg(char *err, int errsz, const char *fmt, const char *a, const char *b) {
+    if (err && errsz > 0) snprintf(err, (size_t)errsz, fmt, a, b);
+}
+
+/* the mod file: one directive per line, `Name "arg" "arg"`; CRLF or LF, the last line may have no newline */
+static int load_mod(Pam *p, const char *rel, char *err, int errsz) {
     size_t n = 0;
     unsigned char *d = fs_read(rel, &n);
-    if (!d) { if (err && errsz > 0) snprintf(err, (size_t)errsz, "cannot read %s", rel); memset(p, 0, sizeof *p); return -1; }
+    memset(p, 0, sizeof *p);
+    if (!d) { errmsg(err, errsz, "cannot read %s%s", rel, ""); return -1; }
+    char pamrel[300] = "";
+    enum { MAXMAP = 16 };
+    char from[MAXMAP][64], to[MAXMAP][64];
+    int nmap = 0, bad = 0;
+    char line[300];
+    size_t o = 0;
+    while (o < n && !bad) {
+        size_t k = 0;
+        while (o < n && d[o] != '\n') { if (d[o] != '\r' && k < sizeof line - 1) line[k++] = (char)d[o]; o++; }
+        o++;
+        line[k] = 0;
+        char *c = line;
+        while (*c == ' ' || *c == '\t') c++;
+        if (!*c) continue;
+        char *w = c;
+        while (*c && *c != ' ' && *c != '\t') c++;
+        char word[32];
+        size_t wl = (size_t)(c - w);
+        if (wl >= sizeof word) { bad = 1; break; }
+        memcpy(word, w, wl); word[wl] = 0;
+        char arg[2][96];
+        int na = 0;
+        while (*c && na < 2) {
+            while (*c == ' ' || *c == '\t') c++;
+            if (*c != '"') break;
+            char *q = strchr(c + 1, '"');
+            if (!q || (size_t)(q - c - 1) >= sizeof arg[0]) { bad = 1; break; }
+            memcpy(arg[na], c + 1, (size_t)(q - c - 1)); arg[na][q - c - 1] = 0; na++;
+            c = q + 1;
+        }
+        if (bad) break;
+        if (ieq(word, "SetPamFile") && na == 1) {
+            const char *slash = strrchr(rel, '/');
+            if (!slash) slash = strrchr(rel, '\\');
+            size_t dl = slash ? (size_t)(slash - rel) + 1 : 0;
+            if (dl + strlen(arg[0]) >= sizeof pamrel) { bad = 1; break; }
+            memcpy(pamrel, rel, dl); strcpy(pamrel + dl, arg[0]);
+        } else if (ieq(word, "Remap") && na == 2 && nmap < MAXMAP) {
+            strcpy(from[nmap], arg[0]); strcpy(to[nmap], arg[1]); nmap++;
+        } else bad = 1;
+    }
+    free(d);
+    if (bad || !pamrel[0] || has_suffix(pamrel, ".txt")) { errmsg(err, errsz, "PopAnim Mod File Error in %s%s", rel, ""); return -1; }
+    size_t pn = 0;
+    unsigned char *pd = fs_read(pamrel, &pn);
+    if (!pd) { errmsg(err, errsz, "cannot read %s (from %s)", pamrel, rel); return -1; }
+    int rc = pam_parse(p, pd, pn, err, errsz);
+    free(pd);
+    if (rc != 0) return -1;
+    for (int i = 0; i < nmap; i++)
+        if (pam_remap(p, from[i], to[i]) == 0) {
+            errmsg(err, errsz, "PopAnim Mod File Error in %s: Remap finds no part called %s", rel, from[i]);
+            pam_free(p);
+            return -1;
+        }
+    pam_load_images(p);
+    return 0;
+}
+
+int pam_load(Pam *p, const char *rel, char *err, int errsz) {
+    if (has_suffix(rel, ".txt")) return load_mod(p, rel, err, errsz);
+    size_t n = 0;
+    unsigned char *d = fs_read(rel, &n);
+    if (!d) { errmsg(err, errsz, "cannot read %s%s", rel, ""); memset(p, 0, sizeof *p); return -1; }
     int rc = pam_parse(p, d, n, err, errsz);
     free(d);
     if (rc != 0) return -1;
@@ -162,7 +273,7 @@ void pam_free(Pam *p) {
 }
 
 int pam_find_label(const Pam *p, const char *name) {
-    for (int i = 0; i < p->main.nframes; i++) if (p->main.f[i].label && strcmp(p->main.f[i].label, name) == 0) return i;
+    for (int i = 0; i < p->main.nframes; i++) if (p->main.f[i].label && ieq(p->main.f[i].label, name)) return i;
     return -1;
 }
 int pam_find_stop(const Pam *p, int from) {
@@ -220,6 +331,15 @@ static void rotm(float r, float x, float y, float *m) {
     m[0] = c; m[1] = s; m[2] = -s; m[3] = c; m[4] = x; m[5] = y;
 }
 
+/* A sub-sprite loops, except that a stop flag in it holds the sprite on that frame once it is reached (docs/pam.md Checkpoint 5: all 13 sub-sprite stops
+ * are on the sprite's last frame, i.e. "play once and hold"; the engine's own rule is not observable from the scripts, TODO(verify)). */
+static int sprite_frame(const PamTimeline *sp, int age) {
+    if (age < 0) age = 0;
+    for (int i = 0; i < sp->nframes; i++)
+        if (sp->f[i].stop) return age >= i ? i : age % sp->nframes;
+    return age % sp->nframes;
+}
+
 static void emit(const Pam *p, const PamTimeline *tl, int k, const float *M, const unsigned char *pc, int depth,
                  PamDraw *out, int *n, int max, int *dropped) {
     Obj live[MAX_LIVE];
@@ -237,7 +357,7 @@ static void emit(const Pam *p, const PamTimeline *tl, int k, const float *M, con
             if (o->res >= p->nsprites || depth >= MAX_DEPTH) { (*dropped)++; continue; }
             const PamTimeline *sp = &p->spr[o->res];
             if (sp->nframes <= 0) continue;
-            emit(p, sp, (k - o->start) % sp->nframes, MM, col, depth + 1, out, n, max, dropped);
+            emit(p, sp, sprite_frame(sp, k - o->start), MM, col, depth + 1, out, n, max, dropped);
         } else {
             if (o->res >= p->nparts) { (*dropped)++; continue; }
             if (*n >= max) { (*dropped)++; continue; }
@@ -266,6 +386,10 @@ int pam_drawlist(const Pam *p, int frame, PamDraw *out, int max, int *dropped) {
 }
 
 int pam_draw(const Pam *p, int frame, Painter *pt, float ox, float oy, int *nonrigid) {
+    static const unsigned char white[4] = {255, 255, 255, 255};
+    return pam_draw_tinted(p, frame, pt, ox, oy, white, nonrigid);
+}
+int pam_draw_tinted(const Pam *p, int frame, Painter *pt, float ox, float oy, const unsigned char tint[4], int *nonrigid) {
     PamDraw dl[PAM_MAX_DRAW];
     int nr = 0, drawn = 0;
     int n = pam_drawlist(p, frame, dl, PAM_MAX_DRAW, NULL);
@@ -280,7 +404,8 @@ int pam_draw(const Pam *p, int frame, Painter *pt, float ox, float oy, int *nonr
         q.sx = 0; q.sy = 0; q.sw = part->img.w; q.sh = part->img.h;
         q.dx = d->m[4] + ox; q.dy = d->m[5] + oy; q.dw = (float)part->img.w; q.dh = (float)part->img.h;
         q.angle = atan2f(d->m[1], d->m[0]); q.cx = 0; q.cy = 0;
-        q.r = d->col[0]; q.g = d->col[1]; q.b = d->col[2]; q.a = d->col[3];
+        q.r = (unsigned char)(d->col[0] * tint[0] / 255); q.g = (unsigned char)(d->col[1] * tint[1] / 255);
+        q.b = (unsigned char)(d->col[2] * tint[2] / 255); q.a = (unsigned char)(d->col[3] * tint[3] / 255);
         q.blend = d->additive ? GFX_BLEND_ADD : GFX_BLEND_ALPHA;
         pt->draw_quad(pt, part->key, &part->img, &q);
         drawn++;
@@ -289,14 +414,118 @@ int pam_draw(const Pam *p, int frame, Painter *pt, float ox, float oy, int *nonr
     return drawn;
 }
 
-void pam_player_init(PamPlayer *pl, const Pam *p, int first, int last) {
-    pl->pam = p; pl->first = first; pl->last = last < first ? first : last; pl->frame = first; pl->acc = 0;
+
+/* ======================================================================== instances (step 2), see pam.h */
+static void (*g_pam_log)(const char *msg);
+void pam_set_log(void (*fn)(const char *msg)) { g_pam_log = fn; }
+static void plog(const char *fmt, const char *a, int n) {
+    char m[300];
+    snprintf(m, sizeof m, fmt, a, n);
+    if (g_pam_log) g_pam_log(m); else fprintf(stderr, "pam: %s\n", m);
 }
-void pam_player_update(PamPlayer *pl, double dt) {
-    if (!pl->pam || pl->pam->fps <= 0 || dt < 0) return;
-    int span = pl->last - pl->first + 1;
-    pl->acc += dt * pl->pam->fps;
-    int steps = (int)pl->acc;
-    pl->acc -= steps;
-    if (steps > 0) pl->frame = pl->first + ((pl->frame - pl->first + steps) % span);
+
+static int g_cb_depth;      /* events being delivered right now, across all anims */
+
+PamAnim *pam_anim_new(Pam *p, PamEventFn fn, void *user) {
+    PamAnim *a = (PamAnim *)calloc(1, sizeof *a);
+    if (!a) return NULL;
+    a->pam = p; p->refs++;
+    a->on_event = fn; a->user = user;
+    memset(a->color, 255, 4);
+    a->label = "";
+    return a;
+}
+PamAnim *pam_anim_clone(const PamAnim *src, PamEventFn fn, void *user) { return pam_anim_new(src->pam, fn, user); }
+
+PamAnim *pam_anim_load(const char *rel, PamEventFn fn, void *user, char *err, int errsz) {
+    Pam *p = (Pam *)calloc(1, sizeof *p);
+    if (!p) return NULL;
+    if (pam_load(p, rel, err, errsz) != 0) { free(p); return NULL; }
+    p->heap = 1;
+    PamAnim *a = pam_anim_new(p, fn, user);
+    if (!a) { pam_free(p); free(p); }
+    return a;
+}
+
+static void destroy(PamAnim *a) {
+    Pam *p = a->pam;
+    if (--p->refs <= 0 && p->heap) { pam_free(p); free(p); }
+    free(a);
+}
+void pam_anim_free(PamAnim *a) {
+    if (!a) return;
+    a->gen++; a->on_event = NULL;               /* no event after this, even if a callback is still on the stack */
+    if (a->busy > 0) { a->dead = 1; return; }
+    destroy(a);
+}
+static void leave(PamAnim *a) { if (--a->busy == 0 && a->dead) destroy(a); }
+
+static void deliver(PamAnim *a, const char *cmd, const char *param) {
+    if (!a->on_event || a->dead) return;
+    if (g_cb_depth >= PAM_MAX_CB_DEPTH) {
+        plog("event '%s' dropped: callback nesting deeper than %d", cmd, PAM_MAX_CB_DEPTH);
+        return;
+    }
+    g_cb_depth++;
+    a->on_event(a->user, a, cmd, param ? param : "");
+    g_cb_depth--;
+}
+
+/* frame k has been entered: commands in order, then the stop. Stops as soon as a callback changed or freed the anim. */
+static void enter(PamAnim *a, int k) {
+    const PamFrame *f = &a->pam->main.f[k];
+    unsigned gen = a->gen;
+    if (f->label) a->label = f->label;
+    for (int i = 0; i < f->ncmd; i++) {
+        deliver(a, f->cmd[i] ? f->cmd[i] : "", f->par[i]);
+        if (a->gen != gen || a->dead) return;
+    }
+    if (f->stop) {
+        a->stopped = 1; a->acc = 0;
+        deliver(a, "STOPPED", a->label);
+    }
+}
+
+int pam_anim_play(PamAnim *a, const char *label) {
+    int f = pam_find_label(a->pam, label);
+    if (f < 0 || a->dead) return 0;
+    a->busy++;
+    a->frame = f; a->stopped = 0; a->acc = 0; a->gen++;
+    enter(a, f);
+    leave(a);
+    return 1;
+}
+void pam_anim_reset(PamAnim *a) {
+    a->frame = 0; a->stopped = 0; a->acc = 0; a->tacc = 0; a->label = ""; a->gen++;
+}
+
+void pam_anim_tick(PamAnim *a) {
+    if (a->dead || a->stopped || a->pam->fps <= 0 || a->pam->main.nframes <= 0) return;
+    a->busy++;
+    unsigned gen = a->gen;
+    a->acc += (double)a->pam->fps / PAM_TICKS_PER_SECOND;
+    while (a->acc >= 1.0 - 1e-9 && !a->stopped && a->gen == gen && !a->dead) {
+        a->acc -= 1.0;
+        if (a->frame + 1 >= a->pam->main.nframes) {          /* off the end without a stop: hold the last frame */
+            a->stopped = 1; a->acc = 0;
+            deliver(a, "STOPPED", a->label);
+            break;
+        }
+        a->frame++;
+        enter(a, a->frame);
+    }
+    leave(a);
+}
+void pam_anim_run(PamAnim *a, double seconds) {
+    a->tacc += seconds * PAM_TICKS_PER_SECOND;
+    int guard = 0;
+    while (a->tacc >= 1.0 && guard++ < 1000 && !a->dead) { a->tacc -= 1.0; pam_anim_tick(a); }
+    if (a->tacc > 1.0) a->tacc = 0;                          /* a stall longer than 10 s of ticks is dropped, not replayed */
+}
+void pam_anim_set_color(PamAnim *a, int r, int g, int b, int alpha) {
+    int v[4] = {r, g, b, alpha};
+    for (int i = 0; i < 4; i++) a->color[i] = (unsigned char)(v[i] < 0 ? 0 : v[i] > 255 ? 255 : v[i]);
+}
+int pam_anim_draw(const PamAnim *a, Painter *pt, float x, float y, int *nonrigid) {
+    return pam_draw_tinted(a->pam, a->frame, pt, x, y, a->color, nonrigid);
 }

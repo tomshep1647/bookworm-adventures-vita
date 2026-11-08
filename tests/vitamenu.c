@@ -202,7 +202,7 @@ int main(int argc, char **argv) {
     check(count_lines("build/vitamenu.log", "activated options") == 0, "D-pad Right from nothing no longer lands on Options (spatial navigation starts on Adventure)");
     check(count_lines("build/vitamenu.log", "activated ") == 2, "nothing else activated");
     check(count_lines("build/vitamenu.log", "JPEG 2000 not supported") == 0, "all menu images loaded (overlay)");
-    check(count_lines("build/vitamenu.log", "STUBBED") == 1, "sexy.LoadPAMFile stub logged once");
+    check(count_lines("build/vitamenu.log", "STUBBED") == 0, "no stubbed natives are reached at boot (LoadPAMFile is real now)");
     check(count_lines("build/vitamenu.log", "frames 1..300:") == 1, "frame statistics logged");
     check(count_lines("build/vitamenu.log", "after 300 frames: gc") == 1, "GC statistics logged");
     check(count_lines("build/vitamenu.log", "after 300 frames: textures scene 'mainmenu'") == 1, "texture memory logged");

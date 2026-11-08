@@ -370,12 +370,152 @@ static int p_Get(VM *Lx, Value *a, int n) {
 static int p_Set(VM *Lx, Value *a, int n) { (void)Lx; if (n >= 2) table_set(L, store(), a[0], a[1]); return 0; }
 static int p_KeyExists(VM *Lx, Value *a, int n) { (void)Lx; return vm_ret(L, vbool(n >= 1 && table_get(store(), a[0]).t != T_NIL)); }
 static int p_Delete(VM *Lx, Value *a, int n) { (void)Lx; if (n >= 1) table_set(L, store(), a[0], NILV); return 0; }
-/* sexy.LoadPAMFile: no PAM reader yet (roadmap 4). Deliberately stubbed so boot completes: logged once, returns nil. */
+/* ------------------------------------------------------------------ PopAnim natives (docs/pam_natives.md has the evidence for each)
+ * One NAnim per script id. The script gives a callback as a dotted-name STRING ("Arena.PAMListener"); events (commands, STOPPED) call it as
+ * fn(id, command, parameter), synchronously inside whichever native caused them (UpdatePopAnim, PlayPopAnim). */
+static Value lookup(const char *path);
+#include "pam.h"
+typedef struct { int id; PamAnim *a; char file[200], cb[100]; int cb_warned; } NAnim;
+static NAnim **g_pa; static int g_npa;
+static void pa_log(const char *m) { eng_log("pam: %s", m); }
+static NAnim *pa_find(int id) {
+    for (int i = 0; i < g_npa; i++) if (g_pa[i]->id == id) return g_pa[i];
+    return NULL;
+}
+static void pa_drop(NAnim *na) {       /* remove from the table and free the wrapper; the PamAnim goes now or when its running operation returns */
+    for (int i = 0; i < g_npa; i++) if (g_pa[i] == na) { g_pa[i] = g_pa[--g_npa]; break; }
+    pam_anim_free(na->a);
+    free(na);
+}
+/* call a Lua function by dotted name with (id, [command, parameter]); safe to call from inside a native */
+static void pa_call(const char *path, int id, const char *cmd, const char *param, int *warned) {
+    Value fn = lookup(path);
+    if (fn.t != T_LFUNC && fn.t != T_CFUNC) {
+        if (!warned || !*warned) { eng_log("pam: callback %s is not a function (%s), events for it are dropped", path, vm_typename(fn.t)); if (warned) *warned = 1; }
+        return;
+    }
+    Value *f = L->top;
+    if (f + 8 > L->hw) L->hw = f + 8;
+    int nargs = 1;
+    f[0] = fn; f[1] = vnum(id);
+    if (cmd) { f[2] = vstr(vm_cstr(cmd)); f[3] = vstr(vm_cstr(param ? param : "")); nargs = 3; }
+    L->top = f + 1 + nargs;
+    if (vm_pcall(L, f, nargs) < 0) eng_log("pam: callback %s(%d%s%s) failed: %s", path, id, cmd ? ", " : "", cmd ? cmd : "", L->errmsg);
+    L->top = f;
+}
+static void pa_event(void *user, PamAnim *a, const char *cmd, const char *param) {
+    (void)a;
+    NAnim *na = (NAnim *)user;
+    if (na->cb[0]) pa_call(na->cb, na->id, cmd, param, &na->cb_warned);
+}
+static const char *pa_cb_arg(VM *Lx, Value *a, int n, int i) {
+    if (i >= n || a[i].t == T_NIL) return "";
+    if (a[i].t != T_STR) vm_error(Lx, "PAM file callback must be a string, not a function pointer");
+    return a[i].v.s->s;
+}
+static NAnim *pa_new(VM *Lx, int id, const char *cb) {
+    if (pa_find(id)) { eng_log("WARNING: PAM Id already in use, intended? (id %d: the old animation is replaced)", id); pa_drop(pa_find(id)); }
+    NAnim **ng = (NAnim **)realloc(g_pa, sizeof *ng * (size_t)(g_npa + 1));
+    NAnim *na = (NAnim *)calloc(1, sizeof *na);
+    if (!ng || !na) { free(na); vm_error(Lx, "out of memory (PAM)"); }
+    g_pa = ng;
+    na->id = id;
+    snprintf(na->cb, sizeof na->cb, "%s", cb);
+    g_pa[g_npa++] = na;
+    return na;
+}
+/* sexy.LoadPAMFile(file, callback string, id): .pam, or a .txt mod file (SetPamFile + Remap). Errors are Lua errors with the exe's wording. */
 static int s_LoadPAMFile(VM *Lx, Value *a, int n) {
-    (void)Lx; (void)a; (void)n;
-    note_missing("sexy", "LoadPAMFile (STUBBED: PAM reader not built, returns nil)", "stub");
+    const char *file = str_arg(a, n, 0);
+    if (!file || !file[0]) vm_error(Lx, "No Pam file specified");
+    const char *cb = pa_cb_arg(Lx, a, n, 1);
+    if (n < 3 || a[2].t != T_NUM) vm_error(Lx, "LoadPAMFile: the PAM id must be a number");
+    int id = (int)a[2].v.n;
+    char err[200];
+    PamAnim *an = pam_anim_load(file, pa_event, NULL, err, sizeof err);
+    if (!an) vm_error(Lx, "Error loading PAM file: \"%s\". Reason given: %s", file, err);
+    NAnim *na = pa_new(Lx, id, cb);
+    na->a = an; an->user = na; an->id = id;
+    snprintf(na->file, sizeof na->file, "%s", file);
+    if (an->pam->missing_images) eng_log("pam: %s: %d part image(s) missing", file, an->pam->missing_images);
     return 0;
 }
+/* ClonePAM(sourceId, newId, callback string): the same file as another anim, fresh state */
+static int s_ClonePAM(VM *Lx, Value *a, int n) {
+    NAnim *src = pa_find((int)num_arg(a, n, 0, -1));
+    if (!src) { eng_log("pam: ClonePAM of unknown id %d", (int)num_arg(a, n, 0, -1)); return 0; }
+    const char *cb = pa_cb_arg(Lx, a, n, 2);
+    char file[200]; snprintf(file, sizeof file, "%s", src->file);
+    NAnim *na = pa_new(Lx, (int)num_arg(a, n, 1, -1), cb);
+    na->a = pam_anim_clone(src->a, pa_event, na);
+    na->a->id = na->id;
+    snprintf(na->file, sizeof na->file, "%s", file);
+    return 0;
+}
+static NAnim *pa_arg(Value *a, int n, int i, const char *what) {
+    NAnim *na = pa_find((int)num_arg(a, n, i, -1));
+    if (!na) eng_log("pam: %s on unknown id %d", what, (int)num_arg(a, n, i, -1));
+    return na;
+}
+static int s_PlayPopAnim(VM *Lx, Value *a, int n) {       /* (label, id) -> true if the label exists and was entered */
+    (void)Lx;
+    NAnim *na = pa_arg(a, n, 1, "PlayPopAnim");
+    const char *label = str_arg(a, n, 0);
+    return vm_ret(L, vbool(na && label && pam_anim_play(na->a, label)));
+}
+static int s_UpdatePopAnim(VM *Lx, Value *a, int n) { (void)Lx; NAnim *na = pa_arg(a, n, 0, "UpdatePopAnim"); if (na) pam_anim_tick(na->a); return 0; }
+static int s_ResetPopAnim(VM *Lx, Value *a, int n) { (void)Lx; NAnim *na = pa_arg(a, n, 0, "ResetPopAnim"); if (na) pam_anim_reset(na->a); return 0; }
+static int s_GetPopAnimLabelFrame(VM *Lx, Value *a, int n) {   /* (label, id) -> frame number or -1 */
+    (void)Lx;
+    NAnim *na = pa_arg(a, n, 1, "GetPopAnimLabelFrame");
+    const char *label = str_arg(a, n, 0);
+    return vm_ret(L, vnum(na && label ? pam_find_label(na->a->pam, label) : -1));
+}
+static int s_GetPopAnimFile(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    NAnim *na = pa_arg(a, n, 0, "GetPopAnimFile");
+    return na ? vm_ret(L, vstr(vm_cstr(na->file))) : 0;
+}
+static int s_ChangePopAnimCallback(VM *Lx, Value *a, int n) {
+    NAnim *na = pa_arg(a, n, 0, "ChangePopAnimCallback");
+    const char *cb = pa_cb_arg(Lx, a, n, 1);
+    if (na) { snprintf(na->cb, sizeof na->cb, "%s", cb); na->cb_warned = 0; }
+    return 0;
+}
+static int s_SetPopAnimColor(VM *Lx, Value *a, int n) {   /* (id, {r,g,b,a}) */
+    (void)Lx;
+    NAnim *na = pa_arg(a, n, 0, "SetPopAnimColor");
+    if (!na || n < 2 || a[1].t != T_TABLE) return 0;
+    Table *t = a[1].v.h;
+    Value r = table_gets(t, "r"), g = table_gets(t, "g"), b = table_gets(t, "b"), al = table_gets(t, "a");
+    pam_anim_set_color(na->a, r.t == T_NUM ? (int)r.v.n : 255, g.t == T_NUM ? (int)g.v.n : 255, b.t == T_NUM ? (int)b.v.n : 255, al.t == T_NUM ? (int)al.v.n : 255);
+    return 0;
+}
+/* DeletePopAnim(id): frees it, then the engine tells the scripts through PAMAnimator.AnimDeleted(id) (a name in the exe; it clears mAnimMap[id]) */
+static int s_DeletePopAnim(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    NAnim *na = pa_find((int)num_arg(a, n, 0, -1));
+    if (!na) return 0;
+    int id = na->id;
+    pa_drop(na);
+    pa_call("PAMAnimator.AnimDeleted", id, NULL, NULL, NULL);
+    return 0;
+}
+/* DrawPopAnim(g, id, x, y): into the Graphics object's canvas (a created image). Drawing to the screen comes with the battle draw loop. */
+static int s_DrawPopAnim(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    NAnim *na = pa_arg(a, n, 1, "DrawPopAnim");
+    EGfx *gx = self_gfx(a, n);
+    if (!na || !gx) return 0;
+    Canvas *c = gfx_canvas(gx);
+    if (!c) { eng_log("pam: DrawPopAnim: the Graphics object is not a created image's canvas (screen drawing is not built yet)"); return 0; }
+    GState *st = &gx->st[gx->depth];
+    CanvasPainter cp;
+    canvas_painter_init(&cp, c);
+    pam_anim_draw(na->a, &cp.base, (float)(num_arg(a, n, 2, 0) + st->tx), (float)(num_arg(a, n, 3, 0) + st->ty), NULL);
+    return 0;
+}
+static void pa_free_all(void) { while (g_npa) { NAnim *na = g_pa[g_npa - 1]; g_npa--; pam_anim_free(na->a); free(na); } free(g_pa); g_pa = NULL; }
 static int p_Save(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; note_missing("profile", "Save (kept in memory only)", "stub (silent)"); return 0; }
 static int p_GetTableSize(VM *Lx, Value *a, int n) {
     (void)Lx;
@@ -451,6 +591,7 @@ static int s_StrLess(VM *Lx, Value *a, int n) {
 
 /* ------------------------------------------------------------------ registration */
 static void register_all(void) {
+    pam_set_log(pa_log);
     static const Reg image_m[] = {
         {"GetWidth", i_GetWidth}, {"GetHeight", i_GetHeight}, {"GetCelWidth", i_GetCelWidth},
         {"GetCelHeight", i_GetCelHeight}, {"GetNumCels", i_GetNumCels}, {"GetNumCols", i_GetNumCols},
@@ -485,7 +626,10 @@ static void register_all(void) {
         {"NextRand", s_NextRand}, {"GetFilesInDirectory", s_GetFilesInDirectory}, {"PrintWarning", s_PrintWarning},
         {"PrintError", s_PrintWarning}, {"PrintConsole", s_PrintWarning}, {"DebugMsgBox", s_DebugMsgBox},
         {"NumToCommaStr", s_NumToCommaStr}, {"StrLess", s_StrLess},
-        {"LoadPAMFile", s_LoadPAMFile}, {"DoHandCursor", s_noop}, {"DoPointerCursor", s_noop}, {NULL, NULL}};
+        {"LoadPAMFile", s_LoadPAMFile}, {"ClonePAM", s_ClonePAM}, {"PlayPopAnim", s_PlayPopAnim}, {"UpdatePopAnim", s_UpdatePopAnim},
+        {"ResetPopAnim", s_ResetPopAnim}, {"GetPopAnimLabelFrame", s_GetPopAnimLabelFrame}, {"GetPopAnimFile", s_GetPopAnimFile},
+        {"ChangePopAnimCallback", s_ChangePopAnimCallback}, {"SetPopAnimColor", s_SetPopAnimColor}, {"DeletePopAnim", s_DeletePopAnim},
+        {"DrawPopAnim", s_DrawPopAnim}, {"DoHandCursor", s_noop}, {"DoPointerCursor", s_noop}, {NULL, NULL}};
     /* profile and sexy are plain tables with a class metatable, so unknown names are reported too */
     Table *pmt = new_class("profile", NULL, NULL), *smt = new_class("sexy", NULL, NULL);
     Table *pt = vm_newtable(), *st = vm_newtable();
@@ -641,6 +785,7 @@ const Font *eng_font(const char *id) {
 }
 
 void eng_shutdown(void) {
+    pa_free_all();
     for (int i = 0; i < g_nimg; i++) { if (g_img[i].is_canvas) canvas_free(&g_img[i].cv); else img_free(&g_img[i].img); }
     free(g_img); g_img = NULL; g_nimg = g_capimg = 0;
     for (int i = 0; i < g_nfont; i++) if (g_font[i].state == 1) font_free(&g_font[i].font);

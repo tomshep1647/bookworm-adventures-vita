@@ -21,14 +21,14 @@ typedef struct {
     int focus;                  /* keyboard selection, -1 none */
     int pressed;                /* button under a held mouse button, -1 none */
     Pam *lex_pam;               /* images/pam/mmlex.pam, NULL until mm_load_anim succeeds */
-    PamPlayer lex;              /* idle loop */
+    PamAnim *lex;               /* the idle loop: plays `idle`, restarts it on STOPPED */
 } MainMenu;
 
 void mm_init(MainMenu *m, const char *profile_name);
 /* read the unlock flags from the profile (keys named in the exe: UnlockedMiniGames, UnlockedArena, UnlockedBestiary) */
 void mm_read_profile(MainMenu *m);
-/* Lex: load images/pam/mmlex.pam (needs fs mounted) and loop frames 0 .. the first stop (the `idle` label, docs/pam.md). Returns 0, or -1 and
- * the menu simply has no Lex. Looping idle is our assumption, TODO(verify) (label jumps and the reactions are step 2). */
+/* Lex: load images/pam/mmlex.pam (needs fs mounted) and play `idle`; STOPPED restarts it, as the scripts' PAMAnimator.PAMListener does for every
+ * creature. Returns 0, or -1 and the menu simply has no Lex. The hover reactions (labels welcome, adventure, ...) are not wired yet. */
 int mm_load_anim(MainMenu *m);
 void mm_update(MainMenu *m, double dt_seconds);     /* advance the animation */
 void mm_free(MainMenu *m);

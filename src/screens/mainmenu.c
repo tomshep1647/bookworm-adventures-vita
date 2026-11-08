@@ -57,21 +57,28 @@ void mm_read_profile(MainMenu *m) {
     m->unlocked[MM_TOME] = profile_flag("UnlockedBestiary");   /* "Bestiary unlocked" = Tome of Knowledge, TODO(verify) */
 }
 
+/* The scripts' PAMAnimator.PAMListener restarts "idle" when it gets STOPPED (docs/pam.md Checkpoint 5), so the idle loop is this handler, not a rule of the player. */
+static void lex_event(void *user, PamAnim *a, const char *command, const char *parameter) {
+    (void)user; (void)parameter;
+    if (strcmp(command, "STOPPED") == 0) pam_anim_play(a, "idle");
+}
 int mm_load_anim(MainMenu *m) {
     if (m->lex_pam) return 0;
     Pam *p = (Pam *)calloc(1, sizeof *p);
     char err[160];
     if (!p) return -1;
     if (pam_load(p, "images/pam/mmlex.pam", err, sizeof err) != 0) { fprintf(stderr, "menu: Lex not loaded: %s\n", err); free(p); return -1; }
-    int stop = pam_find_stop(p, 0);
-    pam_player_init(&m->lex, p, 0, stop >= 0 ? stop : p->main.nframes - 1);
+    m->lex = pam_anim_new(p, lex_event, NULL);
+    if (!m->lex) { pam_free(p); free(p); return -1; }
+    p->heap = 1;
     m->lex_pam = p;
+    pam_anim_play(m->lex, "idle");
     return 0;
 }
-void mm_update(MainMenu *m, double dt) { if (m->lex_pam) pam_player_update(&m->lex, dt); }
+void mm_update(MainMenu *m, double dt) { if (m->lex) pam_anim_run(m->lex, dt); }
 void mm_free(MainMenu *m) {
-    if (m->lex_pam) { pam_free(m->lex_pam); free(m->lex_pam); }
-    m->lex_pam = NULL;
+    if (m->lex) pam_anim_free(m->lex);      /* frees the Pam with its last anim */
+    m->lex = NULL; m->lex_pam = NULL;
 }
 
 static void draw_id(Painter *p, const char *id, int x, int y) {
@@ -100,7 +107,7 @@ void mm_paint(const MainMenu *m, Painter *c) {
     /* hovered building: its highlighted copy over the painted one */
     int h = m->hover >= 0 ? m->hover : m->focus;
     if (h >= 0 && B[h].over && m->unlocked[h] && h != MM_TOME) draw_id(c, B[h].over, B[h].ox, B[h].oy);
-    if (m->lex_pam) pam_draw(m->lex_pam, m->lex.frame, c, (float)MM_LEX_X, (float)MM_LEX_Y, NULL);    /* above the buildings, below the tome */
+    if (m->lex) pam_anim_draw(m->lex, c, (float)MM_LEX_X, (float)MM_LEX_Y, NULL);    /* above the buildings, below the tome */
     draw_id(c, h == MM_TOME && m->unlocked[MM_TOME] ? "IMAGE_MM_TOME_OVER" : "IMAGE_MM_TOME", 320, 444);
     for (int b = 0; b < MM_COUNT; b++)
         if (B[b].padlock && !m->unlocked[b])
