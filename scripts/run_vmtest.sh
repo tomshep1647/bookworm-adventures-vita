@@ -55,6 +55,8 @@ fi
 echo "Vita menu mode on PC (touch mapping, scripted menu loop on the software gfx backend):"
 ./build/vitamenu $([ -f input/main.pak ] && echo input/main.pak || echo none) > build/vitamenu.out 2>&1 || { grep FAIL build/vitamenu.out; tail -2 build/vitamenu.out; exit 1; }
 tail -1 build/vitamenu.out
+echo "PAM header checks:"
+python3 tests/pamtest.py | tail -1 || exit 1
 echo "log checks:"
 LOGTMP=build/logtest.tmp; rm -rf "$LOGTMP"
 ${LOGTEST:-./build/logtest} "$LOGTMP" > build/logtest.out || { grep -E '^FAIL' build/logtest.out; tail -1 build/logtest.out; exit 1; }
