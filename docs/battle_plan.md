@@ -1,0 +1,85 @@
+# Battle plan: the first battle on PC
+
+Goal: Chapter 1 of Book 1, the Trojan Warrior, playable in the SDL2 window. Planning only; nothing here has been built or run.
+Evidence: `build/pseudo` (rough pseudo-Lua, so line order and some operands are unreliable), docs/engine_api.md, docs/pam_natives.md,
+docs/mainmenu.md, `src/engine/engine.c` (what is registered today). Everything about the C++ side is **inferred from the scripts'
+call sites**, not observed, and is marked TODO(verify).
+
+**Stage correction.** In `books/Book1.lua` chapter 1 runs TrojanSpearman, **TrojanWarrior**, WarHound, TrojanCaptain, Alexander,
+Polydamas. The Warrior is stage 2; stage 1 is the Spearman. `Book:LoadChapterResources` starts at `profile CurrentStage` when `InGame`
+is true, so we can start on the Warrior by setting both keys, but a normal first battle is the Spearman. Both use the same
+scripts (`PAMBasedEnemy`, `PAMAttackWrapper`, `DamageEffect`), so the plan builds the Spearman first and gets the Warrior for free.
+Decision for the owner: milestone target = Spearman (stage 1) or Warrior (stage 2)?
+
+## 1. From the Adventure click to the first battle
+Today `mainmenu` only logs "not built yet" on Adventure. Order, from the bytecode and the exe's list of Lua entry points:
+
+1. **Click** (C++ in the original). `main.NeedsIntroCutscene` decides about the intro movie; we skip it and go on (`gBookManager:MMCutsceneDone` is the hook it would end in).
+2. **Create `gBookManager`** (C++ calls the registered constructor `BookManager.NewCObject`, then `Init`). `Book1` is built by `Init` (`AddChapter`, `AddEnemy`, `ChapterConnect`).
+3. **`SelectBookNumber(book, true, true)`**: `Book:LoadChapterSelScreenResources` loads the map art; with exactly one open chapter (fresh profile) it also calls `SelectChapter(1)`. C++: the menu-to-map transition (no script calls one; the scripts only call `DoCSToMMTransition` for the way back), frame 02 `world map`.
+4. **Map screen** (Lua draws it, C++ hosts the buttons: `mCObj:SetButtonState/PositionButton/GetButtonY`, 40 sites). Click on a chapter -> `Book:MouseUp/ClickedChapter`; Continue -> `BookManager:ContinueButtonPressed` (Lex warp animation + `SOUND_LEX_WARPOUT`) -> `SetupChapter` -> `gCApp:DoCSToGameTransition()`.
+5. **C++ at the transition** (curtain closes, loading screen, frame 03 / `native/loadingscreen.png`: 28 messages in the exe, red progress bar), then it calls **`gBookManager:StartGame`** -> `Book:StartGame(chapter)`.
+6. **`Book:LoadChapterResources`**: `GetChapterScripts` (a `loadstring` of `__Book1GetChapterScripts(n)` from `packs/Book1`), `dofile` of each creature script, `PAMAnimator:new` for every `GetInitialChapterResources()` pam, then **`gCApp:StartLoadChapterResources(continuing, list)`**. The list entries carry `mType` (2 = pam), `mString`, `mStrParameter` (callback), `mIntParameter` (pam id).
+7. After it returns: stage number, `chapter.mStageSetupPtrs`, `gBattleEngine:SetupCombatants` (player, enemy, `SetState(BE_IDLE)`), `InitChapterStart` (arena fore/mid-ground pams play `"stage<n>"`, `main.LoadLexData`, `mEnemyPtr:ChapterInit`), `gTileEngine:ComputePipCels`, `profile InGame/CurrentStage`, `enemy:PlaySong`, then `ProcessCutScenes`.
+8. Then the engine's frame loop: C++ calls `gBattleEngine:Draw...`, `gTileEngine:Draw`, `Update/UpdateF`, and forwards mouse to `gLuaBoard:Mouse*` -> `gBattleEngine:Mouse*`.
+
+**What our C side must do**, not in any script:
+- Create `gBoard`, `gTileEngine`, `gBattleEngine` (+ `ArrowHint*`, `StatsBook`) inside `StartLoadChapterResources`. Evidence: `Book:StartGame` takes the "continue from checkpoint" branch if `gBoard ~= nil`, and the code after `StartLoadChapterResources` already calls `gBoard:`, so Board must not exist before and must exist after. TODO(verify).
+- Load the resources of the list (images, pams, sounds) and show the loading screen. Whether the load is synchronous is unknown; `ChapterLoadThreadProc` is called by `BookManager` but no script defines it on `Book`. We load synchronously.
+- Publish `gLinkedObjectTable[obj]` (Lex uses `.DirLeft/.DirUp/.DirDown` on it), `gTilesWide/gTilesHigh`, `gBoard`, `gLuaBoard`.
+- **Shortcut for the first milestones:** skip steps 3-4 (map, Lex warp) and call `SelectBookNumber(1,true,true)` then `StartGame()` straight from the menu; the map is its own later milestone. TODO(verify) that the open-chapter shortcut runs clean.
+
+## 2. What the battle needs that we do not have
+Counts are **static call sites** in about 30 battle-related script files plus `tiles/ effects/ attacks/ defenses/` (an upper bound for the
+first battle; not executed counts). "Have" is `engine.c` as of commit 0bc12f2.
+
+| group | names / sites | have | missing, by weight |
+|---|---|---|---|
+| graphics `g:` | 22 / 684 | 13 names (all the common ones) | `WriteWordWrapped` 30, `DrawImageBox` 7, `DrawImageRotated` 4 (+`F` 2), `DrawImageTiled` 3, `SetScale` 3, `PolyFillAA` 2, `DrawImageMirror`, `GetColorizeImages`, `GetColorizedAlpha` |
+| app `gCApp:` | 50 / 180 | `GetImage`, 13 audio names as silent stubs | 36 names / 102 sites. Real: `StartLoadChapterResources`, `DoCurtainTransition` 4 + `DoingCurtainTransition` 8, `DoCSToGameTransition`, `AddDialog`/`DoGenericDialog` 7, `GetWordWrappedHeight`, `BreakupString`, `ReturnToChapterSelect`, `DoGameToMMTransition`. Stub: `Is3DAccelerated` 15 (return a constant), `MakeTooltip/RemoveTooltip/EnableTooltips` 16, `RegistryRead/Write` 14 (in memory), `ClearUpdateBacklog` 5, `ShowingConversationPanel`, `MakeGrayscale/Sepia`, the hydra/arena/stats-book ones (not this battle) |
+| `gBoard:` (C++ Board) | 31 / ~146 | none | grid + tile ops: `GridGetTile` 12, `GetRandomizedTiles` 10, `DeselectAllTiles` 6, `RehupMouse` 11, `ValidateWord` 3, `CheckIfWordStillValid`, `GetRandomizedAdjacentTiles`, `Scramble`; buttons: `SetAttackDisabled` 17, `SetScrambleDisabled` 16, `ChangeAttackBtnImage`, `SetAttackBtnPos`, `EnableAttackBtnPAM`; overlays: `Add/RemoveOverlayCallback` 22, `DrawArrowHintsAboveOverlay`; `IsPaused` 6, `DoLevelUp` 3, zoom (`DoZoom`, `GetZoomValue`... 7, boss only) |
+| tiles via `gTileEngine.mCObj:` and tile pointers | ~14 names / ~40 | none | `SlideTile` 12, `CreateTile` 2, `DeleteTile` 6, `CloneTile`; `ptr:` `Select`, `GetX/GetY`, `IsMoving/IsFalling/GetFallTarget`, `MaxAlpha`, `LuaSetScale`; `mCObj:` on a tile `IsHilited` 4, `GetRow/GetCol` |
+| widgets via `mCObj:` | 83 / 215 in total, mostly the generic `LuaApp/LuaWidget` factory (`CreateLua*Widget`, mouse and key callbacks) | none | battle: `BattleEngine.mCObj:SetState/GetState` 39 (+ `Bounce`), `TileEngine.mCObj:GetState`; the Lua widget base (`LuaWidget.new(theCObj)`, `AddWidget`, `Resize`, `MarkDirty`, `SetVisible`, `SetDisabled`); map: `SetButtonState` 21 and the BookManager set (milestone 0 only) |
+| `sexy.` | 19 / 144 | 17 names | `sexy.PlaySample` 9 (silent stub), `GetOffsetRectFromImage` 1. `NextRand` 91 is done |
+| `profile.` | 7 / 388 | all (in memory) | `Save` writes nothing yet; fine for now |
+| `IMAGE_/FONT_` | 8 names / 126 | all | - |
+| sound | 28 `PlaySample` + 10 `PlaySong` sites | stubs | no OGG decoder, no `music.mo3` decoder. Silent until after the battle works |
+| engine-side logic | - | - | the **dictionary** (`data/compressed.txt`, decoding is in CLAUDE.md) behind `gBoard:ValidateWord` and the `is_valid` flag; the **Lua hook callers**: `Tile:Draw/Update/CanSelect/Selected/Hilited`, `TileEngine:TileXChanged/YChanged/CanSelect/TileStartedMoving/TileStoppedMoving/SubmitPressed/ValidWordSpelled/DeselectedAllTiles` |
+| PAM to the screen | - | PAM draws into an image only | `sexy.DrawPopAnim` to the frame target (arena backdrops, Lex, enemy) |
+
+## 3. Milestone ladder (each step is a PNG from a proposed `make battleshot`, which does not exist yet, plus the live window)
+| # | you see | compare with | new work |
+|---|---|---|---|
+| 0 | Adventure click -> curtain -> loading bar -> black battle (log shows the steps in section 1, no map yet) | `03_loading`, `native/loadingscreen` | `gCApp` transition and load natives, object creation, loading screen |
+| 1 | empty background: arena fore/mid-ground, panels, health bars, no creatures | `native/battle`, `04_battle_ch1...` (minus creatures) | `DrawPopAnim` to screen, the missing `g:` calls, `BattleEngine:Draw*` layers |
+| 2 | Lex and the enemy: engage animation, then both idle; the intro text bubble if the enemy has one | `04` | creature scripts running, `gBattleEngine.mCObj` state, `WriteWordWrapped`, dialogs |
+| 3 | the 4x4 letter tiles fall in and rest in the grid | `04`, `22_gem_tiles_board` | C++ Board and TileEngine: grid, `CreateTile`, `SlideTile` physics, the hook calls into `Tile` |
+| 4 | tile selection: hover/press, chain of adjacent tiles, tiles lit, the word shows; deselect | `04` | hit testing, adjacency, `CanSelect`, `Select`, drag, Best-words scroll. **Needs the input design (section 5)** |
+| 5 | word validation: valid and invalid word colouring, Attack button enabled only for a valid word | `04`, `06` | dictionary, `ValidateWord`, `ValidWordSpelled`, Attack button images/PAM |
+| 6 | an attack: tiles fly, Lex attacks, the enemy flinches, health bar drops, damage text and word bubble | `06_attack_word_quarter`, `bursts/attack_quarter_*`, `21_overkill_whomped` | `SubmitTiles`, `AddSpelledWord`, `PAMAttackWrapper`, tile refill, floating text |
+| 7 | the enemy's turn: it attacks Lex (damage, flinch), the board comes back, the player's turn returns | `20_stunned_dialog` for the stun variant only | enemy turn state machine, `DamageEffect`, `CanAttack` |
+| 8 | victory: the enemy dies, XP/victory banner, stage 2 set up (or return to menu for now) | `09_levelup_banner`, `10_levelup_bar_full` | `EndBattle`, `OnVictoryComplete`, `SetupNextStage`; level-up and treasures stay out |
+
+Each step ends with `make test` green and a commit. Steps 1-3 are drawable on the existing canvas painter; steps 4-8 are state machines and
+need the scripts' own logging. Out of scope for the milestone: items and potions, the scramble button's effects, tutorials (see risks), boss
+intros, the map screen, treasure room, Arena, mini-games, sound.
+
+## 4. Risks and guessed engine behaviour
+1. **The C++ Board is a black box.** Only its Lua hooks are visible: how tiles fall and settle, adjacency (8 neighbours?), whether clicking the previous tile deselects, drag versus click-click, refill order, how the `is_valid` flag and `GetRandomizedTiles` are produced. Frames and the video are the only evidence; every rule goes in as TODO(verify). No disassembly unless the owner asks.
+2. **A first-time profile runs a tutorial.** `TileEngine:CanSelect` returns false while `IntroTutorial` is active and `profile NeedsIntroTileHelp` is set; chapter 1 stage 1 also has stage tutorials (`Tutorial.NeedsStageTutorial`). The milestone sets the flags that skip them (names from the scripts, still TODO(verify)), and tutorial mode becomes a later milestone.
+3. **Load order and `gBoard`** (section 1): getting the creation order wrong silently takes the checkpoint branch.
+4. **Timing.** Scripts assume 100 updates per second (docs/pam_natives.md, unverified on a device); `ClearUpdateBacklog` suggests the original catches up after stalls. Pace updates from a clock, not from vblank.
+5. **Text layout.** `WriteWordWrapped` (30 sites), `GetWordWrappedHeight`, `BreakupString`: wrapping, justification and line spacing are guessed from the frames; fonts are done (docs/fonts.md).
+6. **Draw modes.** `SetDrawMode` additive (formula is TODO(verify) in docs/mainmenu.md), colourize, rotated and mirrored images, `PolyFillAA` (use unknown).
+7. **Quirks already known:** `ClonePAM` gets nil ids (affects tile overlay and altar pams, not this battle); a never-played pam's first frame is undefined.
+8. **Memory and speed on the Vita** (not measured): Lua runs on a Cortex-A9; the first battle loads all creature pams eagerly plus the arena art. Add a texture-budget line to the log at milestone 1, and keep the GC log. The PC build proves logic only.
+9. **JPEG 2000 backgrounds** use the PNG overlay (`make overlay`); edge pixels differ slightly from the original decoder.
+
+## 5. Which milestones need a Vita input design
+- **Milestone 4 (and 5): yes, the main one.** A letter chain needs a design for both inputs:
+  - *Touch:* drag across tiles to chain (the `Board:MouseDrag` hook suggests the original did) plus tap-per-tile; tile hit areas must be generous like the menu's (docs/mainmenu.md step 7), but the 4x4 tiles are close together, so the radius needs a test on the device; lifting the finger on the last tile versus on the Attack button needs deciding.
+  - *D-pad:* a cursor over the grid (D-pad moves it, Cross adds the tile under it, Circle removes the last tile, Triangle = Attack, Square = scramble) is our proposal; the original had no pad. Cursor starts on the tile nearest the last one.
+  - Ask the owner to pick or adjust before writing step 4's Vita side; the PC step 4 uses the mouse only.
+- **Milestone 2:** tap or Cross to dismiss a speech bubble (`BattleEngine:MouseDown` already skips intros on any click). Trivial.
+- **Milestone 6-8:** the Menu/pause button and "continue" buttons reuse the menu's touch snap and D-pad `mm_nav`; nothing new.
+- **Milestones 0, 1, 3:** no input.
