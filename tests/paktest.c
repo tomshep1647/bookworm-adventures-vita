@@ -1,10 +1,13 @@
 /* paktest.c - pak reader and fs layer checks.
  *   1. synthetic paks written to TMPDIR: lookup (case, '\' and '/'), contents, empty file, duplicate names,
  *      corrupt paks (bad magic, truncated index, sizes beyond the end), fs_mount of a dir / a pak / pak + loose
- *   2. if a real pak and its extracted copy are given: every pak entry equals the loose file byte for byte
+ *      overlay (ROOT/overlay or fs_set_overlay): wins over the pak, case-insensitive, "x.jp2" served by "x.png"
+ *   2. if a real pak and its extracted copy are given: every pak entry equals the loose file byte for byte, and
+ *      a JPEG 2000 image of the pak loads once a PNG stands in for it in an overlay
  * usage: paktest TMPDIR [PAK EXTRACTED_DIR]
  */
 #include "fs.h"
+#include "image.h"
 #include "pak.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,6 +55,7 @@ static int read_is(const char *rel, const char *want, size_t wlen) {
     return ok;
 }
 
+static void overlay(const char *tmp, const F *files);
 static void synthetic(const char *tmp) {
     static const char bin[] = {'\x00', '\xF7', '\xFF', 'x'};
     const F files[] = {
@@ -126,10 +130,69 @@ static void synthetic(const char *tmp) {
     snprintf(path, sizeof path, "%s/main.pak", dir);
     write_pak(path, files, 5, 1);
     CHECK(fs_mount(dir, err, sizeof err) != 0 && strstr(err, "bad magic"), "broken main.pak reported: %s", err);
+    overlay(tmp, files);
     fs_shutdown();
 }
 
-static void real_pak(const char *pakpath, const char *extracted) {
+static void mkdirs(const char *path) {   /* mkdir -p for the directory part of path */
+    char d[700]; snprintf(d, sizeof d, "%s", path);
+    for (char *p = d + 1; *p; p++) if (*p == '/') { *p = 0; mkdir(d, 0755); *p = '/'; }
+}
+
+static void overlay(const char *tmp, const F *files) {
+    char dir[600], path[800], err[400];
+    snprintf(dir, sizeof dir, "%s/ovroot", tmp);
+    mkdir(dir, 0755);
+    snprintf(path, sizeof path, "%s/main.pak", dir);
+    write_pak(path, files, 5, 0);
+    CHECK(fs_mount(dir, err, sizeof err) == 0 && !fs_overlay_path(), "no overlay folder: none mounted");
+    /* ROOT/overlay is picked up by fs_mount */
+    snprintf(path, sizeof path, "%s/overlay/Images/Board/hearts.JPG", dir); mkdirs(path); write_file(path, "OVERLAY");
+    snprintf(path, sizeof path, "%s/overlay/images/menu/title.png", dir); mkdirs(path); write_file(path, "PNGDATA");
+    CHECK(fs_mount(dir, err, sizeof err) == 0 && fs_overlay_path() && fs_overlay_files() == 2, "ROOT/overlay mounted: %d files",
+          fs_overlay_files());
+    CHECK(read_is("images/board/hearts.jpg", "OVERLAY", 7) && strcmp(fs_last_source(), "overlay") == 0, "overlay wins over the pak");
+    CHECK(read_is("properties/resources.xml", "<ResourceManifest/>", 19) && strcmp(fs_last_source(), "pak") == 0,
+          "pak still serves the rest");
+    CHECK(read_is("IMAGES\\Menu\\Title.JP2", "PNGDATA", 7) && fs_exists("images/menu/title.jp2"), "x.jp2 served by overlay x.png");
+    CHECK(!fs_exists("images/menu/title.jpg") && !fs_exists("images/menu/other.jp2"), "no other redirects");
+    /* explicit overlay, and switching it off */
+    CHECK(fs_set_overlay(NULL) == 0 && !fs_overlay_path() && read_is("images/board/hearts.jpg", "JPEGDATA", 8), "overlay off");
+    snprintf(path, sizeof path, "%s/overlay", dir);
+    CHECK(fs_set_overlay(path) == 2 && read_is("images/board/hearts.jpg", "OVERLAY", 7), "fs_set_overlay");
+    snprintf(path, sizeof path, "%s/nothing-here", dir);
+    CHECK(fs_set_overlay(path) == 0 && !fs_overlay_path(), "missing overlay folder: none");
+}
+
+/* the pak's JPEG 2000 images fail to load; with a PNG in an overlay they load from it */
+static void real_overlay(const char *tmp) {
+    const char *name = "images/mainmenu/mainmenu_bg";
+    Image img; char err[512], warn[512];
+    CHECK(img_load(&img, name, err, sizeof err, warn, sizeof warn) != 0 && strstr(err, "JPEG 2000"),
+          "%s without overlay: '%s'", name, err);
+    /* stand-in PNG: any real PNG from the pak (we cannot convert JPEG 2000 here, make overlay does) */
+    const char *donor = NULL;
+    for (int i = 0; i < fs_pak_files() && !donor; i++) {
+        const char *n = fs_pak_name(i); size_t k = strlen(n);
+        if (k > 4 && strcmp(n + k - 4, ".png") == 0) donor = n;
+    }
+    size_t len = 0; unsigned char *png = donor ? fs_read(donor, &len) : NULL;
+    if (!png) { CHECK(0, "no PNG in the pak to use as a stand-in"); return; }
+    char dir[600], path[900];
+    snprintf(dir, sizeof dir, "%s/realoverlay", tmp);
+    snprintf(path, sizeof path, "%s/%s.png", dir, name); mkdirs(path);
+    FILE *f = fopen(path, "wb"); if (f) { fwrite(png, 1, len, f); fclose(f); }
+    free(png);
+    CHECK(fs_set_overlay(dir) == 1, "real overlay mounted");
+    int rc = img_load(&img, name, err, sizeof err, warn, sizeof warn);
+    const ImgInfo *in = img_last_info();
+    CHECK(rc == 0 && strcmp(in->color_src, "overlay") == 0 && strstr(in->color, ".png"),
+          "%s from overlay (stand-in %s): rc %d src %s %s %s", name, donor, rc, in->color_src, in->color, rc ? err : "");
+    if (rc == 0) img_free(&img);
+    fs_set_overlay(NULL);
+}
+
+static void real_pak(const char *tmp, const char *pakpath, const char *extracted) {
     char err[400];
     if (fs_mount(pakpath, err, sizeof err) != 0) { CHECK(0, "mount %s: %s", pakpath, err); return; }
     int n = fs_pak_files(), same = 0;
@@ -148,11 +211,12 @@ static void real_pak(const char *pakpath, const char *extracted) {
             fclose(f);
         }
         if (pb && lb && plen == llen && memcmp(pb, lb, plen) == 0) same++;
-        else if (g_fail < 10) CHECK(0, "%s differs from %s (pak %zu bytes, loose %zu)", name, lp, plen, llen);
+        else if (g_fail < 10) CHECK(0, "%s differs from %s (pak %lu bytes, loose %lu)", name, lp, (unsigned long)plen, (unsigned long)llen);
         free(pb); free(lb);
     }
     CHECK(same == n, "%d of %d pak files match the extracted copy", same, n);
-    printf("real pak: %d files, index %zu KB in memory, %d identical to %s\n", n, fs_pak_index_bytes() / 1024, same, extracted);
+    real_overlay(tmp);
+    printf("real pak: %d files, index %lu KB in memory, %d identical to %s\n", n, (unsigned long)(fs_pak_index_bytes() / 1024), same, extracted);
     fs_shutdown();
 }
 
@@ -160,7 +224,7 @@ int main(int argc, char **argv) {
     if (argc < 2) { fprintf(stderr, "usage: %s TMPDIR [PAK EXTRACTED_DIR]\n", argv[0]); return 2; }
     mkdir(argv[1], 0755);
     synthetic(argv[1]);
-    if (argc >= 4) real_pak(argv[2], argv[3]);
+    if (argc >= 4) real_pak(argv[1], argv[2], argv[3]);
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

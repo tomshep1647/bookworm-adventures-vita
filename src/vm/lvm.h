@@ -120,7 +120,15 @@ unsigned char *vm_readfile(const char *rel, size_t *len);
 void vm_gc_collect(VM *L);
 size_t vm_gc_bytes(void);
 int vm_gc_setparam(int stepmul, int value);
-typedef struct { unsigned long collections; size_t live_after_last, freed_last; } VMGCStats;
+/* collections: all (automatic + vm_gc_collect/collectgarbage); automatic: triggered by the growth threshold;
+ * peak: highest heap size seen (bytes, as accounted by the VM); threshold: heap size of the next automatic one */
+typedef struct {
+    unsigned long collections, automatic;
+    size_t live_after_last, freed_last, peak, threshold;
+    double seconds, longest;            /* time spent collecting, and the longest single collection (needs vm_gc_clock) */
+} VMGCStats;
+/* optional: a host clock in seconds; when set, collections are timed (the VM itself has no clock dependency) */
+extern double (*vm_gc_clock)(void);
 VMGCStats vm_gc_stats(void);
 void vm_gc_track(long bytes);   /* internal: account for memory owned by a collectable object (lcompile.c) */
 

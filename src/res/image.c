@@ -1,5 +1,6 @@
 /* image.c - see image.h. Decoding is done by stb_image (JPEG baseline/progressive, PNG, GIF first frame).
- * JPEG 2000 (.jp2, ~40 files in the pak, some of them masks) is not supported yet. */
+ * JPEG 2000 (42 .jp2 files in the pak, half of them masks) cannot be decoded here: `make overlay` converts them
+ * to PNG and fs serves the PNG (see fs.h). A file is recognised as JPEG 2000 by its signature, not its name. */
 #include "image.h"
 #include "fs.h"
 #include <stdlib.h>
@@ -26,23 +27,39 @@ static const char *const COLOR_EXT[] = {".jpg", ".png", ".gif", ".jp2"};
 static const char *const MASK_EXT[] = {".gif", ".png", ".jpg", ".jp2"};
 #define NEXT 4
 
+double (*img_clock)(void);
+static ImgInfo g_info;
+const ImgInfo *img_last_info(void) { return &g_info; }
+static double clk(void) { return img_clock ? img_clock() : 0; }
+
+/* JP2 file signature box, or a raw JPEG 2000 codestream (SOC + SIZ markers) */
+static int is_jpeg2000(const unsigned char *b, size_t len) {
+    static const unsigned char jp2[12] = {0, 0, 0, 0x0C, 'j', 'P', ' ', ' ', 0x0D, 0x0A, 0x87, 0x0A};
+    return (len >= 12 && memcmp(b, jp2, 12) == 0) || (len >= 4 && b[0] == 0xFF && b[1] == 0x4F && b[2] == 0xFF && b[3] == 0x51);
+}
+
 /* Decode the first existing rel+ext. Returns 1 decoded, 0 no such file, -1 file found but not decodable. */
 static int decode_probe(const char *rel, const char *const *exts, Image *out, char *found, int foundsz,
-                        char *err, int errsz) {
+                        const char **src, char *err, int errsz) {
     for (int i = 0; i < NEXT; i++) {
         char path[1100];
         snprintf(path, sizeof path, "%s%s", rel, exts[i]);
         size_t len = 0;
+        double t0 = clk();
         unsigned char *buf = fs_read(path, &len);
+        g_info.read_ms += (clk() - t0) * 1e3;
         if (!buf) continue;
         snprintf(found, (size_t)foundsz, "%s", path);
-        if (strcmp(exts[i], ".jp2") == 0) {
+        *src = fs_last_source();
+        if (is_jpeg2000(buf, len)) {
             free(buf);
-            snprintf(err, (size_t)errsz, "%s: JPEG 2000 not supported yet", path);
+            snprintf(err, (size_t)errsz, "%s: JPEG 2000 not supported (run make overlay)", path);
             return -1;
         }
         int w, h, comp;
+        t0 = clk();
         unsigned char *px = stbi_load_from_memory(buf, (int)len, &w, &h, &comp, 4);
+        g_info.decode_ms += (clk() - t0) * 1e3;
         free(buf);
         if (!px) { snprintf(err, (size_t)errsz, "%s: decode failed (%s)", path, stbi_failure_reason()); return -1; }
         out->w = w; out->h = h; out->rgba = px;
@@ -62,18 +79,24 @@ static void mask_names(const char *rel, char *suffix, char *prefix, size_t sz) {
 int img_load(Image *img, const char *rel, char *err, int errsz, char *warn, int warnsz) {
     char norm[1024], found[1100], mfound[1100], merr[300];
     memset(img, 0, sizeof *img);
+    memset(&g_info, 0, sizeof g_info);
+    g_info.color_src = g_info.mask_src = "";
     if (warn && warnsz) warn[0] = 0;
     if (!fs_normpath(norm, sizeof norm, rel)) { snprintf(err, (size_t)errsz, "bad path %s", rel); return -1; }
 
     Image col = {0, 0, NULL}, mask = {0, 0, NULL};
-    int rc = decode_probe(norm, COLOR_EXT, &col, found, sizeof found, err, errsz);
+    found[0] = mfound[0] = 0;
+    int rc = decode_probe(norm, COLOR_EXT, &col, found, sizeof found, &g_info.color_src, err, errsz);
+    snprintf(g_info.color, sizeof g_info.color, "%s", found);
     if (rc < 0) return -1;
 
     char ms[1100], mp[1100];
     mask_names(norm, ms, mp, sizeof ms);
     merr[0] = 0;
-    int mrc = decode_probe(ms, MASK_EXT, &mask, mfound, sizeof mfound, merr, sizeof merr);
-    if (mrc == 0) mrc = decode_probe(mp, MASK_EXT, &mask, mfound, sizeof mfound, merr, sizeof merr);
+    int mrc = decode_probe(ms, MASK_EXT, &mask, mfound, sizeof mfound, &g_info.mask_src, merr, sizeof merr);
+    if (mrc == 0) mrc = decode_probe(mp, MASK_EXT, &mask, mfound, sizeof mfound, &g_info.mask_src, merr, sizeof merr);
+    snprintf(g_info.mask, sizeof g_info.mask, "%s", mfound);
+    double t_merge = clk();
 
     if (rc == 0 && mrc <= 0) {
         if (mrc < 0) snprintf(err, (size_t)errsz, "%s (mask only)", merr);
@@ -106,6 +129,7 @@ int img_load(Image *img, const char *rel, char *err, int errsz, char *warn, int 
             col.rgba[i * 4 + 3] = a;
         }
     }
+    g_info.decode_ms += (clk() - t_merge) * 1e3;
     *img = col;
     return 0;
 }

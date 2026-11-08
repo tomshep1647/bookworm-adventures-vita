@@ -10,8 +10,12 @@ no vdpm packages are needed yet. The VPK contains only `eboot.bin` and `sce_sys/
 - `swfb.c` / `viewer.c` (portable): software drawing, 8x8 PSPSDK debug font (included from the SDK samples at build
   time, `font8x8.c`), the image viewer. `make vita-preview` renders the same screen on PC to `build/vita-preview.ppm`.
 - Data: `ux0:data/bookworm/main.pak` (the game's own pak, read in place, see docs/resources.md). Without a pak the
-  extracted files in the same folder are used. Log: `ux0:data/bookworm/log.txt` (see Log below).
-- Triangle runs `tests/vmtest.c` on the device (compiled in as `vmtest_main`, with `-DVMTEST_PAK`). With a pak the
+  extracted files in the same folder are used. Optional `ux0:data/bookworm/overlay/`: the contents of
+  `build/overlay/` from `make overlay` (42 PNGs converted from the pak's JPEG 2000 files), read before the pak.
+  Log: `ux0:data/bookworm/log.txt` (see Log below).
+- Triangle runs `tests/vmtest.c` on the device (compiled in as `vmtest_main`, with `-DVMTEST_PAK`), then a GC
+  churn phase of 2000 `DupTable` copies (docs/gc.md); the log gets `gc:` and `gc churn:` lines with times.
+- Every image shown is logged with read and decode time in ms and the files used (`overlay:`/`pak:` prefix). With a pak the
   script list comes from the pak index; with loose files it needs `ux0:data/bookworm/filelist.txt` (`build/filelist.txt`).
 
 ## Log (src/vita/applog.c)

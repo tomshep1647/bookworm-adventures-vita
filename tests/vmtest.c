@@ -6,6 +6,10 @@
 /* Vita build: report lines go to the app log (one open/append/close per line), not to stdout */
 #include "applog.h"
 #define printf log_printf
+static double now_s(void) { return log_now(); }
+#else
+#include <time.h>
+static double now_s(void) { return (double)clock() / CLOCKS_PER_SEC; }   /* CPU time, PC only */
 #endif
 /* --- stubs standing in for the C++ engine --- */
 static Table *stubmeta;
@@ -45,9 +49,40 @@ static const char **pak_script_list(int *n) {
 }
 #endif
 typedef struct { char msg[200]; int n; } Err;
+
+/* GC under steady garbage, like a running game: the game's own DupTable copies a 2000-entry table `rounds` times
+ * and every copy is dropped at once, on top of the live heap of all loaded scripts. */
+static int churn_test(VM *L, int rounds) {   /* returns the number of failed calls */
+    Value dup = table_gets(L->globals, "DupTable");
+    if (dup.t != T_LFUNC) { printf("gc churn: DupTable not loaded\n"); return 1; }
+    Table *big = vm_newtable();
+    table_sets(L, L->registry, "churn_src", vtab(big));          /* held from C: rooted */
+    for (int i = 0; i < 2000; i++) { char k[32]; snprintf(k, sizeof k, "key%d", i); table_set(L, big, vnum(i), vstr(vm_cstr(k))); }
+    VMGCStats g0 = vm_gc_stats();
+    double t0 = now_s();
+    int errors = 0;
+    for (int i = 0; i < rounds; i++) {
+        Value *base = L->stack + 1; L->depth = 0;
+        base[0] = dup; base[1] = vtab(big); L->top = base + 2;
+        if (vm_pcall(L, base, 1) < 0 && errors++ == 0) printf("gc churn: DupTable error: %s\n", L->errmsg);
+    }
+    double t = now_s() - t0;
+    VMGCStats g1 = vm_gc_stats();
+    unsigned long n = g1.automatic - g0.automatic;
+    printf("gc churn: %d copies, %lu automatic collections, %.1f ms collecting (longest %.1f ms, mean %.2f ms) of %.1f ms, "
+           "peak %lu KB\n", rounds, n, (g1.seconds - g0.seconds) * 1e3, g1.longest * 1e3,
+           n ? (g1.seconds - g0.seconds) * 1e3 / (double)n : 0.0, t * 1e3, (unsigned long)(g1.peak / 1024));
+    table_sets(L, L->registry, "churn_src", NILV);
+    L->top = L->stack + 1;
+    return errors;
+}
 int main(int argc, char **argv) {
-    if (argc < 3) { fprintf(stderr, "usage: vmtest <extracted_root> <filelist>\n"); return 2; }
+    if (argc < 3) { fprintf(stderr, "usage: vmtest <extracted_root|pak> <filelist|-> [churn_rounds [gc_pause]]\n"); return 2; }
+    int churn = argc > 3 ? atoi(argv[3]) : 0;
+    if (argc > 4) vm_gc_setparam(0, atoi(argv[4]));
     vm_script_root = argv[1];
+    vm_gc_clock = now_s;
+    double t_start = now_s();
     const char **plist = NULL; int pn = 0, pi = 0;
 #ifdef VMTEST_PAK
     { char err[400]; if (fs_mount(argv[1], err, sizeof err) != 0) { printf("mount failed: %s\n", err); return 2; } }
@@ -93,11 +128,18 @@ int main(int argc, char **argv) {
     }
     printf("files=%d loaded=%d main-chunk-ran-ok=%d failed=%d instructions=%llu\n", total, loaded, ran, failed, L->insn_count);
     for (int i = 0; i < nerr; i++) printf("  %3dx %s\n", errs[i].n, errs[i].msg);
+    double t_run = now_s() - t_start;
     VMGCStats gs = vm_gc_stats(); size_t before = vm_gc_bytes();
-    L->top = L->stack + 1; L->depth = 0; vm_gc_collect(L);
-    printf("heap: %zu KB before final collect, %zu KB live after (all 621 scripts' globals kept); %lu automatic collections\n",
-           before / 1024, vm_gc_bytes() / 1024, gs.collections);
+    int churn_errors = churn > 0 ? churn_test(L, churn) : 0;
+    L->top = L->stack + 1; L->depth = 0;
+    double t0 = now_s(); vm_gc_collect(L); double t_final = now_s() - t0;
+    printf("heap: %lu KB before final collect, %lu KB live after (all scripts' globals kept), peak %lu KB\n",
+           (unsigned long)(before / 1024), (unsigned long)(vm_gc_bytes() / 1024), (unsigned long)(gs.peak / 1024));
+    printf("gc: %lu automatic + %lu explicit collections, %.1f ms collecting (longest %.1f ms) of %.1f ms; "
+           "final full collect %.1f ms; next automatic at %lu KB\n",
+           gs.automatic, gs.collections - gs.automatic, gs.seconds * 1e3, gs.longest * 1e3, t_run * 1e3, t_final * 1e3,
+           (unsigned long)(vm_gc_stats().threshold / 1024));
     if (lf) fclose(lf);
     free(plist); vm_free(L);
-    return (total > 0 && loaded == total && failed == 0) ? 0 : 1;
+    return (total > 0 && loaded == total && failed == 0 && churn_errors == 0) ? 0 : 1;
 }

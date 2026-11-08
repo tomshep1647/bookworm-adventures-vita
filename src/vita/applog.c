@@ -151,6 +151,7 @@ int log_printf(const char *fmt, ...) {
     return n;
 }
 
+double log_now(void) { return now_s() - g_t0; }
 int log_ok(void) { return g_started && g_failed == 0 && g_lines > 0; }
 const char *log_first_error(void) { return g_err; }
 

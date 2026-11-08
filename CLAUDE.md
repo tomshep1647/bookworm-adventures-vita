@@ -18,6 +18,8 @@ and reports results and logs back.
   (`tools/dis.py`) and the call sites before inventing semantics. Mark anything inferred with a `TODO(verify)` comment.
 - **Small steps, always green.** Run `make test` before saying something works. Commit after each working step.
 - Keep `src/vm/` portable C99, no dependencies, `-Wall -Wextra` clean (it must compile with VitaSDK's `arm-vita-eabi-gcc`).
+- **No `%z` in printf formats** (Vita newlib prints "zu" literally and shifts every later argument). Cast to
+  `unsigned long` and use `%lu`. `make test` fails on any `%z` in src/ or tests/.
 - **The script dialect is 0-based.** Tables built by constructors, `#t`, `t[#t] = v`, varargs `arg[0]`, `unpack`, and
   PopCap's `string.sub(s, start0, length)` / `byte` / `find` all count from 0. Anything C hands to Lua (lists, indices,
   string positions) must follow that too. Evidence per native: `docs/natives.md`.
@@ -30,7 +32,7 @@ and reports results and logs back.
 input/            the owner's main.pak (git-ignored)
 build/            extracted files and build output (git-ignored)
 src/vm/           lvm.c / lvm.h - interpreter for the game's Lua bytecode (portable C99); lcompile.c - loadstring subset
-src/res/          fs.c (data access: main.pak first, loose files as fallback), pak.c (pak reader, index in memory),
+src/res/          fs.c (data access: overlay, then main.pak, then loose files), pak.c (pak reader, index in memory),
                   resources.c (resources.xml), image.c (JPG/PNG/GIF + mask -> RGBA)
 src/gfx/          gfx.h drawing/input interface; gfx_sdl.c PC backend
 src/pc/           resview.c - SDL2 image viewer (`make resview`, needs libsdl2-dev)
@@ -41,11 +43,13 @@ tests/            vmtest.c (load all scripts + run main chunks against stubs), v
                   restest.c (manifest parse + decode every manifest image), paktest.c (pak reader + fs mount),
                   logtest.c (app logger);
                   with input/main.pak present, make test reruns restest and vmtest from the pak and diffs the results
-tools/            unpak.py (pak extractor), luac50.py (bytecode parser module), dis.py (disassembler)
+tools/            unpak.py (pak extractor), luac50.py (bytecode parser module), dis.py (disassembler),
+                  jp2overlay.sh (make overlay: .jp2 -> PNG overlay in build/overlay)
 docs/opcodes.md   bytecode format and full opcode table
 docs/natives.md   library semantics and the evidence for them (0-based dialect)
 docs/resources.md resources.xml, image/mask conventions, what is decoded and what is not
 docs/vita.md      Vita build, test screen, portability checks, vdpm packages
+docs/gc.md        GC trigger policy and measurements
 scripts/          run_vmtest.sh
 ```
 Commands: `make extract` (needs `input/main.pak`), `make` (build), `make test`, `make test-gc` (GC stress + sanitizers),
@@ -100,7 +104,8 @@ LuaPlus-style **Lua 5.0** dialect. Summary:
   safepoints (NEWTABLE, CONCAT, CLOSURE, CALL, TFORLOOP) or via `collectgarbage()`/`vm_gc_collect`, never in the middle of a
   native. Rules for C code: anything referenced only from C must live in `L->registry`; values a native keeps across a
   call back into Lua must sit on the VM stack below `L->top` (see `t_sort`, `t_foreach`); writes above `L->top` need
-  `touch()`. `make test-gc` reruns both suites with a collection at every safepoint under ASan/UBSan/LSan (passes, ~10 s).
+  `touch()`. `make test-gc` reruns both suites with a collection at every safepoint under ASan/UBSan/LSan (passes, ~65 s).
+  Trigger: growth based (pause 200 = heap may double, 1 MB floor, first at 4 MB); measurements in `docs/gc.md`.
   All 621 scripts loaded in one VM: 3.6 MB live heap (PC, 64-bit). One VM per process (collector state is global).
 - All script-caused reads go through `vm_readfile` / `vm_read_hook` (lvm.h); hosts point the hook at `fs_read` so
   scripts load from main.pak. The VM itself stays free of src/res.
@@ -119,8 +124,8 @@ LuaPlus-style **Lua 5.0** dialect. Summary:
 1. ~~**VM completion:** the missing natives, then a simple mark-and-sweep GC, with regression tests in `tests/`.~~ Done
    (compiles with VitaSDK, warning-free; runs on PC only so far). Open: the TODO(verify) items in docs/natives.md and docs/opcodes.md.
 2. **Resource layer** (in progress, PC only; see docs/resources.md). Done: `resources.xml` parser, JPG/PNG/GIF + mask to
-   RGBA (test suite), `gfx_*` interface + SDL2 viewer (compiles; not yet run). Open: JPEG 2000 (19 manifest images),
-   fonts, OGG audio. Keep all drawing behind `gfx_*` so PC (SDL2) and Vita backends can differ.
+   RGBA (test suite), `gfx_*` interface + SDL2 viewer (compiles; not yet run), JPEG 2000 via a PNG overlay
+   (`make overlay`, needs `libopenjp2-tools`; pipeline tested with stand-in PNGs). Open: fonts, OGG audio. Keep all drawing behind `gfx_*` so PC (SDL2) and Vita backends can differ.
 3. **SDL2 PC frontend:** window, input, game loop that calls into the Lua `GameApp`. Read `gAppWidth/gAppHeight`; the Vita
    screen is 960x544, so plan scaling. First visible goal: the main menu.
 4. **One battle:** Lex against one early enemy via `BattleEngine` (letter board, word entry, dictionary check, damage, enemy

@@ -16,6 +16,7 @@ int main(int argc, char **argv) {
     snprintf(logpath, sizeof logpath, "%s.log.txt", argv[2]);
     log_start(logpath, "bookworm-vita preview");
     static Viewer v;
+    img_clock = log_now;
     viewer_init(&v, argv[1], argc > 3 ? argv[3] : "IMAGE_DIALOG");
     snprintf(v.line[0], sizeof v.line[0], "Triangle: run the script VM check (takes a while; screen freezes until done)");
     snprintf(v.line[1], sizeof v.line[1], "memory: (shown on device)");

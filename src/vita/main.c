@@ -40,7 +40,8 @@ const SceSize sceUserMainThreadStackSize = 1024 * 1024;
 #define TITLE_ID "?"
 #endif
 
-int vmtest_main(int argc, char **argv);   /* tests/vmtest.c, compiled with -Dmain=vmtest_main */
+int vmtest_main(int argc, char **argv);
+#define VM_CHURN "2000"   /* tests/vmtest.c, compiled with -Dmain=vmtest_main */
 
 static void *g_fb[2];
 static int g_cur;
@@ -108,9 +109,23 @@ static void show_memory(Viewer *v) {
     set_line(v, LINE_MEM, 0, buf, 1);
 }
 
+/* one line per image shown: size, read and decode time in ms, and which files (and from where) were used */
+static void log_image(const Viewer *v) {
+    const ImgInfo *in = &v->info;
+    char files[600];
+    snprintf(files, sizeof files, "%s:%s%s%s%s%s", in->color_src[0] ? in->color_src : "-", in->color[0] ? in->color : "-",
+             in->mask[0] ? "  mask " : "", in->mask[0] ? in->mask_src : "", in->mask[0] ? ":" : "", in->mask);
+    if (v->have_img)
+        log_line("show %s: %dx%d, read %.1f ms, decode %.1f ms  [%s]%s%s", v->m.res[v->idx].id, v->img.w, v->img.h,
+                 in->read_ms, in->decode_ms, files, v->img_msg[0] ? "  " : "", v->img_msg);
+    else
+        log_line("show %s: FAILED %s (read %.1f ms, decode %.1f ms)", v->m.res[v->idx].id, v->img_msg, in->read_ms, in->decode_ms);
+}
+
 static void run_vm_check(Viewer *v) {
     /* with main.pak the script list comes from the pak index ("-"); with loose files from filelist.txt */
-    char *argv[] = {"vmtest", DATA_ROOT, fs_pak_path() ? "-" : DATA_ROOT "/filelist.txt", NULL};
+    /* argv[3]: GC churn rounds after loading (DupTable copies on top of the live heap, see tests/vmtest.c) */
+    char *argv[] = {"vmtest", DATA_ROOT, fs_pak_path() ? "-" : DATA_ROOT "/filelist.txt", VM_CHURN, NULL};
     if (!fs_pak_path()) {
         FILE *f = fopen(argv[2], "r");
         if (!f) { set_line(v, LINE_VM, RED, "VM check: no main.pak and no " DATA_ROOT "/filelist.txt", 1); return; }
@@ -121,7 +136,7 @@ static void run_vm_check(Viewer *v) {
     log_line("--- VM check: start (script list: %s) ---", argv[2]);
     log_line("before VM check: %s", mem);
     SceUInt64 t0 = sceKernelGetProcessTimeWide();
-    int rc = vmtest_main(3, argv);   /* its report lines go to the log (vmtest.c, VMTEST_LOG) */
+    int rc = vmtest_main(4, argv);   /* its report lines go to the log (vmtest.c, VMTEST_LOG) */
     SceUInt64 t1 = sceKernelGetProcessTimeWide();
     fs_mount(DATA_ROOT, NULL, 0);   /* vmtest_main mounted it again; reset to a clean state for the viewer */
     char buf[160];
@@ -146,12 +161,15 @@ int main(void) {
 
     static Viewer v;
     SceUInt64 t0 = sceKernelGetProcessTimeWide();
+    img_clock = log_now;   /* per-image read/decode times */
     viewer_init(&v, DATA_ROOT, "IMAGE_DIALOG");
     SceUInt64 t1 = sceKernelGetProcessTimeWide();
     log_line("data source: %s", v.source);
     if (fs_pak_path())
         log_line("pak: %s, %d files, index %u KB in memory (mounted in %.3f s)", fs_pak_path(), fs_pak_files(),
                  (unsigned)(fs_pak_index_bytes() / 1024), (double)(t1 - t0) / 1e6);
+    if (fs_overlay_path()) log_line("overlay: %s, %d files (served before the pak)", fs_overlay_path(), fs_overlay_files());
+    else log_line("overlay: none (" DATA_ROOT "/overlay not found; JPEG 2000 images will not load)");
     if (v.have_manifest) {
         int images = 0;
         for (int i = 0; i < v.m.count; i++) images += v.m.res[i].type == RES_IMAGE;
@@ -187,7 +205,7 @@ int main(void) {
             dirty = 1;
         }
         if (dirty) {
-            if (v.have_manifest) log_line("show %s: %s", v.m.res[v.idx].id, v.have_img ? "ok" : v.img_msg);
+            if (v.have_manifest) log_image(&v);
             show_log_status(&v);
             viewer_draw(&v, &fb, title, controls);
             display_show(frame);

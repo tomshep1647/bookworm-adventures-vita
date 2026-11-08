@@ -11,7 +11,7 @@ RESINC := -Isrc/res -Ithird_party/stb
 SDL_CFLAGS := $(shell sdl2-config --cflags 2>/dev/null)
 SDL_LIBS   := $(shell sdl2-config --libs 2>/dev/null)
 
-.PHONY: all extract test test-gc clean resview
+.PHONY: all extract test test-gc clean resview overlay
 all: $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest
 
 $(B)/vmtest: $(VMSRC) src/vm/lvm.h tests/vmtest.c | $(B)
@@ -43,6 +43,11 @@ $(B):
 extract:
 	python3 tools/unpak.py input/main.pak $(B)/extracted
 
+# JPEG 2000 images -> PNG overlay (build/overlay; copy it to ux0:data/bookworm/overlay/). Checked by restest.
+overlay: $(B)/restest
+	tools/jp2overlay.sh $(B)/extracted $(B)/overlay
+	$(B)/restest $(if $(wildcard input/main.pak),input/main.pak,$(B)/extracted) $(B)/overlay | grep -E '^(overlay|images|timing|FAIL|[0-9]+ passed)'
+
 test: all
 	scripts/run_vmtest.sh
 
@@ -56,7 +61,7 @@ test-gc: | $(B)
 	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) $(RESSRC) tests/paktest.c -o $(B)/paktest-gc -lm
 	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE -DVMTEST_PAK -Isrc/vm $(RESINC) $(VMSRC) $(RESSRC) tests/vmtest.c -o $(B)/vmtest-pak-gc -lm
 	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE -Isrc/vita src/vita/applog.c tests/logtest.c -o $(B)/logtest-gc
-	VMTEST=$(B)/vmtest-gc VMCALL=$(B)/vmcall-gc RESTEST=$(B)/restest-gc PAKTEST=$(B)/paktest-gc VMTESTPAK=$(B)/vmtest-pak-gc LOGTEST=$(B)/logtest-gc \
+	VMTEST=$(B)/vmtest-gc VMCALL=$(B)/vmcall-gc RESTEST=$(B)/restest-gc PAKTEST=$(B)/paktest-gc VMTESTPAK=$(B)/vmtest-pak-gc LOGTEST=$(B)/logtest-gc CHURN=1 \
 	  scripts/run_vmtest.sh
 
 clean:

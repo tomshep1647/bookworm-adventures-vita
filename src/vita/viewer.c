@@ -16,7 +16,9 @@ static void load_current(Viewer *v) {
     v->img_msg[0] = 0;
     if (!v->have_manifest) return;
     char err[512], warn[512];
-    if (img_load(&v->img, v->m.res[v->idx].path, err, sizeof err, warn, sizeof warn) == 0) {
+    int rc = img_load(&v->img, v->m.res[v->idx].path, err, sizeof err, warn, sizeof warn);
+    v->info = *img_last_info();
+    if (rc == 0) {
         v->have_img = 1;
         snprintf(v->img_msg, sizeof v->img_msg, "%s", warn);
     } else {
@@ -38,6 +40,10 @@ void viewer_init(Viewer *v, const char *root, const char *want) {
                  (unsigned)(fs_pak_index_bytes() / 1024));
     else
         snprintf(v->source, sizeof v->source, "loose files in %s (no main.pak)", fs_root());
+    if (fs_overlay_path()) {
+        size_t n = strlen(v->source);
+        snprintf(v->source + n, sizeof v->source - n, " + overlay %d files", fs_overlay_files());
+    }
     if (res_load(&v->m, "properties/resources.xml") != 0) return;   /* message stays in v->m.err */
     v->have_manifest = 1;
     v->idx = -1;
@@ -75,7 +81,9 @@ void viewer_draw(const Viewer *v, Fb *fb, const char *title, const char *control
         int n = 0, pos = 0;
         for (int i = 0; i < v->m.count; i++) if (v->m.res[i].type == RES_IMAGE) { n++; if (i == v->idx) pos = n; }
         if (v->have_img)
-            snprintf(buf, sizeof buf, "%d/%d  %s  %dx%d  cels %dx%d  %s", pos, n, r->id, v->img.w, v->img.h, r->cols, r->rows, r->path);
+            snprintf(buf, sizeof buf, "%d/%d  %s  %dx%d  cels %dx%d  %s  (read %.1f ms, decode %.1f ms%s)", pos, n, r->id,
+                     v->img.w, v->img.h, r->cols, r->rows, r->path, v->info.read_ms, v->info.decode_ms,
+                     strcmp(v->info.color_src, "overlay") && strcmp(v->info.mask_src, "overlay") ? "" : ", overlay");
         else
             snprintf(buf, sizeof buf, "%d/%d  %s  %s", pos, n, r->id, r->path);
         fb_text(fb, 8, y, buf, WHITE, 1);

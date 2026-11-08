@@ -23,6 +23,7 @@ int log_printf(const char *fmt, ...)
     __attribute__((format(printf, 1, 2)))
 #endif
     ;
+double log_now(void);              /* seconds since log_start (the log's clock) */
 int log_ok(void);                  /* 1 while every write so far landed with the expected file size */
 const char *log_status(void);      /* one line for the screen, e.g. "log ux0:data/bookworm/log.txt OK (12 lines, 845 bytes)" */
 const char *log_first_error(void); /* first failure (open/write/size), "" if none */

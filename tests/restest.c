@@ -1,8 +1,9 @@
 /* restest.c - resource layer checks.
  *   1. unit checks: fs_normpath, the manifest parser on a small hand-written document
  *   2. properties/resources.xml from the extracted pak: counts, ids, paths
- *   3. every <Image> in the manifest decodes (JPEG 2000 files are reported as skipped until supported)
- * usage: restest DATA_ROOT|PAK    exit status non-zero on any failed check (same results expected for both)
+ *   3. every <Image> in the manifest decodes (JPEG 2000 files are reported as skipped unless an overlay has them)
+ * usage: restest DATA_ROOT|PAK [OVERLAY_DIR]   exit status non-zero on any failed check (same results for both)
+ * With OVERLAY_DIR (make overlay -> build/overlay) every manifest image must decode, none skipped.
  */
 #include "fs.h"
 #include "image.h"
@@ -10,6 +11,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+static double now_s(void) { return (double)clock() / CLOCKS_PER_SEC; }
 
 static int g_pass, g_fail;
 #define CHECK(cond, ...) do { if (cond) g_pass++; else { g_fail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); \
@@ -67,10 +70,13 @@ static const char *type_prefix(ResType t) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 2) { fprintf(stderr, "usage: %s DATA_ROOT\n", argv[0]); return 2; }
+    if (argc < 2) { fprintf(stderr, "usage: %s DATA_ROOT|PAK [OVERLAY_DIR]\n", argv[0]); return 2; }
     char merr[400];
     if (fs_mount(argv[1], merr, sizeof merr) != 0) { printf("FAIL mount: %s\n", merr); return 1; }
     printf("data: %s%s\n", fs_pak_path() ? "pak " : "loose files in ", fs_pak_path() ? fs_pak_path() : fs_root());
+    const char *ovl = argc > 2 ? argv[2] : NULL;
+    fs_set_overlay(NULL);              /* clash counts and the first checks see the original data only */
+    img_clock = now_s;
     unit_checks();
 
     ResManifest m;
@@ -91,8 +97,8 @@ int main(int argc, char **argv) {
     r = res_find(&m, "SOUND_CROWD_CHEER");
     CHECK(r && res_attr(r, "volume") && strcmp(res_attr(r, "volume"), "10") == 0, "SOUND_CROWD_CHEER volume");
 
-    /* decode every image */
-    int ok = 0, masked = 0, skipped = 0, bad = 0, clash = 0;
+    /* name clashes in the original data (before any overlay) */
+    int clash = 0;
     for (int i = 0; i < m.count; i++) {
         r = &m.res[i];
         if (r->type != RES_IMAGE) continue;
@@ -100,7 +106,19 @@ int main(int argc, char **argv) {
         int have = 0;
         for (int e = 0; e < 4; e++) { char p[1100]; snprintf(p, sizeof p, "%s%s", r->path, ext[e]); have += fs_exists(p); }
         if (have > 1) { clash++; printf("note: %s exists with %d extensions\n", r->path, have); }
+    }
+    if (ovl) {
+        int n = fs_set_overlay(ovl);
+        printf("overlay: %d files in %s\n", n, ovl);
+        CHECK(n > 0, "overlay %s is empty or missing", ovl);
+    }
 
+    /* decode every image */
+    int ok = 0, masked = 0, skipped = 0, bad = 0, from_ovl = 0;
+    double read_ms = 0, dec_ms = 0, worst_ms = 0; const char *worst = "";
+    for (int i = 0; i < m.count; i++) {
+        r = &m.res[i];
+        if (r->type != RES_IMAGE) continue;
         Image img; char err[512], warn[512];
         if (img_load(&img, r->path, err, sizeof err, warn, sizeof warn) != 0) {
             if (strstr(err, "JPEG 2000")) { skipped++; continue; }
@@ -108,6 +126,10 @@ int main(int argc, char **argv) {
         }
         if (warn[0]) printf("warn %s: %s\n", r->id, warn);
         ok++;
+        const ImgInfo *in = img_last_info();
+        if (!strcmp(in->color_src, "overlay") || !strcmp(in->mask_src, "overlay")) from_ovl++;
+        read_ms += in->read_ms; dec_ms += in->decode_ms;
+        if (in->decode_ms > worst_ms) { worst_ms = in->decode_ms; worst = r->id; }
         /* any pixel with alpha < 255 means a mask or GIF transparency was applied */
         size_t np = (size_t)img.w * (size_t)img.h;
         for (size_t k = 0; k < np; k++) if (img.rgba[k * 4 + 3] != 255) { masked++; break; }
@@ -116,6 +138,12 @@ int main(int argc, char **argv) {
         img_free(&img);
     }
     printf("images: %d decoded (%d with alpha), %d JPEG 2000 skipped, %d failed, %d name clashes\n", ok, masked, skipped, bad, clash);
+    if (ovl) {
+        printf("overlay: %d images used overlay files\n", from_ovl);
+        CHECK(skipped == 0, "%d JPEG 2000 images still skipped with the overlay", skipped);
+    }
+    printf("timing: read %.0f ms, decode %.0f ms for %d images (slowest decode %s %.1f ms; PC CPU time)\n",
+           read_ms, dec_ms, ok, worst, worst_ms);
     CHECK(bad == 0, "%d images failed to decode", bad);
     CHECK(masked > 0, "no image got an alpha channel");
 

@@ -25,23 +25,36 @@ const char *vm_script_root = ".";
  * - A collection runs only at interpreter safepoints (NEWTABLE, CONCAT, CLOSURE, CALL) or from
  *   vm_gc_collect / collectgarbage(). C functions therefore never see objects disappear in the middle of their
  *   own work; the only requirement is that values they keep across a call back into Lua live on the VM stack. */
+/* Automatic collections are growth based: after each collection the next one is due when the heap reaches
+ * pause% of what survived (pause 200 = the heap may double), never below GC_MIN_THRESHOLD. Measurements: docs/gc.md. */
+#ifndef GC_MIN_THRESHOLD
+#define GC_MIN_THRESHOLD (1u << 20)
+#endif
+#ifndef GC_FIRST_THRESHOLD
+#define GC_FIRST_THRESHOLD (4u << 20)     /* before the first collection there is no live size to grow from */
+#endif
 enum { GCT_TABLE = 1, GCT_CLOSURE, GCT_PROTO, GCT_UPVAL };
 static struct {
     GCHdr *all;
     size_t total, threshold;            /* bytes allocated now; next automatic collection at */
     int pause, stepmul;                 /* collectgarbage("setpause"/"setstepmul"); stepmul is kept for the API */
-    unsigned long ncollect; size_t live_last, freed_last;
+    unsigned long ncollect, nauto;      /* all collections; those triggered by the threshold */
+    size_t live_last, freed_last, peak;
+    double seconds, longest;
     GCHdr **gray; size_t ngray, capgray;
-} G = {NULL, 0, 4u << 20, 200, 200, 0, 0, 0, NULL, 0, 0};
+} G = {NULL, 0, GC_FIRST_THRESHOLD, 200, 200, 0, 0, 0, 0, 0, 0, 0, NULL, 0, 0};
+double (*vm_gc_clock)(void);
 
 static void gc_account(long bytes) {
     if (bytes < 0 && (size_t)(-bytes) > G.total) G.total = 0; else G.total = (size_t)((long)G.total + bytes);
+    if (G.total > G.peak) G.peak = G.total;
 }
 void vm_gc_track(long bytes) { gc_account(bytes); }
 static void *gc_new(size_t sz, int type) {
     GCHdr *o = (GCHdr *)calloc(1, sz);
     if (!o) { fprintf(stderr, "lvm: out of memory\n"); abort(); }
     o->gctype = (uint8_t)type; o->gcnext = G.all; G.all = o; G.total += sz;
+    if (G.total > G.peak) G.peak = G.total;
     return o;
 }
 #ifdef LVM_GC_STRESS
@@ -49,6 +62,8 @@ static void *gc_new(size_t sz, int type) {
 #else
 #define GC_DUE() (G.total >= G.threshold)
 #endif
+void vm_gc_collect(VM *L);
+#define GC_STEP(L) do { if (GC_DUE()) { G.nauto++; vm_gc_collect(L); } } while (0)
 /* note a stack slot as written, so a later collection knows how far to clear */
 static void touch(VM *L, Value *p) { if (p > L->hw) L->hw = p; }
 
@@ -113,6 +128,7 @@ static Str *strtab[STRTAB];
 
 void vm_gc_collect(VM *L) {
     size_t before = G.total;
+    double t0 = vm_gc_clock ? vm_gc_clock() : 0;
     /* live stack: everything below the boundary is kept (conservatively); everything above is cleared */
     Value *bound = L->top;
     if (L->depth > 0 && L->fr[L->depth - 1].limit > bound) bound = L->fr[L->depth - 1].limit;
@@ -138,12 +154,14 @@ void vm_gc_collect(VM *L) {
     G.ncollect++;
     G.live_last = G.total; G.freed_last = before > G.total ? before - G.total : 0;
     size_t next = G.total / 100 * (size_t)G.pause;
-    G.threshold = next > (1u << 20) ? next : (1u << 20);
+    G.threshold = next > GC_MIN_THRESHOLD ? next : GC_MIN_THRESHOLD;
+    if (vm_gc_clock) { double dt = vm_gc_clock() - t0; G.seconds += dt; if (dt > G.longest) G.longest = dt; }
 }
 size_t vm_gc_bytes(void) { return G.total; }
 int vm_gc_setparam(int stepmul, int value) {
     int *prm = stepmul ? &G.stepmul : &G.pause, old = *prm;
-    if (value > 0) { *prm = value; if (!stepmul) { size_t next = G.live_last / 100 * (size_t)value; G.threshold = next > (1u << 20) ? next : (1u << 20); } }
+    if (value > 0) { *prm = value; if (!stepmul && G.ncollect > 0) {   /* before any collection: keep GC_FIRST_THRESHOLD */
+         size_t next = G.live_last / 100 * (size_t)value; G.threshold = next > GC_MIN_THRESHOLD ? next : GC_MIN_THRESHOLD; } }
     return old;
 }
 /* free everything: all collectable objects, all strings, the GC's own buffers, the stack and the VM */
@@ -151,10 +169,15 @@ void vm_free(VM *L) {
     while (G.all) { GCHdr *o = G.all; G.all = o->gcnext; gc_free(o); }
     for (int b = 0; b < STRTAB; b++) while (strtab[b]) { Str *x = strtab[b]; strtab[b] = x->next; free(x); }
     free(G.gray); G.gray = NULL; G.ngray = G.capgray = 0;
-    G.total = 0; G.threshold = 4u << 20; G.live_last = G.freed_last = 0;
+    G.total = 0; G.threshold = GC_FIRST_THRESHOLD; G.live_last = G.freed_last = G.peak = 0; G.ncollect = G.nauto = 0; G.seconds = G.longest = 0;
     free(L->stack); free(L);
 }
-VMGCStats vm_gc_stats(void) { VMGCStats s; s.collections = G.ncollect; s.live_after_last = G.live_last; s.freed_last = G.freed_last; return s; }
+VMGCStats vm_gc_stats(void) {
+    VMGCStats s;
+    s.collections = G.ncollect; s.automatic = G.nauto; s.live_after_last = G.live_last; s.freed_last = G.freed_last;
+    s.peak = G.peak; s.threshold = G.threshold; s.seconds = G.seconds; s.longest = G.longest;
+    return s;
+}
 
 /* ---------------------------------------------------------------- strings */
 static uint32_t hash_bytes(const char *s, size_t n) {
@@ -599,7 +622,7 @@ static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
         case 7: case 39: vm_setindex(L, vtab(L->globals), k[GBX(ins)], *ra); break;  /* SETGLOBAL */
         case 8: *cl->up[GB(ins)]->v = *ra; break;                            /* SETUPVAL */
         case 9: case 38: case 40: { Value key = *RKB(ins), val = *RKC(ins); vm_setindex(L, *ra, key, val); break; } /* SETTABLE */
-        case 10: *ra = vtab(vm_newtable()); if (GC_DUE()) vm_gc_collect(L); break;   /* NEWTABLE (safepoint) */
+        case 10: *ra = vtab(vm_newtable()); GC_STEP(L); break;   /* NEWTABLE (safepoint) */
         case 11: { Value obj = base[GB(ins)]; Value key = *RKC(ins); ra[1] = obj; *ra = vm_index(L, obj, key); break; } /* SELF */
         case 12: case 13: case 14: case 15: case 17: {                       /* ADD SUB MUL DIV MOD */
             double x, y; arith_num(L, RKB(ins), &x); arith_num(L, RKC(ins), &y);
@@ -635,7 +658,7 @@ static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
                 else { snprintf(nb, sizeof nb, "%.14g", v->v.n); size_t l = strlen(nb); memcpy(buf + o, nb, l); o += l; }
             }
             *ra = vstr(vm_str(buf, total)); free(buf);
-            if (GC_DUE()) vm_gc_collect(L);                                   /* safepoint */
+            GC_STEP(L);                                   /* safepoint */
             break;
         }
         case 22: pc += GSBX(ins); break;                                      /* JMP */
@@ -655,7 +678,7 @@ static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
             int b = GB(ins), c = GC(ins), n;
             int op = (int)(ins & 63);
             if (b != 0) { n = b - 1; L->top = ra + b; } else n = (int)(L->top - (ra + 1));
-            if (GC_DUE()) vm_gc_collect(L);                                   /* safepoint: args are below L->top */
+            GC_STEP(L);                                   /* safepoint: args are below L->top */
             if ((op == 44 || op == 45) && ra[1].t == T_NOSELF) { memmove(ra + 1, ra + 2, (size_t)(n - 1) * sizeof(Value)); n--; L->top--; }
             int nres = vm_call(L, ra, n);
             if (op == 28 || op == 45) {                                       /* tail call: return all results */
@@ -691,7 +714,7 @@ static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
             int nres = vm_call(L, cb, 2);
             for (i = 0; i < nvar; i++) ra[2 + i] = i < nres ? cb[i] : NILV;
             if (ra[2].t == T_NIL) pc++; else pc += GSBX(*pc) + 1;
-            if (GC_DUE()) vm_gc_collect(L);                                   /* safepoint (iterators allocate) */
+            GC_STEP(L);                                   /* safepoint (iterators allocate) */
             break;
         }
         case 33: case 34: {                                                   /* SETLIST SETLISTO */
@@ -711,7 +734,7 @@ static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
                 else nc->up[i] = cl->up[GB(d)];
             }
             ra->t = T_LFUNC; ra->v.c = nc;
-            if (GC_DUE()) vm_gc_collect(L);                                   /* safepoint */
+            GC_STEP(L);                                   /* safepoint */
             break;
         }
         /* --- LuaPlus extensions: member access relative to `self` (R0) --- */

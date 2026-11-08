@@ -19,16 +19,29 @@ from memory, TODO(verify)); a mask without a colour image gives white + alpha.
 - Decoder: vendored `third_party/stb/stb_image.h` v2.30 (public domain/MIT, from github.com/nothings/stb at commit
   f58f558). Chosen over libjpeg/libpng/giflib: no system packages, and it builds unchanged with VitaSDK.
 - Result on PC: 351 of the 370 manifest images decode; 0 failures. 268 of them end up with non-opaque alpha.
-- **JPEG 2000 not supported yet.** 19 manifest images are `.jp2` (main menu buttons, some masks). Needs a decoder
-  (OpenJPEG, or convert offline to PNG at extract time - decide later; offline conversion keeps the Vita build simple).
+- **JPEG 2000: converted offline to a PNG overlay.** The pak has 42 `.jp2` files (21 images + their masks, 579 KB).
+  19 manifest images use them: main menu buttons, title, mini-game screens, `grid_lowhealth`. stb_image cannot decode
+  them, so `make overlay` (`tools/jp2overlay.sh`, needs `opj_decompress` from `libopenjp2-tools`) writes
+  `build/overlay/<same path>.png`. fs serves the overlay before the pak (see Data access).
+  - `image.c` recognises JPEG 2000 by its signature (`jP` box or `FF4F FF51` codestream), not by extension.
+  - Without an overlay these images fail with "JPEG 2000 not supported (run make overlay)".
+  - Verified on PC with stand-in PNGs: restest decodes 370/370 manifest images with 0 skipped, 19 of them from the
+    overlay. A real conversion has not run yet: opj_decompress is not installed here.
 - One name exists with two colour files: `images/xpbar_effect_white.{jpg,gif}` (+ `_.jpg` mask). We take the `.jpg`;
   which one SexyApp picks is TODO(verify).
 - Cel strips: every decoded image divides evenly by its `cols` x `rows`.
 
 ## Data access (src/res/fs.c, pak.c)
-`fs_mount(path)`: a `.pak` file, or a directory (its `main.pak` is mounted if present). `fs_read` looks in the pak
-first, then in loose files (directory of the pak / the mounted directory). Names are normalised ('\\' -> '/', `..`)
-and compared case-insensitively.
+`fs_mount(path)`: a `.pak` file, or a directory (its `main.pak` is mounted if present). `fs_read` looks in the
+overlay first, then the pak, then loose files (directory of the pak / the mounted directory). Names are normalised
+('\\' -> '/', `..`) and compared case-insensitively.
+- **Overlay:**
+  - `ROOT/overlay/` is mounted automatically if it exists; `fs_set_overlay(dir)` picks another folder or none.
+  - It holds our own conversions; the pak itself is never changed.
+  - A read of `x.jp2` is answered by overlay `x.png` when present. Extension-less image names find the PNG through
+    the normal `.png` probe.
+  - `fs_last_source()` says whether a file came from the overlay, the pak or loose files; the Vita log shows it per
+    image.
 - **Pak: index in memory, bodies read on demand.** One open FILE, `fseek` + `fread` + un-XOR per file. The index for
   this pak is 371 KB on PC (64-bit; about 330 KB on the Vita): 5,157 entries, names, hash table. Keeping the whole
   27 MB pak resident would buy nothing: each file is read once and then lives as a decoded image/sound/script.

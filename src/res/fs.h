@@ -1,9 +1,13 @@
-/* fs.h - file access for game data: main.pak first, loose files as fallback.
+/* fs.h - file access for game data: overlay first, then main.pak, then loose files.
  *
  * fs_mount(path):
  *   - path is a .pak file: read files from it; loose fallback directory = the pak's directory.
  *   - path is a directory: loose files from it; if DIR/main.pak exists it is mounted too and searched first.
  * So the Vita needs only ux0:data/bookworm/main.pak, and PC can use input/main.pak or build/extracted.
+ * Overlay: if ROOT/overlay/ exists (or fs_set_overlay names a directory), files there win over the pak. It holds
+ * our own conversions of files the device cannot decode (make overlay: the pak's JPEG 2000 images as PNG). A read
+ * of "x.jp2" is served by overlay "x.png" when present, so both "name" probes and explicit .jp2 names find it.
+ * The pak itself is never modified.
  *
  * Paths are relative to the data root, accept '\' or '/', any case (the pak's names are Windows paths).
  * Loose files: when a pak is mounted, or the direct open fails on a case-sensitive host, lookups go through
@@ -30,6 +34,13 @@ const char *fs_pak_name(int i);
 /* Normalise a game path: '\' -> '/', drop "." and empty components, resolve "..". Returns 0 if the
  * result would leave the root or does not fit. */
 int fs_normpath(char *dst, size_t dsz, const char *src);
+
+/* Use dir as the overlay (replaces the current one; NULL disables). Returns the number of files in it. fs_mount
+ * calls this with ROOT/overlay. */
+int fs_set_overlay(const char *dir);
+const char *fs_overlay_path(void);  /* NULL if no overlay */
+int fs_overlay_files(void);
+const char *fs_last_source(void);   /* "overlay", "pak" or "loose": where the last successful fs_read came from */
 
 /* Read a whole file: malloc'd, NUL-terminated, length in *len; NULL if missing or unreadable. */
 unsigned char *fs_read(const char *rel, size_t *len);

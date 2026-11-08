@@ -18,4 +18,15 @@ typedef struct {
 int img_load(Image *img, const char *rel, char *err, int errsz, char *warn, int warnsz);
 void img_free(Image *img);
 
+/* Details of the last img_load call. Times need img_clock (a host clock in seconds; NULL = not measured).
+ * read_ms: fetching the files (pak/overlay/loose, including probes for names that do not exist);
+ * decode_ms: stb_image decoding plus applying the mask. */
+typedef struct {
+    double read_ms, decode_ms;
+    char color[256], mask[256];          /* files used, "" if none */
+    const char *color_src, *mask_src;    /* "overlay", "pak", "loose" or "" */
+} ImgInfo;
+extern double (*img_clock)(void);
+const ImgInfo *img_last_info(void);
+
 #endif

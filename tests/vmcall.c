@@ -314,11 +314,11 @@ int main(int argc, char **argv) {
         table_sets(L, L->registry, "gc_copy", L->stack[1000]);
         vm_gc_collect(L); size_t one = vm_gc_bytes() - base;
         table_sets(L, L->registry, "gc_copy", NILV);
-        unsigned long c0 = vm_gc_stats().collections;
+        unsigned long c0 = vm_gc_stats().automatic;
         for (int round = 0; round < 50; round++) { o = (Buf){0}; put(&o, ""); callv(L, getpath(L, "DupTable"), &big, 1, &o); free(o.b); }
         vm_gc_collect(L); size_t after = vm_gc_bytes();
-        printf("     heap: live %zu KB, one copy %zu KB, after 50 discarded copies + collect %zu KB (%lu automatic collections)\n",
-               base / 1024, one / 1024, after / 1024, vm_gc_stats().collections - c0 - 1);
+        printf("     heap: live %lu KB, one copy %lu KB, after 50 discarded copies + collect %lu KB (%lu automatic collections)\n",
+               (unsigned long)(base / 1024), (unsigned long)(one / 1024), (unsigned long)(after / 1024), vm_gc_stats().automatic - c0);
         check("a copy of the 2000-entry table is a real allocation", one > 1000 * sizeof(Value) ? "yes" : "no", "yes");
         check("collect frees discarded copies (at most one may still sit in a stack slot)", after <= base + one + one / 4 ? "yes" : "no", "yes");
         Value e = table_get(big.v.h, vnum(1999));

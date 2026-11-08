@@ -4,6 +4,8 @@
 # Exit status is non-zero if any script fails to load or run, or any regression check fails.
 set -e
 cd "$(dirname "$0")/.."
+# Vita newlib's printf has no %z (it prints "zu" and shifts every later argument): use %lu with a cast
+if grep -rnE '%[-+ #0-9.*]*z[diouxX]' src tests --include='*.c' --include='*.h'; then echo "FAIL: %z format above"; exit 1; fi
 [ -d build/extracted/scripts ] || { echo "Run 'make extract' first (needs input/main.pak)"; exit 2; }
 ( cd build/extracted && { echo scripts/common.luc; find scripts -name '*.luc' | LC_ALL=C sort | grep -v '^scripts/common.luc$'; } ) > build/filelist.txt
 ${VMTEST:-./build/vmtest} build/extracted build/filelist.txt | tee build/vmtest.out
@@ -33,17 +35,25 @@ echo "log checks:"
 LOGTMP=build/logtest.tmp; rm -rf "$LOGTMP"
 ${LOGTEST:-./build/logtest} "$LOGTMP" > build/logtest.out || { grep -E '^FAIL' build/logtest.out; tail -1 build/logtest.out; exit 1; }
 tail -1 build/logtest.out
+if [ -d build/overlay ]; then
+    echo "resource checks with the JPEG 2000 overlay (build/overlay):"
+    ${RESTEST:-./build/restest} build/extracted build/overlay > build/restest-ovl.out || { grep -E '^FAIL' build/restest-ovl.out | head; exit 1; }
+    grep -E '^(overlay|images):|^[0-9]+ passed' build/restest-ovl.out
+fi
 if [ -f input/main.pak ]; then
     # same suites again, reading everything from the pak: results must match the loose-file runs
     echo "resource checks from main.pak:"
     ${RESTEST:-./build/restest} input/main.pak > build/restest-pak.out || { grep -E '^FAIL' build/restest-pak.out | head; exit 1; }
-    if ! diff <(grep -vE '^data:' build/restest.out) <(grep -vE '^data:' build/restest-pak.out) > /dev/null; then
+    if ! diff <(grep -vE '^(data:|gc|timing:)' build/restest.out) <(grep -vE '^(data:|gc|timing:)' build/restest-pak.out) > /dev/null; then
         echo "FAIL: restest results differ between loose files and main.pak"; diff build/restest.out build/restest-pak.out | head; exit 1
     fi
     grep -E '^[0-9]+ passed' build/restest-pak.out
     echo "script VM check from main.pak (file list from the pak index):"
-    ${VMTESTPAK:-./build/vmtest-pak} input/main.pak - > build/vmtest-pak.out || { tail -5 build/vmtest-pak.out; exit 1; }
-    if ! diff <(grep -vE '^data:' build/vmtest.out) <(grep -vE '^data:' build/vmtest-pak.out) > /dev/null; then
+    # plus the GC churn phase (DupTable copies on top of the full live heap); fewer rounds under GC stress
+    ${VMTESTPAK:-./build/vmtest-pak} input/main.pak - ${CHURN:-500} > build/vmtest-pak.out || { tail -5 build/vmtest-pak.out; exit 1; }
+    if ! grep -q '^gc churn: [0-9]* copies' build/vmtest-pak.out; then echo "FAIL: GC churn phase did not run"; grep '^gc' build/vmtest-pak.out; exit 1; fi
+    grep -E '^gc churn' build/vmtest-pak.out
+    if ! diff <(grep -vE '^(data:|gc|timing:)' build/vmtest.out) <(grep -vE '^(data:|gc|timing:)' build/vmtest-pak.out) > /dev/null; then
         echo "FAIL: vmtest results differ between loose files and main.pak"; diff build/vmtest.out build/vmtest-pak.out | head; exit 1
     fi
     grep -E '^files=' build/vmtest-pak.out
