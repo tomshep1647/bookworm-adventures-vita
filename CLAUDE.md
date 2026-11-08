@@ -30,13 +30,15 @@ and reports results and logs back.
 input/            the owner's main.pak (git-ignored)
 build/            extracted files and build output (git-ignored)
 src/vm/           lvm.c / lvm.h - interpreter for the game's Lua bytecode (portable C99); lcompile.c - loadstring subset
-src/res/          fs.c (case-insensitive game paths), resources.c (resources.xml), image.c (JPG/PNG/GIF + mask -> RGBA)
+src/res/          fs.c (data access: main.pak first, loose files as fallback), pak.c (pak reader, index in memory),
+                  resources.c (resources.xml), image.c (JPG/PNG/GIF + mask -> RGBA)
 src/gfx/          gfx.h drawing/input interface; gfx_sdl.c PC backend
 src/pc/           resview.c - SDL2 image viewer (`make resview`, needs libsdl2-dev)
 src/vita/         Vita test app: main.c (SceDisplay/SceCtrl), swfb.c + viewer.c (portable software screen), preview_pc.c
 third_party/stb/  stb_image.h (vendored decoder, public domain)
 tests/            vmtest.c (load all scripts + run main chunks against stubs), vmcall.c (call real script functions),
-                  restest.c (manifest parse + decode every manifest image)
+                  restest.c (manifest parse + decode every manifest image), paktest.c (pak reader + fs mount);
+                  with input/main.pak present, make test reruns restest and vmtest from the pak and diffs the results
 tools/            unpak.py (pak extractor), luac50.py (bytecode parser module), dis.py (disassembler)
 docs/opcodes.md   bytecode format and full opcode table
 docs/natives.md   library semantics and the evidence for them (0-based dialect)
@@ -61,7 +63,7 @@ case-insensitive (the VM's loader does this on Linux; Vita FAT already is).
 - **Scripts:** 621 `.luc` files (compiled Lua). **The gameplay logic is here**: battle engine, board, creatures, dialogue.
   The C++ engine only provides drawing, sound, input and a few services.
 
-### Pak format (implemented in tools/unpak.py)
+### Pak format (tools/unpak.py extracts; src/res/pak.c reads in place)
 Every byte is XORed with 0xF7. `u32 magic 0xBAC04AC0, u32 version 0`, then index entries `u8 flags (0x80 = end), u8 name_len,
 name, u32 size, u64 filetime`, then the file bodies concatenated in index order.
 
@@ -98,6 +100,8 @@ LuaPlus-style **Lua 5.0** dialect. Summary:
   call back into Lua must sit on the VM stack below `L->top` (see `t_sort`, `t_foreach`); writes above `L->top` need
   `touch()`. `make test-gc` reruns both suites with a collection at every safepoint under ASan/UBSan/LSan (passes, ~10 s).
   All 621 scripts loaded in one VM: 3.6 MB live heap (PC, 64-bit). One VM per process (collector state is global).
+- All script-caused reads go through `vm_readfile` / `vm_read_hook` (lvm.h); hosts point the hook at `fs_read` so
+  scripts load from main.pak. The VM itself stays free of src/res.
 - The loader needs a search path: scripts call `dofile("ClassLink.lua")` and `dofile("scripts/MiniGames/X.lua")`; the files are
   `.luc`. See `vm_searchpath` in lvm.c.
 

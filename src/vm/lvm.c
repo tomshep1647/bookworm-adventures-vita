@@ -847,33 +847,49 @@ static void normpath(char *dst, size_t dsz, const char *src) {
     snprintf(dst, dsz, "%s", src);
     for (char *c = dst; *c; c++) if (*c == '\\') *c = '/';
 }
+unsigned char *(*vm_read_hook)(const char *rel, size_t *len) = NULL;
+
+static unsigned char *read_all(FILE *fp, size_t *len) {
+    unsigned char *buf = NULL; long sz;
+    if (fseek(fp, 0, SEEK_END) == 0 && (sz = ftell(fp)) >= 0 && fseek(fp, 0, SEEK_SET) == 0 &&
+        (buf = (unsigned char *)malloc((size_t)sz + 1)) != NULL) {
+        if (fread(buf, 1, (size_t)sz, fp) == (size_t)sz) { buf[sz] = 0; *len = (size_t)sz; }
+        else { free(buf); buf = NULL; }
+    }
+    fclose(fp);
+    return buf;
+}
+unsigned char *vm_readfile(const char *rel, size_t *len) {
+    size_t dummy; if (!len) len = &dummy;
+    if (vm_read_hook) return vm_read_hook(rel, len);
+    char path[1200]; snprintf(path, sizeof path, "%s/%s", vm_script_root, rel);
+    FILE *fp = fopen_ci(path);
+    return fp ? read_all(fp, len) : NULL;
+}
 /* rel is relative to vm_script_root; also try REL.luc and REL.lua -> REL.luc (the pak holds compiled .luc) */
-static FILE *try_open(const char *rel) {
-    char path[1200]; FILE *fp; size_t nl = strlen(rel);
-    snprintf(path, sizeof path, "%s/%s", vm_script_root, rel); if ((fp = fopen_ci(path))) return fp;
-    snprintf(path, sizeof path, "%s/%s.luc", vm_script_root, rel); if ((fp = fopen_ci(path))) return fp;
+static unsigned char *try_open(const char *rel, size_t *len) {
+    char path[1200]; unsigned char *b; size_t nl = strlen(rel);
+    if ((b = vm_readfile(rel, len))) return b;
+    snprintf(path, sizeof path, "%s.luc", rel); if ((b = vm_readfile(path, len))) return b;
     if (nl > 4 && strcmp(rel + nl - 4, ".lua") == 0) {
-        snprintf(path, sizeof path, "%s/%.*sc", vm_script_root, (int)(nl - 1), rel);
-        if ((fp = fopen_ci(path))) return fp;
+        snprintf(path, sizeof path, "%.*sc", (int)(nl - 1), rel);
+        if ((b = vm_readfile(path, len))) return b;
     }
     return NULL;
 }
-static FILE *open_script(const char *norm) {
+static unsigned char *open_script(const char *norm, size_t *len) {
     char rel[1200];
     for (int s = 0; s < VM_MAXSEARCH && vm_searchpath[s]; s++) {
         snprintf(rel, sizeof rel, "%s%s", vm_searchpath[s], norm);
-        FILE *fp = try_open(rel); if (fp) return fp;
+        unsigned char *b = try_open(rel, len); if (b) return b;
     }
     return NULL;
 }
-static Proto *load_fp(VM *L, FILE *fp, const char *name) {
-    fseek(fp, 0, SEEK_END); long sz = ftell(fp); fseek(fp, 0, SEEK_SET);
-    uint8_t *buf = (uint8_t *)malloc((size_t)sz + 1);
-    if (!buf || fread(buf, 1, (size_t)sz, fp) != (size_t)sz) { fclose(fp); free(buf); vm_error(L, "cannot read %s", name); }
-    fclose(fp);
+/* takes ownership of buf */
+static Proto *load_buf(VM *L, unsigned char *buf, size_t sz) {
     jmp_buf jb, *old = L->errjmp; L->errjmp = &jb;
     if (setjmp(jb)) { L->errjmp = old; free(buf); if (old) longjmp(*old, 1); abort(); }
-    Proto *p = vm_load(L, buf, (size_t)sz);
+    Proto *p = vm_load(L, buf, sz);
     L->errjmp = old; free(buf); return p;
 }
 /* run proto p with nargs arguments taken from args; results land in L->rbuf, count returned */
@@ -891,9 +907,9 @@ static int run_proto(VM *L, Proto *p, Value *args, int nargs) {
 static int b_dofile(VM *L, Value *a, int n) {
     if (n < 1 || a[0].t != T_STR) vm_error(L, "bad argument #1 to `dofile' (string expected)");
     char norm[800]; normpath(norm, sizeof norm, a[0].v.s->s);
-    FILE *fp = open_script(norm);
-    if (!fp) vm_error(L, "cannot open %s", norm);
-    return run_proto(L, load_fp(L, fp, norm), NULL, 0);
+    size_t len; unsigned char *buf = open_script(norm, &len);
+    if (!buf) vm_error(L, "cannot open %s", norm);
+    return run_proto(L, load_buf(L, buf, len), NULL, 0);
 }
 /* require as in Lua 5.0: _LOADED[name] caches the result; the file is found through the templates in the
  * global LUA_PATH (main.lua sets "scripts/?;?;../LuaApp/scripts/?"), then through vm_searchpath. */
@@ -904,11 +920,11 @@ static int b_require(VM *L, Value *a, int n) {
     Value cached = table_get(lv.v.h, a[0]);
     if (!isfalse(cached)) return vm_ret(L, cached);
     char norm[800]; normpath(norm, sizeof norm, a[0].v.s->s);
-    FILE *fp = NULL;
+    unsigned char *buf = NULL; size_t len = 0;
     Value pv = table_gets(L->globals, "LUA_PATH");
     if (pv.t == T_STR) {
         const char *t = pv.v.s->s;
-        while (*t && !fp) {
+        while (*t && !buf) {
             const char *e = strchr(t, ';'); size_t tl = e ? (size_t)(e - t) : strlen(t);
             char tmpl[600], cand[1200]; size_t o = 0;
             snprintf(tmpl, sizeof tmpl, "%.*s", (int)tl, t);
@@ -917,13 +933,13 @@ static int b_require(VM *L, Value *a, int n) {
                 else cand[o++] = *q;
             }
             cand[o] = 0; for (char *c = cand; *c; c++) if (*c == '\\') *c = '/';
-            if (strncmp(cand, "../", 3) != 0) fp = try_open(cand);
+            if (strncmp(cand, "../", 3) != 0) buf = try_open(cand, &len);
             t = e ? e + 1 : t + tl;
         }
     }
-    if (!fp) fp = open_script(norm);
-    if (!fp) vm_error(L, "could not load package `%s'", norm);
-    Proto *p = load_fp(L, fp, norm);
+    if (!buf) buf = open_script(norm, &len);
+    if (!buf) vm_error(L, "could not load package `%s'", norm);
+    Proto *p = load_buf(L, buf, len);
     table_set(L, lv.v.h, a[0], vbool(1));
     Value name = a[0];
     int r = run_proto(L, p, &name, 1);
@@ -955,8 +971,8 @@ static int b_getclass(VM *L, Value *a, int n) {
     Value c = table_get(L->globals, a[0]);
     if (c.t != T_TABLE) {
         char rel[300]; snprintf(rel, sizeof rel, "%s.lua", a[0].v.s->s);
-        FILE *fp = open_script(rel);
-        if (fp) { run_proto(L, load_fp(L, fp, rel), NULL, 0); c = table_get(L->globals, a[0]); }
+        size_t len; unsigned char *buf = open_script(rel, &len);
+        if (buf) { run_proto(L, load_buf(L, buf, len), NULL, 0); c = table_get(L->globals, a[0]); }
     }
     if (c.t != T_TABLE) vm_error(L, "getclass: unknown class `%s'", a[0].v.s->s);
     return vm_ret(L, c);
@@ -1017,31 +1033,40 @@ static int db_getinfo(VM *L, Value *a, int n) {
 }
 
 /* io: the scripts open files to test existence, read .lore text with f:lines() and (debug editor only)
- * write files. A file is a table {__file = <FILE*>} with methods close/write/lines/read. Reads are
- * relative to vm_script_root with the same case-insensitive lookup as scripts; writes are relative to
- * vm_write_root. Like the Windows original in text mode, "\r\n" is read as "\n" unless the mode has "b". */
-static FILE *checkfile(VM *L, Value *a, int n, const char *fn) {
+ * write files. A file is a table {__file = <VFile*>} with methods close/write/lines/read. Reads (mode "r"/"rb")
+ * load the whole file through vm_readfile (so they work from the pak) and are served from memory; an absolute
+ * path is read from the file system directly. Writes and "+" modes use a FILE* relative to vm_write_root.
+ * Like the Windows original in text mode, "\r\n" is read as "\n" unless the mode has "b". */
+typedef struct { FILE *fp; unsigned char *buf; size_t len, pos; } VFile;
+static int vf_getc(VFile *f) {
+    if (!f->buf) return f->fp ? fgetc(f->fp) : EOF;
+    return f->pos < f->len ? f->buf[f->pos++] : EOF;
+}
+static VFile *checkfile(VM *L, Value *a, int n, const char *fn) {
     if (n < 1 || a[0].t != T_TABLE) vm_error(L, "bad argument #1 to `%s' (file expected)", fn);
     Value u = table_gets(a[0].v.h, "__file");
     if (u.t != T_UDATA) vm_error(L, "attempt to use a closed file");
-    return (FILE *)u.v.u;
+    return (VFile *)u.v.u;
 }
 static int f_close(VM *L, Value *a, int n) {
-    FILE *fp = checkfile(L, a, n, "close"); fclose(fp);
+    VFile *f = checkfile(L, a, n, "close");
+    if (f->fp) fclose(f->fp);
+    free(f->buf); free(f);
     table_sets(L, a[0].v.h, "__file", NILV); return vm_ret(L, vbool(1));
 }
 static int f_write(VM *L, Value *a, int n) {
-    FILE *fp = checkfile(L, a, n, "write"); char b[64];
+    VFile *f = checkfile(L, a, n, "write"); char b[64];
+    if (!f->fp) { L->rbuf[0] = NILV; L->rbuf[1] = vstr(vm_cstr("file not open for writing")); return 2; }
     for (int i = 1; i < n; i++) {
-        if (a[i].t == T_STR) fwrite(a[i].v.s->s, 1, (size_t)a[i].v.s->len, fp);
-        else if (a[i].t == T_NUM) fputs(vm_tostr(L, a[i], b, sizeof b), fp);
+        if (a[i].t == T_STR) fwrite(a[i].v.s->s, 1, (size_t)a[i].v.s->len, f->fp);
+        else if (a[i].t == T_NUM) fputs(vm_tostr(L, a[i], b, sizeof b), f->fp);
         else vm_error(L, "bad argument #%d to `write' (string expected, got %s)", i + 1, vm_typename(a[i].t));
     }
     return vm_ret(L, vbool(1));
 }
-static int read_line(VM *L, Value file, FILE *fp) {
+static int read_line(VM *L, Value file, VFile *f) {
     size_t cap = 256, len = 0; char *b = (char *)malloc(cap); int c;
-    while ((c = fgetc(fp)) != EOF && c != '\n') { if (len + 1 >= cap) b = (char *)realloc(b, cap *= 2); b[len++] = (char)c; }
+    while ((c = vf_getc(f)) != EOF && c != '\n') { if (len + 1 >= cap) b = (char *)realloc(b, cap *= 2); b[len++] = (char)c; }
     if (c == EOF && len == 0) { free(b); return vm_ret(L, NILV); }
     if (len && b[len - 1] == '\r' && isfalse(table_gets(file.v.h, "__binary"))) len--;
     Str *s = vm_str(b, len); free(b); return vm_ret(L, vstr(s));
@@ -1053,33 +1078,45 @@ static int f_lines(VM *L, Value *a, int n) {
     L->rbuf[0] = vcf(f_lines_iter); L->rbuf[1] = a[0]; L->rbuf[2] = NILV; return 3;
 }
 static int f_read(VM *L, Value *a, int n) {
-    FILE *fp = checkfile(L, a, n, "read");
+    VFile *f = checkfile(L, a, n, "read");
     const char *fmt = (n > 1 && a[1].t == T_STR) ? a[1].v.s->s : "*l";
     if (!strncmp(fmt, "*a", 2)) {
+        if (f->buf) { Str *s = vm_str((const char *)f->buf + f->pos, f->len - f->pos); f->pos = f->len; return vm_ret(L, vstr(s)); }
         size_t cap = 4096, len = 0, r; char *b = (char *)malloc(cap);
-        while ((r = fread(b + len, 1, cap - len, fp)) > 0) { len += r; if (len == cap) b = (char *)realloc(b, cap *= 2); }
+        while (f->fp && (r = fread(b + len, 1, cap - len, f->fp)) > 0) { len += r; if (len == cap) b = (char *)realloc(b, cap *= 2); }
         Str *s = vm_str(b, len); free(b); return vm_ret(L, vstr(s));
     }
-    if (!strncmp(fmt, "*n", 2)) { double d; return vm_ret(L, fscanf(fp, "%lf", &d) == 1 ? vnum(d) : NILV); }
-    return read_line(L, a[0], fp);
+    if (!strncmp(fmt, "*n", 2)) {
+        double d;
+        if (f->buf) {   /* buf is NUL-terminated (vm_readfile) */
+            char *end; d = strtod((const char *)f->buf + f->pos, &end);
+            if (end == (char *)f->buf + f->pos) return vm_ret(L, NILV);
+            f->pos = (size_t)((unsigned char *)end - f->buf); return vm_ret(L, vnum(d));
+        }
+        return vm_ret(L, f->fp && fscanf(f->fp, "%lf", &d) == 1 ? vnum(d) : NILV);
+    }
+    return read_line(L, a[0], f);
 }
 static int io_open(VM *L, Value *a, int n) {
     if (n < 1 || a[0].t != T_STR) vm_error(L, "bad argument #1 to `open' (string expected)");
     const char *mode = (n > 1 && a[1].t == T_STR) ? a[1].v.s->s : "r";
     char norm[800], path[1200]; normpath(norm, sizeof norm, a[0].v.s->s);
-    FILE *fp;
+    FILE *fp = NULL; unsigned char *buf = NULL; size_t len = 0;
     int absolute = norm[0] == '/' || strchr(norm, ':') != NULL;
     if (mode[0] == 'r' && !strchr(mode, '+')) {
-        if (absolute) snprintf(path, sizeof path, "%s", norm); else snprintf(path, sizeof path, "%s/%s", vm_script_root, norm);
-        fp = fopen_ci(path);
+        if (absolute) { FILE *t = fopen_ci(norm); if (t) buf = read_all(t, &len); }
+        else buf = vm_readfile(norm, &len);
     } else {
         char fm[8]; snprintf(fm, sizeof fm, "%c%s", mode[0], strchr(mode, '+') ? "+b" : "b");
         if (absolute) snprintf(path, sizeof path, "%s", norm);
         else snprintf(path, sizeof path, "%s/%s", vm_write_root ? vm_write_root : vm_script_root, norm);
         fp = fopen(path, fm);
     }
-    if (!fp) { L->rbuf[0] = NILV; L->rbuf[1] = vstr(vm_cstr(norm)); L->rbuf[2] = NILV; return 2; }
-    Table *f = vm_newtable(); Value u; u.t = T_UDATA; u.v.u = fp;
+    if (!fp && !buf) { L->rbuf[0] = NILV; L->rbuf[1] = vstr(vm_cstr(norm)); L->rbuf[2] = NILV; return 2; }
+    VFile *vf = (VFile *)calloc(1, sizeof *vf);
+    if (!vf) { if (fp) fclose(fp); free(buf); vm_error(L, "out of memory"); }
+    vf->fp = fp; vf->buf = buf; vf->len = len;
+    Table *f = vm_newtable(); Value u; u.t = T_UDATA; u.v.u = vf;
     table_sets(L, f, "__file", u);
     if (strchr(mode, 'b')) table_sets(L, f, "__binary", vbool(1));
     f->meta = table_gets(L->registry, "FILE*").v.h;

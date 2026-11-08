@@ -9,9 +9,10 @@ no vdpm packages are needed yet. The VPK contains only `eboot.bin` and `sce_sys/
   digital pad input, 1 MiB main thread stack (`sceUserMainThreadStackSize`; the VM recurses in C).
 - `swfb.c` / `viewer.c` (portable): software drawing, 8x8 PSPSDK debug font (included from the SDK samples at build
   time, `font8x8.c`), the image viewer. `make vita-preview` renders the same screen on PC to `build/vita-preview.ppm`.
-- Data root `ux0:data/bookworm/` = contents of `build/extracted/`. Log: `ux0:data/bookworm/log.txt` (stdout+stderr).
-- Triangle runs `tests/vmtest.c` on the device (compiled in as `vmtest_main`) against `ux0:data/bookworm/filelist.txt`
-  (copy `build/filelist.txt`, written by `make test`).
+- Data: `ux0:data/bookworm/main.pak` (the game's own pak, read in place, see docs/resources.md). Without a pak the
+  extracted files in the same folder are used. Log: `ux0:data/bookworm/log.txt` (stdout+stderr).
+- Triangle runs `tests/vmtest.c` on the device (compiled in as `vmtest_main`, with `-DVMTEST_PAK`). With a pak the
+  script list comes from the pak index; with loose files it needs `ux0:data/bookworm/filelist.txt` (`build/filelist.txt`).
 
 ## Portability checks done (PC, not device)
 - VM + resource layer compile with arm-vita-eabi-gcc 15.2 `-Wall -Wextra`: no warnings.

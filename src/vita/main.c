@@ -2,8 +2,8 @@
  * script VM check (tests/vmtest.c, every script's main chunk) on the device.
  *
  * No libraries beyond VitaSDK's own stubs: the screen is drawn in software (swfb.c) and handed to SceDisplay.
- * Game data is read from DATA_ROOT (the extracted pak: images/, properties/, scripts/, ...). Nothing from the
- * pak is in the VPK. Output (stdout/stderr, including the VM check) goes to DATA_ROOT/log.txt.
+ * Game data is read from DATA_ROOT/main.pak (the game's own pak, read in place), or from the extracted files
+ * in DATA_ROOT if there is no pak. Nothing from the pak is in the VPK. Output (stdout/stderr, including the VM check) goes to DATA_ROOT/log.txt.
  *
  * Controls: Left/Right previous/next image, L/R jump 10, Triangle run the VM check (once), Start quit.
  */
@@ -78,15 +78,18 @@ static void show_memory(Viewer *v) {
 }
 
 static void run_vm_check(Viewer *v) {
-    char *argv[] = {"vmtest", DATA_ROOT, DATA_ROOT "/filelist.txt", NULL};
-    FILE *f = fopen(argv[2], "r");
-    if (!f) { set_line(v, 0, FB_RGB(255, 90, 90), "VM check: " DATA_ROOT "/filelist.txt missing (copy build/filelist.txt)"); return; }
-    fclose(f);
+    /* with main.pak the script list comes from the pak index ("-"); with loose files from filelist.txt */
+    char *argv[] = {"vmtest", DATA_ROOT, fs_pak_path() ? "-" : DATA_ROOT "/filelist.txt", NULL};
+    if (!fs_pak_path()) {
+        FILE *f = fopen(argv[2], "r");
+        if (!f) { set_line(v, 0, FB_RGB(255, 90, 90), "VM check: no main.pak and no " DATA_ROOT "/filelist.txt"); return; }
+        fclose(f);
+    }
     printf("--- VM check ---\n");
     SceUInt64 t0 = sceKernelGetProcessTimeWide();
     int rc = vmtest_main(3, argv);
     SceUInt64 t1 = sceKernelGetProcessTimeWide();
-    fs_set_root(DATA_ROOT);   /* vmtest only touches the VM's own root, but keep fs state predictable */
+    fs_mount(DATA_ROOT, NULL, 0);   /* vmtest_main mounted it again; reset to a clean state for the viewer */
     char buf[128];
     snprintf(buf, sizeof buf, "VM check: %s in %.1f s (details in log.txt)", rc == 0 ? "all scripts loaded and ran" : "FAILED",
              (double)(t1 - t0) / 1e6);

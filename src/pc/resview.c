@@ -1,5 +1,6 @@
 /* resview.c - PC viewer for images listed in properties/resources.xml.
- *   build/resview [DATA_ROOT] [IMAGE_ID]      default: build/extracted IMAGE_DIALOG
+ *   build/resview [DATA] [IMAGE_ID]      DATA: a .pak or a directory (with main.pak or extracted files)
+ *                                        default: input/main.pak, else build/extracted; IMAGE_DIALOG
  * Left/Right: previous/next image, Esc: quit. The image is drawn centred over a checkerboard so the alpha
  * mask is visible; the window title shows the id, size, cel grid and any load error.
  * The logical screen is 800x600 for now. TODO(verify): gAppWidth/gAppHeight are set by the C++ engine
@@ -45,9 +46,12 @@ static int step(const ResManifest *m, int idx, int dir) {
 }
 
 int main(int argc, char **argv) {
-    const char *root = argc > 1 ? argv[1] : "build/extracted";
+    const char *root = argc > 1 ? argv[1] : NULL;
+    if (!root) { FILE *f = fopen("input/main.pak", "rb"); root = f ? "input/main.pak" : "build/extracted"; if (f) fclose(f); }
     const char *want = argc > 2 ? argv[2] : "IMAGE_DIALOG";
-    fs_set_root(root);
+    char err[400];
+    if (fs_mount(root, err, sizeof err) != 0) { fprintf(stderr, "%s\n", err); return 1; }
+    printf("data: %s\n", fs_pak_path() ? fs_pak_path() : fs_root());
     ResManifest m;
     if (res_load(&m, "properties/resources.xml") != 0) { fprintf(stderr, "%s\n", m.err); return 1; }
     const Resource *r = res_find(&m, want);

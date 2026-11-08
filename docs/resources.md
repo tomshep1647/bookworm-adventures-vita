@@ -25,9 +25,19 @@ from memory, TODO(verify)); a mask without a colour image gives white + alpha.
   which one SexyApp picks is TODO(verify).
 - Cel strips: every decoded image divides evenly by its `cols` x `rows`.
 
-## Files on case-sensitive hosts
-`fs_open` tries the path as given, then a case-insensitive index of the data root (built on the first miss). On
-Vita/Windows the direct open succeeds.
+## Data access (src/res/fs.c, pak.c)
+`fs_mount(path)`: a `.pak` file, or a directory (its `main.pak` is mounted if present). `fs_read` looks in the pak
+first, then in loose files (directory of the pak / the mounted directory). Names are normalised ('\\' -> '/', `..`)
+and compared case-insensitively.
+- **Pak: index in memory, bodies read on demand.** One open FILE, `fseek` + `fread` + un-XOR per file. The index for
+  this pak is 371 KB on PC (64-bit; about 330 KB on the Vita): 5,157 entries, names, hash table. Keeping the whole
+  27 MB pak resident would buy nothing: each file is read once and then lives as a decoded image/sound/script.
+- Loose files: with a pak mounted, or when a direct open fails on a case-sensitive host, lookups use a
+  case-insensitive index of the loose directory built once, so misses cost no filesystem calls.
+- The VM reads through the same layer via `vm_read_hook` (scripts, `io.open` reads).
+- Verified by `make test` (with `input/main.pak`): every one of the 5,157 pak files equals the extracted copy, and
+  restest and vmtest give identical results from the pak and from loose files. Corrupt paks (bad magic, truncated
+  index, sizes past the end) are rejected with a message; a broken `main.pak` is an error, not a silent fallback.
 
 ## gfx interface
 `src/gfx/gfx.h`: init with a logical size (letterboxed), RGBA textures, draw sub-rects, fill rects, poll events.

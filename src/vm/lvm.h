@@ -106,6 +106,12 @@ extern const char *vm_script_root;
 #define VM_MAXSEARCH 32
 extern const char *vm_searchpath[VM_MAXSEARCH];   /* NULL-terminated prefixes for dofile/require/getclass */
 extern const char *vm_write_root;                  /* base for io.open writes; NULL = vm_script_root */
+/* File reads. Every read the scripts cause (dofile/require/getclass, io.open in a read mode with a relative path)
+ * goes through vm_readfile(rel), rel relative to vm_script_root with '/' separators. If the host sets
+ * vm_read_hook it is used instead of the file system (e.g. to read from main.pak); it returns a malloc'd buffer
+ * (the VM frees it) or NULL if the file does not exist. The hook must not call back into the VM. */
+extern unsigned char *(*vm_read_hook)(const char *rel, size_t *len);
+unsigned char *vm_readfile(const char *rel, size_t *len);
 
 /* garbage collector: full collection now; bytes currently allocated; pause/stepmul parameters (returns old value;
  * value <= 0 only reads). A collection starts automatically when allocation since the last one passes pause% of

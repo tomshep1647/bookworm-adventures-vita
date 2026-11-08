@@ -1,5 +1,6 @@
 /* fs.c - see fs.h */
 #include "fs.h"
+#include "pak.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <stdlib.h>
@@ -7,8 +8,11 @@
 #include <sys/stat.h>
 
 static char g_root[512] = ".";
+static Pak g_pak;
+static int g_has_pak;
+static char g_pak_path[600];
 
-/* Case-insensitive index: lowercase relative path -> path as stored on disk. Open addressing. */
+/* Case-insensitive index of the loose directory: lowercase relative path -> path as stored on disk. */
 typedef struct { char *lower, *real; } Entry;
 static Entry *g_tab;
 static size_t g_cap, g_count;
@@ -30,7 +34,7 @@ static void lower_copy(char *dst, const char *src) {
 }
 static void tab_put(char *lower, char *real) {
     if ((g_count + 1) * 2 > g_cap) {
-        size_t ncap = g_cap ? g_cap * 2 : 8192; Entry *nt = (Entry *)calloc(ncap, sizeof *nt);
+        size_t ncap = g_cap ? g_cap * 2 : 1024; Entry *nt = (Entry *)calloc(ncap, sizeof *nt);
         if (!nt) { free(lower); free(real); return; }
         for (size_t i = 0; i < g_cap; i++) if (g_tab[i].lower) {
             size_t j = hash_str(g_tab[i].lower) & (ncap - 1);
@@ -77,14 +81,56 @@ static const char *lookup_ci(const char *rel) {
 void fs_shutdown(void) {
     for (size_t i = 0; i < g_cap; i++) { free(g_tab[i].lower); free(g_tab[i].real); }
     free(g_tab); g_tab = NULL; g_cap = g_count = 0; g_built = 0;
+    if (g_has_pak) pak_close(&g_pak);
+    g_has_pak = 0; g_pak_path[0] = 0;
 }
-void fs_set_root(const char *root) {
+
+/* A path ending in ".pak" is a pak, anything else a directory. Probing with fopen rather than stat keeps this
+ * working wherever stat on directories or device paths ("ux0:data/...") is unreliable. */
+static int ends_with_pak(const char *p) {
+    size_t n = strlen(p);
+    return n >= 4 && p[n - 4] == '.' && tolower((unsigned char)p[n - 3]) == 'p' &&
+           tolower((unsigned char)p[n - 2]) == 'a' && tolower((unsigned char)p[n - 1]) == 'k';
+}
+
+int fs_mount(const char *path, char *err, int errsz) {
     fs_shutdown();
-    snprintf(g_root, sizeof g_root, "%s", root && *root ? root : ".");
+    if (err && errsz) err[0] = 0;
+    if (!path || !*path) path = ".";
+    char pak[600];
+    if (strlen(path) + sizeof "/main.pak" > sizeof g_root) {
+        if (err) snprintf(err, (size_t)errsz, "data path too long");
+        return -1;
+    }
+    if (!ends_with_pak(path)) {
+        snprintf(g_root, sizeof g_root, "%s", path);
+        snprintf(pak, sizeof pak, "%s/main.pak", path);
+        FILE *f = fopen(pak, "rb");
+        if (!f) return 0;                                /* loose files only */
+        fclose(f);
+    } else {
+        memcpy(pak, path, strlen(path) + 1);            /* fits: checked above, pak is larger than g_root */
+        const char *slash = strrchr(path, '/');
+        if (slash) snprintf(g_root, sizeof g_root, "%.*s", (int)(slash - path), path);
+        else snprintf(g_root, sizeof g_root, ".");
+    }
     size_t n = strlen(g_root);
     while (n > 1 && g_root[n - 1] == '/') g_root[--n] = 0;
+    char e[400];
+    if (pak_open(&g_pak, pak, e, sizeof e) != 0) {
+        if (err) snprintf(err, (size_t)errsz, "%s", e);
+        return -1;
+    }
+    g_has_pak = 1;
+    snprintf(g_pak_path, sizeof g_pak_path, "%s", pak);
+    return 0;
 }
+
 const char *fs_root(void) { return g_root; }
+const char *fs_pak_path(void) { return g_has_pak ? g_pak_path : NULL; }
+int fs_pak_files(void) { return g_has_pak ? g_pak.count : 0; }
+size_t fs_pak_index_bytes(void) { return g_has_pak ? g_pak.index_bytes : 0; }
+const char *fs_pak_name(int i) { return (g_has_pak && i >= 0 && i < g_pak.count) ? g_pak.e[i].name : NULL; }
 
 int fs_normpath(char *dst, size_t dsz, const char *src) {
     size_t n = 0;
@@ -109,24 +155,28 @@ int fs_normpath(char *dst, size_t dsz, const char *src) {
     return 1;
 }
 
-FILE *fs_open(const char *rel) {
-    char norm[1024], full[1600];
-    if (!fs_normpath(norm, sizeof norm, rel)) return NULL;
-    snprintf(full, sizeof full, "%s/%s", g_root, norm);
-    FILE *f = fopen(full, "rb");
-    if (f) return f;
+/* loose file: direct open (case-insensitive filesystems, no pak), else through the index */
+static FILE *open_loose(const char *norm) {
+    char full[1600];
+    if (!g_has_pak) {
+        snprintf(full, sizeof full, "%s/%s", g_root, norm);
+        FILE *f = fopen(full, "rb");
+        if (f) return f;
+    }
     const char *real = lookup_ci(norm);
     if (!real) return NULL;
     snprintf(full, sizeof full, "%s/%s", g_root, real);
     return fopen(full, "rb");
 }
-int fs_exists(const char *rel) {
-    FILE *f = fs_open(rel);
-    if (f) fclose(f);
-    return f != NULL;
-}
+
 unsigned char *fs_read(const char *rel, size_t *len) {
-    FILE *f = fs_open(rel);
+    char norm[1024];
+    if (!fs_normpath(norm, sizeof norm, rel) || !norm[0]) return NULL;
+    if (g_has_pak) {
+        int i = pak_find(&g_pak, norm);
+        if (i >= 0) return pak_read(&g_pak, i, len);
+    }
+    FILE *f = open_loose(norm);
     if (!f) return NULL;
     unsigned char *buf = NULL;
     if (fseek(f, 0, SEEK_END) == 0) {
@@ -138,4 +188,13 @@ unsigned char *fs_read(const char *rel, size_t *len) {
     }
     fclose(f);
     return buf;
+}
+
+int fs_exists(const char *rel) {
+    char norm[1024];
+    if (!fs_normpath(norm, sizeof norm, rel) || !norm[0]) return 0;
+    if (g_has_pak && pak_find(&g_pak, norm) >= 0) return 1;
+    FILE *f = open_loose(norm);
+    if (f) fclose(f);
+    return f != NULL;
 }

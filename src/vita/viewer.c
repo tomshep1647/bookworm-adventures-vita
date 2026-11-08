@@ -8,7 +8,7 @@
 #define GREY FB_RGB(170, 170, 170)
 #define RED FB_RGB(255, 90, 90)
 #define YELLOW FB_RGB(255, 220, 90)
-#define HEADER_H 104
+#define HEADER_H 112
 
 static void load_current(Viewer *v) {
     img_free(&v->img);
@@ -27,7 +27,17 @@ static void load_current(Viewer *v) {
 void viewer_init(Viewer *v, const char *root, const char *want) {
     memset(v, 0, sizeof *v);
     snprintf(v->root, sizeof v->root, "%s", root);
-    fs_set_root(root);
+    char err[400];
+    if (fs_mount(root, err, sizeof err) != 0) {
+        snprintf(v->source, sizeof v->source, "pak error");
+        snprintf(v->m.err, sizeof v->m.err, "%.250s", err);
+        return;
+    }
+    if (fs_pak_path())
+        snprintf(v->source, sizeof v->source, "pak %s (%d files, index %u KB)", fs_pak_path(), fs_pak_files(),
+                 (unsigned)(fs_pak_index_bytes() / 1024));
+    else
+        snprintf(v->source, sizeof v->source, "loose files in %s (no main.pak)", fs_root());
     if (res_load(&v->m, "properties/resources.xml") != 0) return;   /* message stays in v->m.err */
     v->have_manifest = 1;
     v->idx = -1;
@@ -55,7 +65,8 @@ void viewer_draw(const Viewer *v, Fb *fb, const char *title, const char *control
     fb_fill(fb, 0, 0, fb->w, HEADER_H, FB_RGB(24, 28, 40));
     fb_text(fb, 8, 6, title, WHITE, 2);
     fb_text(fb, 8, 26, controls, GREY, 1);
-    int y = 40;
+    fb_text(fb, 8, 38, v->source, GREY, 1);
+    int y = 50;
     if (!v->have_manifest) {
         snprintf(buf, sizeof buf, "data root %s: %s", v->root, v->m.err[0] ? v->m.err : "not loaded");
         fb_text(fb, 8, y, buf, RED, 1);

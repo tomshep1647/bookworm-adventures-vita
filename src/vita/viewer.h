@@ -10,6 +10,7 @@
 
 typedef struct {
     char root[256];
+    char source[200];               /* where files come from: pak or loose directory */
     ResManifest m;
     int have_manifest;
     int idx;                        /* index into m.res, always an image */
@@ -20,7 +21,8 @@ typedef struct {
     uint32_t line_color[VIEWER_LINES];
 } Viewer;
 
-/* root: data root (the extracted pak). want: image id to start with, NULL for the first image. */
+/* root: a directory holding main.pak or the extracted files, or a .pak (see fs_mount). want: image id to start
+ * with, NULL for the first image. */
 void viewer_init(Viewer *v, const char *root, const char *want);
 void viewer_step(Viewer *v, int delta);    /* move by delta images (wraps) */
 void viewer_draw(const Viewer *v, Fb *fb, const char *title, const char *controls);

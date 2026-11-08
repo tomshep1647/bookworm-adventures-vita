@@ -246,6 +246,33 @@ int main(int argc, char **argv) {
         } else check("io.open(lore) returns a file", "nil", "file");
     }
 
+    /* io round trip: write a file, read it back with *n, *l, *a (reads are served from memory, see io_open) */
+    {   const char *old_w = vm_write_root; vm_write_root = vm_script_root;
+        Buf o; Value args[3], f;
+#define FMETH(name, nargs, ...) do { Value m_ = table_get(table_gets(f.v.h->meta, "__index").v.h, vstr(vm_cstr(name))); \
+        Value a_[4] = {f, __VA_ARGS__}; o = (Buf){0}; put(&o, ""); callv(L, m_, a_, 1 + (nargs), &o); } while (0)
+        args[0] = vstr(vm_cstr("vmcall-io.tmp")); args[1] = vstr(vm_cstr("w"));
+        o = (Buf){0}; put(&o, ""); callv(L, getpath(L, "io.open"), args, 2, &o); free(o.b);
+        f = L->stack[1000];
+        if (f.t == T_TABLE) {
+            FMETH("write", 2, vstr(vm_cstr("12.5 rest\r\nabc")), vnum(7)); check("file:write(s, 7)", o.b, "true"); free(o.b);
+            FMETH("close", 0, NILV); free(o.b);
+            args[1] = vstr(vm_cstr("r"));
+            o = (Buf){0}; put(&o, ""); callv(L, getpath(L, "io.open"), args, 2, &o); free(o.b);
+            f = L->stack[1000];
+            FMETH("read", 1, vstr(vm_cstr("*n"))); check("read(\"*n\")", o.b, "12.5"); free(o.b);
+            FMETH("read", 0, NILV); check("read() line, CR dropped in text mode", o.b, "\" rest\""); free(o.b);
+            FMETH("read", 1, vstr(vm_cstr("*a"))); check("read(\"*a\") rest of file", o.b, "\"abc7\""); free(o.b);
+            FMETH("read", 1, vstr(vm_cstr("*a"))); check("read(\"*a\") at EOF", o.b, "\"\""); free(o.b);
+            FMETH("read", 0, NILV); check("read() at EOF", o.b, "nil"); free(o.b);
+            FMETH("write", 1, vstr(vm_cstr("x"))); check("write on a read-only file", o.b, "nil,\"file not open for writing\""); free(o.b);
+            FMETH("close", 0, NILV); check("close read file", o.b, "true"); free(o.b);
+        } else check("io.open(tmp, \"w\") returns a file", "nil", "file");
+#undef FMETH
+        char tmp[1200]; snprintf(tmp, sizeof tmp, "%s/vmcall-io.tmp", vm_script_root); remove(tmp);
+        vm_write_root = old_w;
+    }
+
     puts("-- classes: static calls (op 36), SETMEMBER, self-call fallbacks");
     if (run_script(L, "scripts/GameApp.luc")) {
         Value cobj = mk(L, "{tag=\"cobj\"}"), a[2] = {getpath(L, "GameApp"), cobj}; Buf o = {0}; put(&o, "");

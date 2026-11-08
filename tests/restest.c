@@ -2,7 +2,7 @@
  *   1. unit checks: fs_normpath, the manifest parser on a small hand-written document
  *   2. properties/resources.xml from the extracted pak: counts, ids, paths
  *   3. every <Image> in the manifest decodes (JPEG 2000 files are reported as skipped until supported)
- * usage: restest DATA_ROOT        exit status non-zero on any failed check
+ * usage: restest DATA_ROOT|PAK    exit status non-zero on any failed check (same results expected for both)
  */
 #include "fs.h"
 #include "image.h"
@@ -68,7 +68,9 @@ static const char *type_prefix(ResType t) {
 
 int main(int argc, char **argv) {
     if (argc < 2) { fprintf(stderr, "usage: %s DATA_ROOT\n", argv[0]); return 2; }
-    fs_set_root(argv[1]);
+    char merr[400];
+    if (fs_mount(argv[1], merr, sizeof merr) != 0) { printf("FAIL mount: %s\n", merr); return 1; }
+    printf("data: %s%s\n", fs_pak_path() ? "pak " : "loose files in ", fs_pak_path() ? fs_pak_path() : fs_root());
     unit_checks();
 
     ResManifest m;
