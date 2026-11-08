@@ -75,6 +75,13 @@ installed `libSDL2.a` has the same functions `gxm_init`, `create_gxm_texture`). 
   Textures are 4 bytes/pixel (ABGR8888), width rounded up to 8.
 - **Budget:** `TEX_BUDGET` (src/vita/menuapp.c) is now **64 MB** (was 24): about 60% of the estimated pool, leaving room
   for the canvas, label textures and mspace fragmentation. The menu needs ~9 MB. This number is derived from the source, not measured.
-- **Test for the owner:** `make vita`, install, hold **R** while launching. `texprobe.c` creates 1 MB textures until SDL reports the
-  fallback, then 16 more, and logs `texprobe:` lines (free memory before/after the renderer and first texture, `RESULT n x 1 MB textures; m MB fit
-  in SDL's CDRAM pool`) to `ux0:data/bookworm/log.txt`, then exits. Expect m close to 100; if it is far lower, lower `TEX_BUDGET` to about 60% of m.
+- **Why the log said 64 MB:** `TEX_BUDGET` was raised from 24 to 64 MB by us (commit "GPU drawing", from the source reading above); the log just
+  prints that constant. It was never measured. It is a guess of 60% of an estimated 106 MB pool.
+- **Probe (hold R at launch, `src/vita/texprobe.c`), rewritten:** pass 1 creates 4 MB textures (1024x1024 ABGR, up to 100) until `SDL_CreateTexture`
+  fails, logging free memory every 8 textures, the texture where SDL logs the CDRAM fallback, and `PASS1 RESULT n x 4 MB = t MB created; p MB in SDL's CDRAM pool`.
+  It frees them (logs the time), then pass 2 recreates the same count and logs per texture the creation time and the time of one 4 MB `SDL_UpdateTexture`
+  (`pass 2 #k create .. us, upload .. us`), then `PASS2 RESULT` (avg/worst). Output: `ux0:data/bookworm/log.txt`; the app exits afterwards.
+- **Battle budget rule (not yet measured on the device):** take the pool size p from `PASS1 RESULT`; budget = 60% of p (menu and battle scenes never coexist,
+  the painter destroys the old scene's textures). Until the owner's log arrives the battle code must use the 64 MB figure only as a placeholder.
+  If the fallback is what lets creation continue past the pool, count only p, since fallback textures use main memory shared with the Lua heap.
+  Measured numbers: _pending the owner's log_.
