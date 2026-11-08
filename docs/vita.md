@@ -4,6 +4,10 @@
 `~/vitasdk` (override with `VITASDK=`). Uses only the SDK's own stubs (SceDisplay, SceCtrl, SceSysmem, SceLibKernel), so
 no vdpm packages are needed yet. The VPK contains only `eboot.bin` and `sce_sys/param.sfo`: no game data.
 
+## Menu mode (default) and test screen (src/vita)
+The app starts in the main menu (docs/mainmenu.md, Step 5 result); hold L at launch for the test screen below. The menu needs
+`main.pak` and the `overlay/` folder in `ux0:data/bookworm/` (the JPEG 2000 menu images come from the overlay).
+
 ## Test screen (src/vita)
 - `main.c` (Vita only): two 960x544 CDRAM framebuffers (A8B8G8R8), a RAM frame that is copied in and flipped on vblank,
   digital pad input, 1 MiB main thread stack (`sceUserMainThreadStackSize`; the VM recurses in C).

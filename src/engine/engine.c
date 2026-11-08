@@ -370,6 +370,12 @@ static int p_Get(VM *Lx, Value *a, int n) {
 static int p_Set(VM *Lx, Value *a, int n) { (void)Lx; if (n >= 2) table_set(L, store(), a[0], a[1]); return 0; }
 static int p_KeyExists(VM *Lx, Value *a, int n) { (void)Lx; return vm_ret(L, vbool(n >= 1 && table_get(store(), a[0]).t != T_NIL)); }
 static int p_Delete(VM *Lx, Value *a, int n) { (void)Lx; if (n >= 1) table_set(L, store(), a[0], NILV); return 0; }
+/* sexy.LoadPAMFile: no PAM reader yet (roadmap 4). Deliberately stubbed so boot completes: logged once, returns nil. */
+static int s_LoadPAMFile(VM *Lx, Value *a, int n) {
+    (void)Lx; (void)a; (void)n;
+    note_missing("sexy", "LoadPAMFile (STUBBED: PAM reader not built, returns nil)", "stub");
+    return 0;
+}
 static int p_Save(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; note_missing("profile", "Save (kept in memory only)", "stub (silent)"); return 0; }
 static int p_GetTableSize(VM *Lx, Value *a, int n) {
     (void)Lx;
@@ -479,7 +485,7 @@ static void register_all(void) {
         {"NextRand", s_NextRand}, {"GetFilesInDirectory", s_GetFilesInDirectory}, {"PrintWarning", s_PrintWarning},
         {"PrintError", s_PrintWarning}, {"PrintConsole", s_PrintWarning}, {"DebugMsgBox", s_DebugMsgBox},
         {"NumToCommaStr", s_NumToCommaStr}, {"StrLess", s_StrLess},
-        {"DoHandCursor", s_noop}, {"DoPointerCursor", s_noop}, {NULL, NULL}};
+        {"LoadPAMFile", s_LoadPAMFile}, {"DoHandCursor", s_noop}, {"DoPointerCursor", s_noop}, {NULL, NULL}};
     /* profile and sexy are plain tables with a class metatable, so unknown names are reported too */
     Table *pmt = new_class("profile", NULL, NULL), *smt = new_class("sexy", NULL, NULL);
     Table *pt = vm_newtable(), *st = vm_newtable();

@@ -54,7 +54,7 @@ so the evidence is:
    click and keyboard (arrows/Enter/Esc) drive the menu. Adventure calls into the scripts (`gBookManager:StartGame`
    path); anything not yet supported is logged, not faked.
 5. The Vita app stays unchanged until the menu works on PC; then the same canvas goes to the Vita screen (scaled
-   800x600 -> 725x544).
+   800x600 -> 725x544). Done, see "Step 5 result".
 
 ## Step 2 result: positions (ground truth `reference/native/menu.png`, 800x600, idle menu, profile "Lex")
 Method (`make findpos`, src/pc/findpos.c):
@@ -141,3 +141,21 @@ Pixels never seen in a screenshot are guesses. Hit areas use the hover images' a
   (24,844 of 428,488 differ). The other differing regions are the painted-in bubble text and ornaments, building and
   tree edges, and a strip along the bottom edge (y 532..599); likely JPEG 2000 decoder differences, TODO(verify).
   The box is measured from the diff, not from Lex's art.
+
+## Step 5 result: the menu on the Vita test app (src/vita/menuapp.c, gfx_sw.c; build `make vita`)
+Built and tested on PC (`build/vitamenu`, in `make test`); **not yet run on the device**.
+- **Mode:** the app starts in the menu. Holding L while launching gives the old test screen (image viewer, Triangle = VM check).
+- **Drawing:** `src/vita/gfx_sw.c` implements `gfx.h` in software (nearest-neighbour). The menu still draws to the 800x600
+  canvas; `gfx_draw` scales it into the 960x544 buffer, which the app copies to the framebuffer on vblank.
+- **Screen:** 800x600 -> 725x544 at x 117..841, black bars 117 px wide left and right.
+- **Touch mapping:** front panel (range read from `sceTouchGetPanelInfo`, expected 0..1919 x 0..1087) -> screen pixel
+  `sx = (tx - minx) * 960 / (maxx - minx + 1)` (same for y with 544) -> game pixel `gx = (sx - 117) * 800 / 725`,
+  `gy = sy * 600 / 544`. A touch in a bar becomes (-1,-1) (hits nothing). Finger down = hover + press; lifting over the
+  same button activates (as the mouse does); after lifting the hover is cleared. Only the first finger is used.
+- **Pad:** D-pad = Left/Right/Up/Down selection (unlocked items only), Cross = activate, Start = quit. No auto-repeat.
+- **Stubs:** `sexy.LoadPAMFile` returns nil and logs `stub native sexy:LoadPAMFile (STUBBED ...)` once; Quit activation exits.
+- **Log lines:** boot summary, `after boot` / `after 300 frames` / `at exit` GC (collections, total and longest pause, heap) and
+  memory lines, and one `menu frames 1..300:` line with work and frame time average/worst. "work" = input + menu draw +
+  scaling + text; "frame" includes the vblank wait, so it will read ~16.7 ms if work fits. Every frame redraws the whole menu
+  (worst case on purpose; the menu does not need that).
+- On PC the 300 frames cost 2.2 ms average work. The Cortex-A9 figure is for the owner's log.
