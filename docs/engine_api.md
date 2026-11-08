@@ -28,7 +28,7 @@ Limits of the method:
 | widget `mCObj:` | 116 | 406 | 109 | `CreateLuaLabelWidget`; 6 names too short to judge: `Draw`, `Done`, `GetX`, `GetY`, `GetID`, `KeyUp` |
 | image `IMAGE_*:` | 5 | 223 | 5 | - |
 | font `FONT_*:` | 3 | 47 | 3 | - |
-| `sexy.*` / `profile.*` | 29 | | 26 | `profile.get`, `profile.set`, `profile.save` (lowercase) |
+| `sexy.*` / `profile.*` | 30 | | 27 | `profile.get`, `profile.set`, `profile.save` (lowercase) |
 
 - **`CreateLuaLabelWidget`** is called only by `common/App.lua`, a class nothing instantiates. GameApp derives from
   `LuaApp`, which uses `CreateLuaTextWidget`. Dead code: the engine does not need it.
@@ -38,13 +38,14 @@ Limits of the method:
     names are below the dump's limit) or the Arena raised an error there.
   - TODO(verify). Our `profile` should accept both spellings (harmless if the original did not).
 - **In the exe, never called by the scripts:**
-  - `sexy.GetFilesInDirectory`, `sexy.DebugDialog`, `sexy.PrintConsole`, `sexy.PrintError`, `sexy.IncResLoadedCount`,
-    `profile.GetName`;
+  - `sexy.DebugDialog`, `sexy.PrintConsole`, `sexy.PrintError`, `sexy.IncResLoadedCount`, `profile.GetName`;
   - the class names `sexy.Graphics`, `sexy.Widget`, `sexy.WidgetContainer`, `sexy.WidgetManager`.
   - Low priority.
 - **Correction to the earlier engine list (CLAUDE.md):**
   - `WrapWidget` is Lua (`LuaApp.lua`), not engine.
-  - `sexy.GetFilesInDirectory` is registered but unused.
+  - `sexy.GetFilesInDirectory` is on the boot path: `main.LoadRequiredScripts` lists `scripts/packs/*.luc` and
+    `scripts/books/*.LUC` with it and compares the results upper-cased with `"DEFAULT.LUC"`, so it returns bare file
+    names. TODO(verify) the order (the script sorts them itself).
   - Fonts also register `GetLineSpacing` and `GetLineSpacingOffset` (unused by scripts).
   - Images register `GetCelRect`, `GetNumCols/Rows`, `Create`, `GetGraphics`, `Palletize`, `GetPixel`/`PutPixel`.
 

@@ -193,8 +193,13 @@ def pseudo(f, ind, name, out):
             line = 'forprep %s -> %d' % (R(a, pc), pc + 1 + bx - 131071)
         elif op == 31:
             line = 'tforloop %s (%d results)' % (R(a, pc), c)
-        elif op in (33, 34):
-            setr(a, '{list}', pc)
+        elif op == 33:          # SETLIST: R(A)[...] = R(A+1) .. R(A+n), n = Bx % 32 + 1 (Lua 5.0 FPF = 32)
+            items = [R(r, pc) for r in range(a + 1, a + 2 + bx % 32)]
+            setr(a, '{%s}' % ', '.join(items), pc)
+        elif op == 34:          # SETLISTO: up to the last open call's results
+            last = multi[0] if multi else a
+            items = [R(r, pc) for r in range(a + 1, last + 1)]
+            setr(a, '{%s}' % ', '.join(items), pc)
         elif op == 35:
             pass
         elif op == 48:
