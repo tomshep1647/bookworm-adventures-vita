@@ -12,7 +12,16 @@ RESINC := -Isrc/res -Ithird_party/stb
 SDL_CFLAGS := $(shell sdl2-config --cflags 2>/dev/null)
 SDL_LIBS   := $(shell sdl2-config --libs 2>/dev/null)
 
-.PHONY: all extract test test-gc clean resview overlay fontsheet
+.PHONY: all extract test test-gc clean resview overlay fontsheet pseudo exe-api
+
+# pseudo-Lua of every script into build/pseudo (reading aid, tools/pseudo.py)
+pseudo:
+	cd $(B)/extracted/scripts && find . -name '*.luc' | while read f; do o=../../pseudo/$${f%.luc}.lua; \
+	  mkdir -p "$$(dirname "$$o")"; python3 ../../../tools/pseudo.py "$$f" > "$$o"; done
+	@echo "pseudo-Lua in $(B)/pseudo"
+# exe names vs script calls (needs the owner's build/exe_strings_ascii.txt; never commit it)
+exe-api:
+	python3 tools/exe_api.py $(B)/exe_strings_ascii.txt $(B)/pseudo
 all: $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet
 
 $(B)/vmtest: $(VMSRC) src/vm/lvm.h tests/vmtest.c | $(B)

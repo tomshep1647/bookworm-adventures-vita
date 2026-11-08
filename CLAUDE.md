@@ -1,8 +1,9 @@
 # Project: run a PopCap PC game on the PS Vita
 
 ## Goal
-Make a working PS Vita version of an old 2D PC game (it looks like *Bookworm Adventures Volume 2*; this is inferred from file
-names, not confirmed) from the files of the owner's own copy. The original source code is gone. The first milestone is **one
+Make a working PS Vita version of an old 2D PC game from the files of the owner's own copy: **Bookworm Adventures
+Deluxe** (the original Bookworm Adventures, not Volume 2; PopCap 2006, `WinBAD.exe` 1.0.1.100). Book 1 is Ancient Greece.
+Evidence: docs/engine_api.md. The original source code is gone. The first milestone is **one
 playable battle encounter** on a real Vita, not the whole game. Everything built for that encounter is reused for the rest.
 
 The owner's setup: PC with WSL2, a hacked Vita (HENkaku/taiHEN) with the game data on an SD2Vita card (`ux0:`), and
@@ -10,8 +11,11 @@ The owner's setup: PC with WSL2, a hacked Vita (HENkaku/taiHEN) with the game da
 and reports results and logs back.
 
 ## Rules (read first)
-- **Assets are not ours.** `input/` and `build/` are git-ignored. Never commit, upload or bundle anything extracted from the
-  pak. Only our own code goes in git. This is for the owner's personal use on their own device.
+- **Assets are not ours.** `input/`, `build/` and `reference/` are git-ignored. Never commit, upload or bundle anything
+  extracted from the pak or the exe (string dumps, text, layouts), nor anything under `reference/` (the owner's video
+  frames). Docs may cite names and counts as evidence, never bulk text. Only our own code goes in git. This is for the
+  owner's personal use on their own device.
+- **No disassembly of the exe** unless the owner asks. Evidence from it so far comes from string dumps only.
 - **Say what is verified.** Distinguish "ran on PC", "ran in the test suite" and "ran on the Vita". Never claim device behaviour
   you have not seen the owner confirm.
 - **Evidence over guessing.** When the original behaviour of a script function or engine call is unclear, read the bytecode
@@ -44,11 +48,15 @@ tests/            vmtest.c (load all scripts + run main chunks against stubs), v
                   logtest.c (app logger);
                   with input/main.pak present, make test reruns restest and vmtest from the pak and diffs the results
 tools/            unpak.py (pak extractor), luac50.py (bytecode parser module), dis.py (disassembler),
+                  pseudo.py (rough pseudo-Lua; `make pseudo` -> build/pseudo), exe_api.py (`make exe-api`),
                   jp2overlay.sh (make overlay: .jp2 -> PNG overlay in build/overlay)
 docs/opcodes.md   bytecode format and full opcode table
 docs/natives.md   library semantics and the evidence for them (0-based dialect)
 docs/resources.md resources.xml, image/mask conventions, what is decoded and what is not
 docs/vita.md      Vita build, test screen, portability checks, vdpm packages
+docs/fonts.md     bitmap font format (SexyApp ImageFont) with evidence
+docs/engine.md    what the C++ engine did: 800x600, main menu not in scripts, engine surface counts
+docs/engine_api.md exe strings vs script calls: API names, Lua entry points, product/version
 docs/gc.md        GC trigger policy and measurements
 scripts/          run_vmtest.sh
 ```
@@ -119,6 +127,13 @@ LuaPlus-style **Lua 5.0** dialect. Summary:
 - **Object methods:** fonts (StringWidth, GetAscent, GetHeight), images (GetCelWidth, GetCelHeight, GetWidth), and the widget
   object behind `mCObj` (CreateLuaWidget, WrapWidget and friends; see `scripts/common/LuaWidget.luc` and `App.luc`).
 - Globals the scripts read: `gApp`, `gCApp`, `gAppWidth`, `gAppHeight`, `gTileWidth`, ... (some are set by scripts, some by C++).
+- **Native resolution is 800x600 (confirmed):** `common.lua` sets `gAppWidth = 800`, `gAppHeight = 600`; full-screen art is
+  800x600 (docs/engine.md).
+- **Full API list from the exe's strings, and the Lua functions the engine calls (boot: `main.LoadRequiredScripts`,
+  `main.LoadInitialResources`; battle: `gBattleEngine:Draw...`): docs/engine_api.md.** Every name the scripts call on
+  engine objects exists in the exe, except dead code (`CreateLuaLabelWidget`) and lowercase `profile.get/set/save`.
+- **The main menu, title screen, options and loading screens are C++ in the exe**, not scripts (docs/engine.md). We
+  rebuild them in C from their images; text and layout come from the exe strings and the owner's reference frames.
 
 ## Roadmap
 1. ~~**VM completion:** the missing natives, then a simple mark-and-sweep GC, with regression tests in `tests/`.~~ Done

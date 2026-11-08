@@ -25,9 +25,9 @@
 - Boot functions the engine called (main.lua): `LoadRequiredScripts()` (returns the script count, the highest book
   number and the resource groups to load), then `LoadInitialResources()` (needs `gCApp:GetImage`, image
   `Create`/`GetGraphics`/`Clear`/`Palletize`, `g:SetColor`/`FillRect`).
-- Reference for the layout: `reference/sheets/` (not in git) holds frames of a recording of the original game. The
-  title/main menu is visible there. Exact positions need the executable or careful matching of the menu images
-  against those frames.
+- Reference for the layout: `reference/sheets/` (not in git) holds frames of a recording of the original game, with
+  the title/main menu visible. The exe's strings give the menu text but no positions (no layout file exists for the
+  main menu, docs/engine_api.md), so positions come from matching the menu images against those frames.
 
 ## Engine surface used by the scripts (counted with tools/pseudo.py, call sites)
 - graphics `g:`: SetColor 269, DrawImage 195, SetColorizeImages 171, SetDrawMode 92, SetFont 86,
