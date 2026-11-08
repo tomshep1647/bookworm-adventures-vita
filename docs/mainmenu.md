@@ -88,3 +88,32 @@ highlighted copy of a building in the background, so matching it against the bac
 - `MM_TOME_OVER`: the book is not in the background; same size as `MM_TOME`, so probably 320,444.
 
 Pixels never seen in a screenshot are guesses. Hit areas use the hover images' alpha, TODO(verify).
+
+## Step 3 result: the menu drawn (src/screens/mainmenu.c, `make menushot`)
+- `build/mainmenu.png`: idle menu, profile "Lex", fresh profile (mini-games, arena and tome locked). Against the
+  native screenshot **89.9% of pixels are within 12 levels** (`build/mainmenu_diff.png`, red = differs).
+  - Lex accounts for the large red area (mmlex.pam is not drawn: no PAM reader yet).
+  - Thin red edges along the buildings and the painted-in "Welcome Back," come from the JPEG 2000 background:
+    OpenJPEG's decode differs slightly at sharp edges from the original decoder. Positions are unaffected.
+  - The name and the link are not red: font, position and colour match.
+  - `make test` checks the match stays at 88% or more (only when the screenshot is present).
+- `build/mainmenu_hover_<button>.png`: each unlocked building with its `_OVER` image at the estimated position. Locked
+  ones show no change.
+- Hit test: the `_OVER` image's alpha (tome, quit, options, hall of fame, mini-games, arena, adventure, front first)
+  and the link's text box. Locked buttons are not hit. Unlock flags come from the profile keys `UnlockedMiniGames`,
+  `UnlockedArena` and `UnlockedBestiary` (exe strings; tome = bestiary is TODO(verify)).
+
+### Native screenshots still needed (800x600, mouse resting, same profile unless noted)
+1. **Hover each unlocked building**: Adventure (library), Hall of Fame (trophies), Options (toolbox), Quit (boot).
+   This shows the `_OVER` position, the tooltip scroll + caption, and Lex's reaction.
+2. **Hover each locked one**: tent (mini-games), colosseum (arena), tome. This shows the locked tooltip text and
+   placement.
+3. **Hover "(Click here to change users)"**: the link's hover colour or underline.
+4. **Mouse button held down** on Adventure: whether a pressed state exists.
+5. **After clicking Quit**: the "really quit" dialog (`MM_REALLY_QUIT_BANNER`/`_WEEPY`).
+6. **After clicking Options**: the options dialog.
+7. **After clicking the link**: the user list dialog.
+8. **The same menu with a longer profile name** (10+ letters): confirms the name's font and centring.
+9. **A profile with mini-games, arena and tome unlocked** (later in the game): idle + hover on those three, plus the
+   film reel if "Clips and Giggles" is unlocked. This places them and checks the unlock keys.
+10. Optional: 3-4 idle frames a second apart, for checking Lex's animation once the PAM reader exists.

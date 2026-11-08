@@ -7,14 +7,15 @@ RESSRC := src/res/fs.c src/res/pak.c src/res/resources.c src/res/image.c src/res
 RESHDR := src/res/fs.h src/res/pak.h src/res/resources.h src/res/image.h src/res/font.h
 GFXSRC := src/gfx/canvas.c
 ENGSRC = src/engine/engine.c $(VMSRC) $(RESSRC) $(GFXSRC)
-ENGINC = -Isrc/engine -Isrc/vm -Isrc/gfx $(RESINC)
+SCRSRC = src/screens/mainmenu.c
+ENGINC = -Isrc/engine -Isrc/vm -Isrc/gfx -Isrc/screens $(RESINC)
 RESINC := -Isrc/res -Ithird_party/stb
 
 # SDL2 is only needed for the PC frontend; everything else builds without it.
 SDL_CFLAGS := $(shell sdl2-config --cflags 2>/dev/null)
 SDL_LIBS   := $(shell sdl2-config --libs 2>/dev/null)
 
-.PHONY: all extract test test-gc clean resview overlay fontsheet pseudo exe-api boot findpos
+.PHONY: all extract test test-gc clean resview overlay fontsheet pseudo exe-api boot findpos menushot
 
 # pseudo-Lua of every script into build/pseudo (reading aid, tools/pseudo.py)
 pseudo:
@@ -24,7 +25,7 @@ pseudo:
 # exe names vs script calls (needs the owner's build/exe_strings_ascii.txt; never commit it)
 exe-api:
 	python3 tools/exe_api.py $(B)/exe_strings_ascii.txt $(B)/pseudo
-all: $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot
+all: $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot
 
 $(B)/vmtest: $(VMSRC) src/vm/lvm.h tests/vmtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -Isrc/vm $(VMSRC) tests/vmtest.c -o $@ -lm
@@ -53,6 +54,12 @@ $(B)/boot: $(ENGSRC) src/engine/engine.h src/vm/lvm.h $(RESHDR) src/gfx/canvas.h
 	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) src/pc/boot.c -o $@ -lm
 boot: $(B)/boot
 	$(B)/boot
+
+# the main menu rendered to PNGs (idle, each hover, diff against the native screenshot)
+$(B)/menushot: $(ENGSRC) $(SCRSRC) src/engine/engine.h src/screens/mainmenu.h src/vm/lvm.h $(RESHDR) src/pc/menushot.c | $(B)
+	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) $(SCRSRC) src/pc/menushot.c -o $@ -lm
+menushot: $(B)/menushot
+	$(B)/menushot
 
 # main-menu element positions in a native screenshot (owner's reference/native/menu.png; never commit it)
 $(B)/findpos: $(RESSRC) $(RESHDR) $(GFXSRC) src/gfx/canvas.h src/pc/findpos.c | $(B)

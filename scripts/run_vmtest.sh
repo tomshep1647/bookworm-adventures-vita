@@ -39,6 +39,14 @@ echo "boot (main.lua, LoadRequiredScripts, GameApp, LoadInitialResources):"
 BOOTDATA=build/extracted; [ -f input/main.pak ] && BOOTDATA=input/main.pak
 if ! ${BOOT:-./build/boot} "$BOOTDATA" > build/boot.out 2>&1; then grep -E "FAIL|MISSING" build/boot.out; tail -1 build/boot.out; exit 1; fi
 grep -E "^(MISSING|boot done)" build/boot.out
+if [ -f reference/native/menu.png ] && [ -f input/main.pak ]; then
+    echo "main menu against the native screenshot (reference/native/menu.png):"
+    ./build/menushot input/main.pak reference/native/menu.png > build/menushot.out || { cat build/menushot.out; exit 1; }
+    grep "within 12" build/menushot.out
+    pct=$(sed -n 's/.*: \([0-9.]*\)% of pixels.*/\1/p' build/menushot.out)
+    # 89.9% with Lex missing (PAM reader) and JPEG 2000 edge differences; a layout regression drops it well below
+    if [ "$(echo "$pct < 88" | bc)" = 1 ]; then echo "FAIL: main menu matches only $pct% of the native screenshot"; exit 1; fi
+fi
 echo "log checks:"
 LOGTMP=build/logtest.tmp; rm -rf "$LOGTMP"
 ${LOGTEST:-./build/logtest} "$LOGTMP" > build/logtest.out || { grep -E '^FAIL' build/logtest.out; tail -1 build/logtest.out; exit 1; }
