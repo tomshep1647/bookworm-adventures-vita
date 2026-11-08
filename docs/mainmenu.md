@@ -189,3 +189,27 @@ Built, and tested on PC (`make test`: 36 checks on the software backend, 15 in t
   cache hits, evictions), the same at exit. The CPU copy of each image stays in RAM too (hit tests need the alpha), so
   texture memory is extra, not a move.
 - **Not done:** no GPU-time measurement (SDL gives none; `frame` includes the vblank wait, so ~16.7 ms means "keeps up").
+
+## Step 7: touch and D-pad input (PC tests pass; **not yet run on the device**)
+Owner report on b7bf3b2: taps only register near the middle of a sprite. Diagnosis from the code and SDL's source (no device data yet):
+- **(a) too strict, yes, the main cause.** `mm_hit` tested the hover image's alpha >= 128 at one pixel: right for a mouse, far too exact for a
+  fingertip. **(c) also true**: the hit area was the alpha shape, not even its bounding box.
+- **(b) mapping, probably fine, to be confirmed by the log.** SDL's Vita backend (`SDL_vitatouch.c`) normalizes the finger with
+  `sceTouchGetPanelInfo` active area to 0..1, and `gfx_sdl.c` multiplies by the renderer output (960x544), then removes the letterbox
+  (x 117, 725 wide) and scales to 800x600: the code path is consistent. `SDL_HINT_TOUCH_MOUSE_EVENTS=0` is set before `SDL_Init`, so no
+  second (mouse) mapping should exist. The new log proves both (below). One real flaw was fixed: a finger in a black bar used to map to (-1,-1)
+  and hit nothing; touch positions are now not clamped (x < 0 or >= 800), so a tap beside the canvas still snaps.
+- **Fix:** touch uses each unlocked item's tight box (alpha >= 128 bounding box; the link's text box). Within `MM_TOUCH_PAD` = 12 game px of
+  it is a hit, else the nearest item within `MM_TOUCH_SNAP` = 40 is taken; an alpha-exact hit always wins; locked items never. The mouse
+  (PC) stays pixel-exact (`mm_hit`). Activation is still "lift on the item that was pressed".
+- **D-pad:** `mm_nav`: nearest unlocked item ahead, forward distance + 3 x sideways offset (an item less than 20 px ahead is level, not
+  ahead); with nothing ahead it wraps to the opposite edge (items within 60 px of it), the one most in line. Fresh profile: Adventure R/U -> link,
+  L/D -> Options; link L/D -> Adventure, R -> Hall of Fame, U -> Options (wrap); Hall of Fame L -> Adventure, R/D -> Quit, U -> link; Options
+  L/R -> Quit, U -> Adventure, D -> link (wrap); Quit L/U -> Hall of Fame, R -> Options (wrap), D -> link (wrap). Focus starts on Adventure
+  (the first press with nothing selected selects it). Left stick (dead zone 48 of 128, stronger axis wins) and key repeat (0.40 s, then 0.12 s) are in `src/vita/padrep.h`.
+- **Touch debug mode, Select:** crosshair at the last mapped finger position (stays after lifting), green = tight box, yellow = touch area
+  (box + 12), white = D-pad focus. Log lines: `touch down|up: raw finger nx,ny -> screen sx,sy -> game gx,gy -> HIT item (box distance d[, snapped])`
+  or `no item (nearest item at d px, snap limit 40)`; moves are logged only in debug mode and when the target changes. After each lift:
+  `SDL mouse events seen while a finger was down so far: n` (must be 0). At start: `front touch panel ...: active area ... display area ...`.
+- Tests: `tests/menuinput.c` (`make test`): letterbox/touch mapping incl. bars, key repeat and stick, a grid and the real item layout
+  (centres, 8/12/30/41 px edge taps, locked tome, mouse pixel-exact vs touch generous, a start-item x direction table, reachability).

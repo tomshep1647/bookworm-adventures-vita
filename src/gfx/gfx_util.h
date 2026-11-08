@@ -22,12 +22,20 @@ static inline int gfxu_to_game(int sx, int sy, int cx, int cy, int cw, int ch, i
     return 1;
 }
 
+/* same mapping without the canvas test: positions outside the canvas come out negative or >= lw/lh (floor division) */
+static inline long gfxu_floordiv(long a, long b) { long q = a / b; return (a % b != 0 && ((a < 0) != (b < 0))) ? q - 1 : q; }
+static inline void gfxu_to_game_free(int sx, int sy, int cx, int cy, int cw, int ch, int lw, int lh, int *gx, int *gy) {
+    if (cw <= 0 || ch <= 0) { *gx = *gy = GFX_TOUCH_NONE; return; }
+    *gx = (int)gfxu_floordiv((long)(sx - cx) * lw, cw);
+    *gy = (int)gfxu_floordiv((long)(sy - cy) * lh, ch);
+}
+
 #define GFXU_QN 64
 typedef struct { GfxEvent q[GFXU_QN]; int head, tail; } GfxuQueue;
 static inline void gfxu_push(GfxuQueue *q, int type, int key, int x, int y, int button) {
     int next = (q->tail + 1) % GFXU_QN;
     if (next == q->head) return;           /* full: drop */
-    GfxEvent e = {type, key, x, y, button};
+    GfxEvent e = {type, key, x, y, button, 0};
     q->q[q->tail] = e; q->tail = next;
 }
 static inline int gfxu_pop(GfxuQueue *q, GfxEvent *ev) {
@@ -35,16 +43,22 @@ static inline int gfxu_pop(GfxuQueue *q, GfxEvent *ev) {
     *ev = q->q[q->head]; q->head = (q->head + 1) % GFXU_QN;
     return ev->type;
 }
-/* touch state machine: first finger only. Feed it down/move/up with the finger's game position. */
+static inline void gfxu_push_touch(GfxuQueue *q, int type, int x, int y) {
+    int next = (q->tail + 1) % GFXU_QN;
+    if (next == q->head) return;
+    GfxEvent e = {type, 0, x, y, 1, 1};
+    q->q[q->tail] = e; q->tail = next;
+}
+/* touch state machine: first finger only. Feed it down/move/up with the finger's (unclamped) game position. */
 typedef struct { int down, lx, ly; } GfxuTouch;
 static inline void gfxu_touch(GfxuQueue *q, GfxuTouch *t, int down, int gx, int gy) {
     if (down) {
         t->lx = gx; t->ly = gy;
-        gfxu_push(q, GFX_EV_MOUSE_MOVE, 0, gx, gy, 0);
-        if (!t->down) gfxu_push(q, GFX_EV_MOUSE_DOWN, 0, gx, gy, 1);
+        gfxu_push_touch(q, GFX_EV_MOUSE_MOVE, gx, gy);
+        if (!t->down) gfxu_push_touch(q, GFX_EV_MOUSE_DOWN, gx, gy);
     } else if (t->down) {
-        gfxu_push(q, GFX_EV_MOUSE_UP, 0, t->lx, t->ly, 1);
-        gfxu_push(q, GFX_EV_MOUSE_MOVE, 0, -1, -1, 0);
+        gfxu_push_touch(q, GFX_EV_MOUSE_UP, t->lx, t->ly);
+        gfxu_push_touch(q, GFX_EV_MOUSE_MOVE, GFX_TOUCH_NONE, GFX_TOUCH_NONE);
     }
     t->down = down;
 }

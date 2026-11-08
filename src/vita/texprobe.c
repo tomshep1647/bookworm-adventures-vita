@@ -47,7 +47,7 @@ int texprobe_run(void) {
     }
     int in_pool = first_fallback >= 0 ? first_fallback - 1 : n;
     log_line("texprobe: RESULT %d x 1 MB textures created in total; %d MB fit in SDL's CDRAM pool (%s); free user %d KB",
-             n, in_pool, first_fallback >= 0 ? "pool full, SDL fell back" : "pool never filled before the cap or a failure");
+             n, in_pool, first_fallback >= 0 ? "pool full, SDL fell back" : "pool never filled before the cap or a failure", free_kb(0));
     for (int i = 0; i < n; i++) SDL_DestroyTexture(tex[i]);
     SDL_DestroyRenderer(ren);
     SDL_DestroyWindow(win);

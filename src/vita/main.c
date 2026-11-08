@@ -15,6 +15,7 @@
  *   Triangle run the VM check (once), Start quit.
  */
 #include <psp2/ctrl.h>
+#include <psp2/touch.h>
 #include <psp2/display.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
@@ -28,6 +29,7 @@
 #include "fs.h"
 #include "gfx.h"
 #include "menuapp.h"
+#include "padrep.h"
 #include "texprobe.h"
 #include "viewer.h"
 
@@ -156,19 +158,37 @@ static void run_vm_check(Viewer *v) {
 
 static double now_s(void) { return (double)sceKernelGetProcessTimeWide() / 1e6; }
 
-/* menu mode: the pad's edges become GFX_KEY_* presses (touch comes from SDL's finger events inside gfx_sdl.c) */
+/* menu mode: D-pad and left stick -> GFX_KEY_* with repeat (padrep.h); Cross/Start on the edge; Select toggles the touch debug mode.
+ * Touch comes from SDL's finger events inside gfx_sdl.c. */
 static void poll_input(void) {
     static unsigned prev;
+    static PadRep rep;
+    static int panel_logged;
     SceCtrlData pad;
     memset(&pad, 0, sizeof pad);
     sceCtrlPeekBufferPositive(0, &pad, 1);
     unsigned pressed = pad.buttons & ~prev;
     prev = pad.buttons;
+    if (!panel_logged) {                 /* once: what the front panel reports (for the touch mapping, see docs/mainmenu.md) */
+        panel_logged = 1;
+        SceTouchPanelInfo pi;
+        memset(&pi, 0, sizeof pi);
+        int r = sceTouchGetPanelInfo(SCE_TOUCH_PORT_FRONT, &pi);
+        log_line("front touch panel (rc 0x%X): active area x %d..%d y %d..%d, display area x %d..%d y %d..%d", (unsigned)r, pi.minAaX, pi.maxAaX,
+                 pi.minAaY, pi.maxAaY, pi.minDispX, pi.maxDispX, pi.minDispY, pi.maxDispY);
+    }
     if (pressed & SCE_CTRL_START) gfx_post_quit();
-    if (pressed & SCE_CTRL_LEFT) gfx_post_key(GFX_KEY_LEFT);
-    if (pressed & SCE_CTRL_RIGHT) gfx_post_key(GFX_KEY_RIGHT);
-    if (pressed & SCE_CTRL_UP) gfx_post_key(GFX_KEY_UP);
-    if (pressed & SCE_CTRL_DOWN) gfx_post_key(GFX_KEY_DOWN);
+    if (pressed & SCE_CTRL_SELECT) menuapp_toggle_debug();
+    unsigned dirs = padrep_stick(pad.lx, pad.ly);
+    if (pad.buttons & SCE_CTRL_LEFT) dirs |= PADREP_LEFT;
+    if (pad.buttons & SCE_CTRL_RIGHT) dirs |= PADREP_RIGHT;
+    if (pad.buttons & SCE_CTRL_UP) dirs |= PADREP_UP;
+    if (pad.buttons & SCE_CTRL_DOWN) dirs |= PADREP_DOWN;
+    unsigned fire = padrep_update(&rep, dirs, now_s());
+    if (fire & PADREP_LEFT) gfx_post_key(GFX_KEY_LEFT);
+    if (fire & PADREP_RIGHT) gfx_post_key(GFX_KEY_RIGHT);
+    if (fire & PADREP_UP) gfx_post_key(GFX_KEY_UP);
+    if (fire & PADREP_DOWN) gfx_post_key(GFX_KEY_DOWN);
     if (pressed & SCE_CTRL_CROSS) gfx_post_key(GFX_KEY_ENTER);
 }
 
@@ -196,7 +216,7 @@ int main(void) {
     log_start(DATA_ROOT "/log.txt", "bookworm-vita test build " BUILD_ID " (title " TITLE_ID ")");
     log_line("log: %s", log_status());
 
-    sceCtrlSetSamplingMode(SCE_CTRL_MODE_DIGITAL);
+    sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);   /* analog: the left stick is used in the menu */
     SceCtrlData first;
     memset(&first, 0, sizeof first);
     sceCtrlPeekBufferPositive(0, &first, 1);

@@ -30,7 +30,40 @@ static void activate(int b) {
     if (b == MM_QUIT) g_quit = 1;   /* TODO(verify): the original asked "really quit?" first (MM_REALLY_QUIT_*, not built) */
 }
 
+static int g_debug, g_have_touch, g_tx, g_ty;
+void menuapp_toggle_debug(void) { g_debug = !g_debug; log_line("touch debug mode %s", g_debug ? "ON (crosshair + hit boxes)" : "off"); }
+int menuapp_debug_on(void) { return g_debug; }
+
+/* one log line per finger event (moves only in debug mode, and only when the target changes) */
+static int g_last_target = -2;
+static void log_touch(const MainMenu *m, const GfxEvent *ev) {
+    const char *what = ev->type == GFX_EV_MOUSE_DOWN ? "down" : ev->type == GFX_EV_MOUSE_UP ? "up" : "move";
+    GfxTouchInfo ti;
+    gfx_touch_info(&ti);
+    int near_item, dist;
+    int t = mm_touch_target(m, ev->x, ev->y, &near_item, &dist);
+    if (ev->type == GFX_EV_MOUSE_MOVE && (!g_debug || t == g_last_target)) return;
+    g_last_target = t;
+    if (ev->x == GFX_TOUCH_NONE) return;
+    char res[96];
+    if (t >= 0) snprintf(res, sizeof res, "HIT %s (box distance %d%s)", mm_name(t), dist, dist > MM_TOUCH_PAD ? ", snapped" : "");
+    else snprintf(res, sizeof res, "no item (nearest %s at %d px, snap limit %d)", mm_name(near_item), dist, MM_TOUCH_SNAP);
+    log_line("touch %s: raw finger %.4f,%.4f -> screen %d,%d -> game %d,%d -> %s", what, (double)ti.nx, (double)ti.ny, ti.sx, ti.sy, ev->x, ev->y, res);
+    if (ev->type == GFX_EV_MOUSE_UP)
+        log_line("touch: SDL mouse events seen while a finger was down so far: %lu (0 = no second mapping)", ti.mouse_while_down);
+}
+
 static int handle(MainMenu *m, const GfxEvent *ev) {
+    if (ev->touch) {
+        if (ev->x != GFX_TOUCH_NONE) { g_have_touch = 1; g_tx = ev->x; g_ty = ev->y; }   /* the crosshair stays at the last position after a lift */
+        log_touch(m, ev);
+        switch (ev->type) {
+        case GFX_EV_MOUSE_MOVE: return mm_touch_move(m, ev->x, ev->y);
+        case GFX_EV_MOUSE_DOWN: return mm_touch_down(m, ev->x, ev->y);
+        case GFX_EV_MOUSE_UP: return mm_touch_up(m, ev->x, ev->y);
+        default: return -1;
+        }
+    }
     switch (ev->type) {
     case GFX_EV_QUIT: g_quit = 1; return -1;
     case GFX_EV_MOUSE_MOVE: return mm_mouse_move(m, ev->x, ev->y);
@@ -101,6 +134,8 @@ int menuapp_run(const MenuAppCfg *cfg) {
     MainMenu m;
     mm_init(&m, "Lex");                /* TODO: the real profile (users/NAME.dat) and its name */
     mm_read_profile(&m);
+    m.focus = mm_default_focus(&m);    /* D-pad starts on Adventure; the first touch or mouse move clears it */
+    log_line("first focus: %s", mm_name(m.focus));
     if (gfx_init("Bookworm Adventures (rebuild)", W, H, 960, 544) != 0) { log_line("gfx_init failed"); return -1; }
     log_line("gfx: %s", gfx_describe());
     static GfxPainter gp;
@@ -127,6 +162,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
         gfx_painter_frame(&gp);
         gfx_clear(0, 0, 0);
         mm_paint(&m, &gp.base);
+        if (g_debug) mm_debug_paint(&m, &gp.base, g_have_touch, g_tx, g_ty);
         double b = cfg->now();
         gfx_end_canvas();                                     /* bilinear canvas -> screen, letterboxed */
         gfx_draw_screen(lab, 4, 4);                           /* build ID in the left bar */

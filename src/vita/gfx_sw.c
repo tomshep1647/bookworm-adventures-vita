@@ -161,6 +161,8 @@ void gfx_draw_quad(GfxTexture *t, const GfxQuad *q) {
 /* ---- input ---- */
 static GfxuQueue g_q;
 static GfxuTouch g_touch;
+static GfxTouchInfo g_tinfo;
+void gfx_touch_info(GfxTouchInfo *out) { *out = g_tinfo; out->down = g_touch.down; }
 int gfx_poll(GfxEvent *ev) { return gfxu_pop(&g_q, ev); }
 void gfx_post_key(int key) { gfxu_push(&g_q, GFX_EV_KEY, key, 0, 0, 0); }
 void gfx_post_quit(void) { gfxu_push(&g_q, GFX_EV_QUIT, 0, 0, 0, 0); }
@@ -171,7 +173,9 @@ void gfxsw_touch(int down, int px, int py) {
     if (down) {
         int sx = (int)((long)(px - g_tminx) * g_ow / (g_tmaxx - g_tminx + 1));
         int sy = (int)((long)(py - g_tminy) * g_oh / (g_tmaxy - g_tminy + 1));
-        gfxsw_to_game(sx, sy, &gx, &gy);
+        gfxu_to_game_free(sx, sy, g_cx, g_cy, g_cw, g_ch, g_lw, g_lh, &gx, &gy);
+        g_tinfo.nx = (float)(px - g_tminx) / (float)(g_tmaxx - g_tminx + 1); g_tinfo.ny = (float)(py - g_tminy) / (float)(g_tmaxy - g_tminy + 1);
+        g_tinfo.sx = sx; g_tinfo.sy = sy; g_tinfo.gx = gx; g_tinfo.gy = gy;
     }
     gfxu_touch(&g_q, &g_touch, down, gx, gy);
 }

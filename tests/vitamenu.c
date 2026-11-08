@@ -63,12 +63,12 @@ static void part1(void) {
     check(n == 1 && ev[0].type == GFX_EV_MOUSE_MOVE && ev[0].x > 230, "finger moves = one move");
     gfxsw_touch(0, 0, 0);
     n = drain(ev, 16);
-    check(n == 2 && ev[0].type == GFX_EV_MOUSE_UP && ev[0].x > 230 && ev[1].type == GFX_EV_MOUSE_MOVE && ev[1].x == -1, "lift = up at the last position, then move off");
+    check(n == 2 && ev[0].type == GFX_EV_MOUSE_UP && ev[0].x > 230 && ev[1].type == GFX_EV_MOUSE_MOVE && ev[1].x == GFX_TOUCH_NONE, "lift = up at the last position, then move off");
     gfxsw_touch(0, 0, 0);
     check(drain(ev, 16) == 0, "no finger, no events");
     gfxsw_touch(1, 100, 500);   /* panel x 100 = screen x 50, in the left bar */
     n = drain(ev, 16);
-    check(n == 2 && ev[0].x == -1 && ev[0].y == -1, "a touch in the bar is sent as -1,-1");
+    check(n == 2 && ev[0].x < 0 && ev[0].touch, "a touch in the left bar is sent with a negative x (not clamped; the menu snaps from there)");
     gfxsw_touch(0, 0, 0); drain(ev, 16);
     gfx_shutdown();
 }
@@ -197,9 +197,9 @@ int main(int argc, char **argv) {
     int rc = menuapp_run(&cfg);
     check(rc == 0, "menuapp_run returned 0");
     check(g_frame == 330, "quit came from the Start event at frame 330");
-    check(count_lines("build/vitamenu.log", "activated adventure") == 1, "tap on the library activated adventure once");
+    check(count_lines("build/vitamenu.log", "activated adventure") == 2, "tap on the library activated adventure, and D-pad Right from nothing + Cross activated it again (first press selects the default item)");
     check(count_lines("build/vitamenu.log", "activated quit") == 0, "finger on the boot lifted elsewhere did not quit");
-    check(count_lines("build/vitamenu.log", "activated options") == 1, "D-pad Right from nothing, Cross: Options (as on PC)");
+    check(count_lines("build/vitamenu.log", "activated options") == 0, "D-pad Right from nothing no longer lands on Options (spatial navigation starts on Adventure)");
     check(count_lines("build/vitamenu.log", "activated ") == 2, "nothing else activated");
     check(count_lines("build/vitamenu.log", "JPEG 2000 not supported") == 0, "all menu images loaded (overlay)");
     check(count_lines("build/vitamenu.log", "STUBBED") == 1, "sexy.LoadPAMFile stub logged once");

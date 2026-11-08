@@ -30,10 +30,35 @@ void mm_draw(const MainMenu *m, Canvas *c);      /* = mm_paint with the software
 int mm_hit(const MainMenu *m, int x, int y);
 const char *mm_name(int button);
 
+/* Hit areas. Mouse (PC): pixel-exact, the hover image's alpha (mm_hit). Touch (Vita): a fingertip is ~10 mm, so each unlocked item's
+ * tight bounding box (alpha >= 128 of its hover image; the link's text box) counts as hit within MM_TOUCH_PAD game pixels of it, and when nothing is hit
+ * the nearest item within MM_TOUCH_SNAP is taken. */
+#define MM_TOUCH_PAD 12
+#define MM_TOUCH_SNAP 40
+/* the item's tight box (x, y, w, h in game pixels); 0 if it has none (image missing) */
+int mm_item_rect(int item, int *x, int *y, int *w, int *h);
+/* the item a touch at (x, y) selects, -1 if none; nearest and dist (pointers, may be NULL) = the nearest unlocked item and the distance in game
+ * pixels from the point to its box (0 inside it), reported even when it is too far. Locked items are never selected. */
+int mm_touch_target(const MainMenu *m, int x, int y, int *nearest, int *dist);
+/* touch events: finger down/move set hover to the target (x == GFX_TOUCH_NONE: finger gone), lifting on the same item activates it */
+int mm_touch_move(MainMenu *m, int x, int y);
+int mm_touch_down(MainMenu *m, int x, int y);
+int mm_touch_up(MainMenu *m, int x, int y);
+/* spatial D-pad navigation: from item `from` (-1 = none yet), direction MMK_LEFT/RIGHT/UP/DOWN -> the next unlocked item, never -1 while
+ * any item is unlocked. mm_nav_pick is the pure core (centres cx/cy, ok[] = selectable) for tests. */
+int mm_nav(const MainMenu *m, int from, int dir);
+int mm_nav_pick(const int *cx, const int *cy, const int *ok, int n, int from, int dir);
+/* the item the D-pad starts on: Adventure, else the first unlocked */
+int mm_default_focus(const MainMenu *m);
+/* debug overlay (touch debug mode): every unlocked item's tight box (green) and touch area (yellow), the focus box (white), and a crosshair at
+ * (tx, ty) when have is non-zero */
+void mm_debug_paint(const MainMenu *m, Painter *p, int have, int tx, int ty);
+
 /* Input. Each returns the button activated by this event, or -1.
  * Mouse: activation on release over the button that was pressed (TODO(verify): SexyApp buttons fire on release).
  * Keys (our addition for the Vita pad; the PC original was driven by the mouse, TODO(verify) whether it had keys):
- * Left/Right/Up/Down/Tab move the selection over the unlocked buttons in screen order, Enter activates it. */
+ * Left/Right/Up/Down move the selection spatially (mm_nav: the nearest unlocked item in that direction, perpendicular offset weighted),
+ * Tab steps in screen order, Enter activates it. */
 enum { MMK_LEFT, MMK_RIGHT, MMK_UP, MMK_DOWN, MMK_NEXT, MMK_ACTIVATE };
 int mm_mouse_move(MainMenu *m, int x, int y);
 int mm_mouse_down(MainMenu *m, int x, int y);

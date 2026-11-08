@@ -19,6 +19,8 @@ static int g_lw, g_lh;
 static int g_on_canvas;                /* 1 while draws go to the canvas */
 static GfxuQueue g_q;
 static GfxuTouch g_touch;
+static GfxTouchInfo g_tinfo;
+void gfx_touch_info(GfxTouchInfo *out) { *out = g_tinfo; out->down = g_touch.down; }
 static char g_desc[300];
 
 static void out_size(int *w, int *h) { SDL_GetRendererOutputSize(g_ren, w, h); }
@@ -161,8 +163,9 @@ int gfx_poll(GfxEvent *ev) {
         int gx, gy;
         switch (e.type) {
         case SDL_QUIT: gfx_post_quit(); break;
-        case SDL_MOUSEMOTION: to_game((float)e.motion.x, (float)e.motion.y, &gx, &gy); gfxu_push(&g_q, GFX_EV_MOUSE_MOVE, 0, gx, gy, 0); break;
+        case SDL_MOUSEMOTION: if (g_touch.down) g_tinfo.mouse_while_down++; to_game((float)e.motion.x, (float)e.motion.y, &gx, &gy); gfxu_push(&g_q, GFX_EV_MOUSE_MOVE, 0, gx, gy, 0); break;
         case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP:
+            if (g_touch.down) g_tinfo.mouse_while_down++;
             to_game((float)e.button.x, (float)e.button.y, &gx, &gy);
             gfxu_push(&g_q, e.type == SDL_MOUSEBUTTONDOWN ? GFX_EV_MOUSE_DOWN : GFX_EV_MOUSE_UP, 0, gx, gy,
                       e.button.button == SDL_BUTTON_LEFT ? 1 : e.button.button == SDL_BUTTON_MIDDLE ? 2 : 3);
@@ -172,8 +175,12 @@ int gfx_poll(GfxEvent *ev) {
             static SDL_FingerID cur; static int have;
             if (e.type == SDL_FINGERDOWN && !have) { cur = e.tfinger.fingerId; have = 1; }
             if (!have || e.tfinger.fingerId != cur) break;
-            int ow, oh; out_size(&ow, &oh);
-            to_game(e.tfinger.x * (float)ow, e.tfinger.y * (float)oh, &gx, &gy);
+            int ow, oh, lx, ly, lw, lh; out_size(&ow, &oh);
+            gfxu_letterbox(ow, oh, g_lw, g_lh, &lx, &ly, &lw, &lh);
+            g_tinfo.nx = e.tfinger.x; g_tinfo.ny = e.tfinger.y;
+            g_tinfo.sx = (int)(e.tfinger.x * (float)ow); g_tinfo.sy = (int)(e.tfinger.y * (float)oh);
+            gfxu_to_game_free(g_tinfo.sx, g_tinfo.sy, lx, ly, lw, lh, g_lw, g_lh, &gx, &gy);
+            g_tinfo.gx = gx; g_tinfo.gy = gy;
             gfxu_touch(&g_q, &g_touch, e.type != SDL_FINGERUP, gx, gy);
             if (e.type == SDL_FINGERUP) have = 0;
             break; }

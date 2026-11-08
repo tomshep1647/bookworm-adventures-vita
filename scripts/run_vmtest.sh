@@ -55,6 +55,9 @@ fi
 echo "Vita menu mode on PC (touch mapping, scripted menu loop on the software gfx backend):"
 ./build/vitamenu $([ -f input/main.pak ] && echo input/main.pak || echo none) > build/vitamenu.out 2>&1 || { grep FAIL build/vitamenu.out; tail -2 build/vitamenu.out; exit 1; }
 tail -1 build/vitamenu.out
+echo "menu input checks (mapping, touch snapping, D-pad navigation, key repeat):"
+./build/menuinput $([ -f input/main.pak ] && echo input/main.pak || echo none) > build/menuinput.out 2>&1 || { grep FAIL build/menuinput.out; tail -2 build/menuinput.out; exit 1; }
+tail -1 build/menuinput.out
 echo "PAM header checks:"
 python3 tests/pamtest.py | tail -1 || exit 1
 python3 tests/pamrender_test.py > build/pamrender.out || { cat build/pamrender.out; exit 1; }

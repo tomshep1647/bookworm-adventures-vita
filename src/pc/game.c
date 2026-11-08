@@ -36,9 +36,9 @@ static void activate(MainMenu *m, int b) {
 static int handle(MainMenu *m, const GfxEvent *ev) {
     switch (ev->type) {
     case GFX_EV_QUIT: g_quit = 1; return -1;
-    case GFX_EV_MOUSE_MOVE: return mm_mouse_move(m, ev->x, ev->y);
-    case GFX_EV_MOUSE_DOWN: return ev->button == 1 ? mm_mouse_down(m, ev->x, ev->y) : -1;
-    case GFX_EV_MOUSE_UP: return ev->button == 1 ? mm_mouse_up(m, ev->x, ev->y) : -1;
+    case GFX_EV_MOUSE_MOVE: return ev->touch ? mm_touch_move(m, ev->x, ev->y) : mm_mouse_move(m, ev->x, ev->y);   /* mouse: pixel-exact; finger: generous */
+    case GFX_EV_MOUSE_DOWN: return ev->touch ? mm_touch_down(m, ev->x, ev->y) : ev->button == 1 ? mm_mouse_down(m, ev->x, ev->y) : -1;
+    case GFX_EV_MOUSE_UP: return ev->touch ? mm_touch_up(m, ev->x, ev->y) : ev->button == 1 ? mm_mouse_up(m, ev->x, ev->y) : -1;
     case GFX_EV_KEY:
         switch (ev->key) {
         case GFX_KEY_ESCAPE: g_quit = 1; return -1;
@@ -99,9 +99,9 @@ static int selftest(MainMenu *m, Canvas *c, GfxTexture *screen) {
     check(m->focus >= 0 && m->hover == -1, "a key moves the selection and clears the mouse hover");
     m->focus = -1;
     push_key(SDLK_RIGHT); push_key(SDLK_RIGHT); drain(m, &act);
-    check(m->focus == MM_ADVENTURE, "Right, Right from nothing: Options then Adventure (locked tent skipped)");
+    check(m->focus == MM_CHANGE_USER, "Right, Right from nothing: the first selects Adventure, the second moves spatially to the link");
     push_key(SDLK_RETURN); drain(m, &act);
-    check(act == MM_ADVENTURE, "Enter activates the selection");
+    check(act == MM_CHANGE_USER, "Enter activates the selection");
     /* touch: the window is 800x600 here, so normalized (230/800, 300/600) is the library */
     act = -1;
     push_finger(SDL_FINGERDOWN, 230.f / 800, 300.f / 600); drain(m, &act);

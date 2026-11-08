@@ -25,7 +25,7 @@ pseudo:
 # exe names vs script calls (needs the owner's build/exe_strings_ascii.txt; never commit it)
 exe-api:
 	python3 tools/exe_api.py $(B)/exe_strings_ascii.txt $(B)/pseudo
-all: $(B)/vitamenu $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot $(if $(SDL_LIBS),$(B)/game)
+all: $(B)/vitamenu $(B)/menuinput $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot $(if $(SDL_LIBS),$(B)/game)
 
 $(B)/vmtest: $(VMSRC) src/vm/lvm.h tests/vmtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -Isrc/vm $(VMSRC) tests/vmtest.c -o $@ -lm
@@ -74,6 +74,10 @@ $(B)/findpos: $(RESSRC) $(RESHDR) $(GFXSRC) src/gfx/canvas.h src/pc/findpos.c | 
 findpos: $(B)/findpos
 	$(B)/findpos reference/native/menu.png input/main.pak $(B)/findpos_menu.png IMAGE_MM_LOGO IMAGE_MM_TOME \
 	  'IMAGE_MM_LOCKED_LEFT*3' 'IMAGE_MM_LOCKED_RIGHT*3'
+
+# menu input rules on PC (mapping, touch snapping, D-pad navigation, key repeat): tests/menuinput.c
+$(B)/menuinput: $(ENGSRC) $(SCRSRC) src/vita/gfx_sw.c src/vita/applog.c tests/menuinput.c $(wildcard src/vita/*.h src/gfx/*.h src/screens/*.h src/engine/*.h) | $(B)
+	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) -Isrc/vita $(ENGSRC) $(SCRSRC) src/vita/gfx_sw.c src/vita/applog.c tests/menuinput.c -o $@ -lm
 
 # the Vita menu mode on PC: touch mapping checks, then the real menu loop on the software backend (tests/vitamenu.c)
 $(B)/vitamenu: $(ENGSRC) $(SCRSRC) src/gfx/painter_gfx.c src/vita/gfx_sw.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/applog.c tests/vitamenu.c $(wildcard src/vita/*.h src/gfx/*.h src/screens/*.h src/engine/*.h) | $(B)

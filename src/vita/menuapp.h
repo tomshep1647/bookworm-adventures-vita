@@ -18,4 +18,9 @@ typedef struct {
 /* returns 0 after a normal exit (quit), -1 if start-up failed */
 int menuapp_run(const MenuAppCfg *cfg);
 
+/* touch debug mode (Select on the Vita): crosshair at the mapped finger, every item's hit boxes, and a log line per touch event with the raw finger
+ * value, the screen pixel, the game pixel and the item hit or nearest. Safe to call before or during menuapp_run. */
+void menuapp_toggle_debug(void);
+int menuapp_debug_on(void);
+
 #endif

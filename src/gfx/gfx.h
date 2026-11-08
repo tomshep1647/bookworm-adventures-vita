@@ -54,12 +54,20 @@ void gfx_present(void);
 
 /* input: returns the next pending event, GFX_EV_NONE when the queue is empty. Mouse positions are in game pixels,
  * already corrected for window scaling and letterboxing; a position outside the canvas is (-1,-1) and hits nothing.
- * Touch (the Vita's front panel, SDL finger events) is translated to the same mouse events: finger down = move + down,
+ * Touch (the Vita's front panel, SDL finger events) is translated to mouse events with touch = 1 (see GfxEvent): finger down = move + down,
  * moving = move, lifting = up at the last position and then a move to (-1,-1). Only the first finger counts. */
 enum { GFX_EV_NONE, GFX_EV_QUIT, GFX_EV_KEY, GFX_EV_MOUSE_MOVE, GFX_EV_MOUSE_DOWN, GFX_EV_MOUSE_UP };
 enum { GFX_KEY_OTHER, GFX_KEY_LEFT, GFX_KEY_RIGHT, GFX_KEY_UP, GFX_KEY_DOWN, GFX_KEY_ESCAPE, GFX_KEY_SPACE,
        GFX_KEY_ENTER, GFX_KEY_TAB };
-typedef struct { int type, key, x, y, button; } GfxEvent;   /* button: 1 left, 2 middle, 3 right */
+typedef struct { int type, key, x, y, button, touch; } GfxEvent;   /* button: 1 left, 2 middle, 3 right.
+ * touch = 1 for events made from a finger: x,y are game pixels NOT clamped to the canvas (a finger in a letterbox bar maps to
+ * x < 0 or x >= 800, so the menu can snap to an item next to the bar); the move after a lift has x = y = GFX_TOUCH_NONE. */
+#define GFX_TOUCH_NONE (-32768)
+/* the last finger event, for the touch debug mode: raw SDL value (0..1 over the panel's active area), the screen pixel we
+ * derived from it, the game pixel, and how many SDL mouse events arrived while a finger was down (should be 0: a second
+ * mapping would show up here) */
+typedef struct { float nx, ny; int sx, sy, gx, gy; unsigned long mouse_while_down; int down; } GfxTouchInfo;
+void gfx_touch_info(GfxTouchInfo *out);
 int gfx_poll(GfxEvent *ev);
 /* events from outside the backend (the Vita pad is read with sceCtrl by the app) */
 void gfx_post_key(int gfx_key);
