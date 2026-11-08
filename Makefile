@@ -14,7 +14,7 @@ RESINC := -Isrc/res -Ithird_party/stb
 SDL_CFLAGS := $(shell sdl2-config --cflags 2>/dev/null)
 SDL_LIBS   := $(shell sdl2-config --libs 2>/dev/null)
 
-.PHONY: all extract test test-gc clean resview overlay fontsheet pseudo exe-api boot
+.PHONY: all extract test test-gc clean resview overlay fontsheet pseudo exe-api boot findpos
 
 # pseudo-Lua of every script into build/pseudo (reading aid, tools/pseudo.py)
 pseudo:
@@ -53,6 +53,13 @@ $(B)/boot: $(ENGSRC) src/engine/engine.h src/vm/lvm.h $(RESHDR) src/gfx/canvas.h
 	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) src/pc/boot.c -o $@ -lm
 boot: $(B)/boot
 	$(B)/boot
+
+# main-menu element positions in a native screenshot (owner's reference/native/menu.png; never commit it)
+$(B)/findpos: $(RESSRC) $(RESHDR) $(GFXSRC) src/gfx/canvas.h src/pc/findpos.c | $(B)
+	$(CC) $(CFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) -Isrc/gfx $(RESSRC) $(GFXSRC) src/pc/findpos.c -o $@ -lm
+findpos: $(B)/findpos
+	$(B)/findpos reference/native/menu.png input/main.pak $(B)/findpos_menu.png IMAGE_MM_LOGO IMAGE_MM_TOME \
+	  'IMAGE_MM_LOCKED_LEFT*3' 'IMAGE_MM_LOCKED_RIGHT*3'
 
 # the Vita app's line logger, PC backend
 $(B)/logtest: src/vita/applog.c src/vita/applog.h tests/logtest.c | $(B)

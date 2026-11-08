@@ -7,6 +7,7 @@
  */
 #ifndef IMAGE_H
 #define IMAGE_H
+#include <stddef.h>
 
 typedef struct {
     int w, h;
@@ -17,6 +18,8 @@ typedef struct {
  * returns -1 and writes a message to err. warn (may be NULL) receives a non-fatal note, e.g. an ignored mask. */
 int img_load(Image *img, const char *rel, char *err, int errsz, char *warn, int warnsz);
 void img_free(Image *img);
+/* decode a JPG/PNG/GIF held in memory (no mask handling). 0 or -1 with err. */
+int img_decode_memory(Image *img, const unsigned char *buf, size_t len, char *err, int errsz);
 
 /* Details of the last img_load call. Times need img_clock (a host clock in seconds; NULL = not measured).
  * read_ms: fetching the files (pak/overlay/loose, including probes for names that do not exist);

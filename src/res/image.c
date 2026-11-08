@@ -134,6 +134,15 @@ int img_load(Image *img, const char *rel, char *err, int errsz, char *warn, int 
     return 0;
 }
 
+int img_decode_memory(Image *img, const unsigned char *buf, size_t len, char *err, int errsz) {
+    int w, h, comp;
+    memset(img, 0, sizeof *img);
+    unsigned char *px = stbi_load_from_memory(buf, (int)len, &w, &h, &comp, 4);
+    if (!px) { snprintf(err, (size_t)errsz, "decode failed (%s)", stbi_failure_reason()); return -1; }
+    img->w = w; img->h = h; img->rgba = px;
+    return 0;
+}
+
 void img_free(Image *img) {
     if (img->rgba) stbi_image_free(img->rgba);
     img->rgba = NULL; img->w = img->h = 0;

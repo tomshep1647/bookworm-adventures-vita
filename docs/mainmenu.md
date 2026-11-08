@@ -55,3 +55,36 @@ so the evidence is:
    path); anything not yet supported is logged, not faked.
 5. The Vita app stays unchanged until the menu works on PC; then the same canvas goes to the Vita screen (scaled
    800x600 -> 725x544).
+
+## Step 2 result: positions (ground truth `reference/native/menu.png`, 800x600, idle menu, profile "Lex")
+Method (`make findpos`, src/pc/findpos.c):
+- Each image is composited over `IMAGE_MM_BG` (plus the images already placed) at every position and compared with
+  the screenshot.
+- "within 12" is the share of the image's visible pixels within 12 levels of the screenshot.
+- An image that matches nearly as well somewhere else is reported AMBIGUOUS and not used.
+
+| element | image | x, y | match | notes |
+|---|---|---|---|---|
+| background | `IMAGE_MM_BG` | 0, 0 | 71% of the screen | **includes the speech bubble, its tail, "Welcome Back," and the ornaments**: painted into the art, not drawn |
+| logo | `IMAGE_MM_LOGO` 623x189 | 88, -1 | 100%, mean error 1.8 | y = -1 is what matches best |
+| tome (locked) | `IMAGE_MM_TOME` 185x156 | 320, 444 | 59% | covered by the padlock and Lex's body |
+| padlock on the tome | `IMAGE_MM_LOCKED_LEFT` 83x72 | 380, 520 | 100% | |
+| padlock on the tent (mini-games) | `IMAGE_MM_LOCKED_LEFT` | 90, 379 | 98% | |
+| padlock on the colosseum (arena) | `IMAGE_MM_LOCKED_RIGHT` 84x72 | 503, 277 | 96% | |
+| profile name "Lex" | `FONT_SMALL` (Humanst521BT10), colour (107,39,2) | pen 386, baseline 192 | ink overlap 0.95 | `FONT_MEDIUM` fits 0.88; centring rule unknown (one sample) |
+| "(Click here to change users)" | `FONT_MEDIUM` (Humanst521BT11), colour (200,2,2) | pen 313, baseline 212 | ink width 176 = StringWidth 176 | centred on x 401 (bubble 286..516); 1 px underline at y 215 over the full width |
+| Lex | `images/pam/mmlex.pam` (labels idle, welcome, adventure, arena, ...) | - | - | needs the PAM reader; not drawn yet |
+
+Not in this state, so no position yet:
+- The `MM_*` caption images (ADVENTURE, ARENA, MINIGAMES, HIGHSCORES, OPTIONS, QUITGAME, 16-27 px tall) and
+  `MM_SCROLL`/`MM_SCROLLBACK`: the tooltip scroll, shown on hover.
+- `MM_TOME_TEXT`, `MM_FILM_REEL*` (Clips and Giggles, unlocked later), `MM_ADV_COMPLETE`, `MM_EXP_PACK_AVAILABLE`,
+  `MM_REALLY_QUIT_*` (quit dialog), `TS_*` (title screen).
+
+**Hover images, estimated against the background, TODO(verify) with hover screenshots.** Each `_OVER` image is a
+highlighted copy of a building in the background, so matching it against the background gives its likely position:
+- `MM_ADVENTURE_OVER` 133,228 (46%); `MM_ARENA_OVER` 484,228 (54%); `MM_MINI_OVER` 45,313 (48%);
+- `MM_OPTIONS_OVER` 26,477 (43%); `MM_QUIT_OVER` 628,478 (57%); `MM_HS_OVER` 581,356 (28%, weakest);
+- `MM_TOME_OVER`: the book is not in the background; same size as `MM_TOME`, so probably 320,444.
+
+Pixels never seen in a screenshot are guesses. Hit areas use the hover images' alpha, TODO(verify).
