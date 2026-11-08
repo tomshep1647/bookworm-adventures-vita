@@ -52,8 +52,7 @@ Order, inferred from the exe strings (`scripts\main.lua`, `main.LoadRequiredScri
 
 Status:
 - All four steps run: 0 failed steps.
-- The only native reached that we lack is `sexy.LoadPAMFile` (PAM animations, no reader yet). It returns nil, and the
-  scripts do not check the result at boot. Since the Vita menu step it is a deliberate logged stub (`sexy.LoadPAMFile`).
+- No native we lack is reached at boot. `sexy.LoadPAMFile` and the other PopAnim natives are real since PAM step 2 (docs/pam_natives.md).
 - Two script-level findings, both resolved by the engine rather than patched:
   - the case-insensitive global reads (`setprot` 'i', docs/natives.md);
   - `main.LoadResources`, named in the exe, which no script defines. The engine must have checked before calling it;

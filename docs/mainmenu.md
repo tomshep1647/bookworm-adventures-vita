@@ -153,7 +153,7 @@ Built and tested on PC (`build/vitamenu`, in `make test`); **not yet run on the 
   `gy = sy * 600 / 544`. A touch in a bar becomes (-1,-1) (hits nothing). Finger down = hover + press; lifting over the
   same button activates (as the mouse does); after lifting the hover is cleared. Only the first finger is used.
 - **Pad:** D-pad = Left/Right/Up/Down selection (unlocked items only), Cross = activate, Start = quit. No auto-repeat.
-- **Stubs:** `sexy.LoadPAMFile` returns nil and logs `stub native sexy:LoadPAMFile (STUBBED ...)` once; Quit activation exits.
+- **Stubs:** none for PAM any more (`sexy.LoadPAMFile` is real, docs/pam_natives.md); Quit activation exits.
 - **Log lines:** boot summary, `after boot` / `after 300 frames` / `at exit` GC (collections, total and longest pause, heap) and
   memory lines, and one `menu frames 1..300:` line with work and frame time average/worst. "work" = input + menu draw +
   scaling + text; "frame" includes the vblank wait, so it will read ~16.7 ms if work fits. Every frame redraws the whole menu

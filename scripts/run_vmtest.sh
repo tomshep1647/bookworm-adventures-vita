@@ -63,6 +63,8 @@ python3 tests/pamtest.py | tail -1 || exit 1
 ./build/pamtest_c | tail -1 || exit 1
 ${PAMNATIVE:-./build/pamnative} $([ -f input/main.pak ] && echo input/main.pak || echo none) > build/pamnative.out 2>&1 || { grep FAIL build/pamnative.out | head; tail -3 build/pamnative.out; exit 1; }
 tail -2 build/pamnative.out
+${PAMSCRIPTS:-./build/pamscripts} $([ -f input/main.pak ] && echo input/main.pak || echo none) > build/pamscripts.out 2>&1 || { grep FAIL build/pamscripts.out | head; tail -3 build/pamscripts.out; exit 1; }
+tail -1 build/pamscripts.out
 python3 tests/pamplayer_test.py > build/pamplayer.out || { grep -E 'FAIL' build/pamplayer.out; exit 1; }
 grep -E 'mmlex.pam +frame +(0|72):|all checks|skipped' build/pamplayer.out
 python3 tests/pamrender_test.py > build/pamrender.out || { cat build/pamrender.out; exit 1; }

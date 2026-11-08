@@ -26,7 +26,7 @@ pseudo:
 # exe names vs script calls (needs the owner's build/exe_strings_ascii.txt; never commit it)
 exe-api:
 	python3 tools/exe_api.py $(B)/exe_strings_ascii.txt $(B)/pseudo
-all: $(B)/pamnative $(B)/pamtest_c $(B)/pamdump $(B)/vitamenu $(B)/menuinput $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot $(if $(SDL_LIBS),$(B)/game)
+all: $(B)/pamscripts $(B)/pamnative $(B)/pamtest_c $(B)/pamdump $(B)/vitamenu $(B)/menuinput $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot $(if $(SDL_LIBS),$(B)/game)
 
 $(B)/vmtest: $(VMSRC) src/vm/lvm.h tests/vmtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -Isrc/vm $(VMSRC) tests/vmtest.c -o $@ -lm
@@ -50,6 +50,9 @@ $(B)/pamdump: $(PAMDEPS) src/pc/pamdump.c | $(B)
 
 $(B)/pamnative: $(ENGSRC) src/engine/engine.h $(wildcard src/anim/*.h src/gfx/*.h) tests/pamnative.c | $(B)
 	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) tests/pamnative.c -o $@ -lm
+
+$(B)/pamscripts: $(ENGSRC) src/engine/engine.h $(wildcard src/anim/*.h src/gfx/*.h) tests/pamscripts.c | $(B)
+	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) tests/pamscripts.c -o $@ -lm
 
 # bitmap fonts + canvas
 $(B)/fonttest: $(RESSRC) $(RESHDR) $(GFXSRC) src/gfx/canvas.h tests/fonttest.c | $(B)
@@ -132,7 +135,8 @@ test-gc: | $(B)
 	$(CC) $(GCFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) src/pc/boot.c -o $(B)/boot-gc -lm
 	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) -Isrc/gfx -Isrc/anim $(RESSRC) $(GFXSRC) src/anim/pam.c tests/pamtest_c.c -o $(B)/pamtest_c-gc -lm && $(B)/pamtest_c-gc | tail -1
 	$(CC) $(GCFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) tests/pamnative.c -o $(B)/pamnative-gc -lm
-	PAMNATIVE=$(B)/pamnative-gc VMTEST=$(B)/vmtest-gc VMCALL=$(B)/vmcall-gc RESTEST=$(B)/restest-gc PAKTEST=$(B)/paktest-gc VMTESTPAK=$(B)/vmtest-pak-gc LOGTEST=$(B)/logtest-gc FONTTEST=$(B)/fonttest-gc BOOT=$(B)/boot-gc CHURN=1 \
+	$(CC) $(GCFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) tests/pamscripts.c -o $(B)/pamscripts-gc -lm
+	PAMSCRIPTS=$(B)/pamscripts-gc PAMNATIVE=$(B)/pamnative-gc VMTEST=$(B)/vmtest-gc VMCALL=$(B)/vmcall-gc RESTEST=$(B)/restest-gc PAKTEST=$(B)/paktest-gc VMTESTPAK=$(B)/vmtest-pak-gc LOGTEST=$(B)/logtest-gc FONTTEST=$(B)/fonttest-gc BOOT=$(B)/boot-gc CHURN=1 \
 	  scripts/run_vmtest.sh
 
 clean:

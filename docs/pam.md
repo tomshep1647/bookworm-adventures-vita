@@ -87,7 +87,7 @@ prefix, layer), and `pam_draw` through the painter's `draw_quad` (GPU: `gfx_draw
 through a frame range and wraps. A frame is replayed from frame 0 of its timeline each time (no cached state; the files are short).
 - **Colour (new rule, TODO(verify) against the engine):** an object's `r,g,b,a` is inherited down the sprite chain (product /255); RGB multiplies the texel, A
   scales its alpha. 17,283 of 112,179 change records carry a non-white colour, so it matters. `pamrender.py` got the same rule (its screenshot fit is unchanged: 2.38 at 290,269).
-- **Not done (step 2):** commands/events, label jumps, sub-sprite stop frames, `sexy:LoadPAMFile`. Labels and stops are parsed and kept; the menu only loops frames 0..first stop (168).
+- **Step 2 (below, and docs/pam_natives.md) did the rest:** commands/events, label jumps, sub-sprite stops, the `sexy.*PopAnim` natives. The `PamPlayer` of this step is gone; the menu uses `PamAnim`.
 - **Checks** (`make test`): `tests/pamtest_c.c` (hand-built file: parse, rejects, matrix/colour maths, drawing, player wrap; no owner files needed);
   `tests/pamplayer_test.py`: all 269 files' part/sprite/frame/fps counts and draw-item counts at frame 0 and the middle frame equal the Python reference; pixels of
   mmlex (12 frames incl. the blinks at 70/72 and a reaction at 400) and of MG1-5 (1 part), FG2-8 (19), 4WereHawk (23), 3SeaWitch (non-zero part transforms), SupaMedusa (63 parts,
@@ -96,3 +96,15 @@ through a frame range and wraps. A frame is replayed from frame 0 of its timelin
 - **Lex in the menu:** looped idle at (290, 269) above the buildings and below the tome. Whole-menu match against the native screenshot: 89.9% -> **94.6%** within 12 levels (test floor raised to 94).
   Idle animation is mostly still (blink swaps at frames 14/16, 69-75, 128/130). Menu textures: 13 resident, 3.19 MB.
 - Gotcha: newlib on the Vita `#define`s `quad`, so the Painter member is `draw_quad`.
+
+## Checkpoint 5: instances, events and the natives (step 2; PC tests pass, **not yet run on the Vita**)
+Full table of script-called method, behaviour and evidence: **docs/pam_natives.md**. Summary:
+- `PamAnim` (src/anim/pam.c) plays a shared `Pam` at 100 ticks per second (`fps/100` frames per tick). Entering a frame sends its commands in file order, then `STOPPED` if it has
+  the stop flag (and holds). A `Play` sends the events of the frame it lands on. Labels are case-insensitive jump targets and never events. Callbacks may play/reset/free the anim;
+  nesting beyond 8 is dropped with a logged error. Mod `.txt` files (`SetPamFile`, `Remap`) load through `pam_load`.
+- **Idle looping is the script's:** `PAMAnimator.PAMListener` restarts `idle` on `STOPPED`. The menu's Lex does the same in `lex_event`. `tests/pamscripts.c` runs the real `PAMAnimator.luc`:
+  mmlex loops through the listener, a mid-segment `causeDamage` is seen from Lua on exactly its tick, `OFFSET` is in `mXOff` right after `Play`, `DeletePopAnim` clears `mAnimMap`.
+- **Exactness test:** `tests/pamnative.c` plays all 2301 labels of all 269 files through the natives and checks every event (command, parameter, STOPPED) against the parsed file
+  and an independent tick calculation.
+- **Sub-sprite stops:** all 13 are on the sprite's last frame; a sub-sprite holds there once reached (not observable from the scripts, TODO(verify)).
+- Open: see "what stays open" in docs/pam_natives.md (end of timeline without a stop in 10 files, the STOPPED parameter, the Clone nil-id quirk, screen drawing in DrawPopAnim).
