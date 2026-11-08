@@ -18,6 +18,12 @@ and reports results and logs back.
   (`tools/dis.py`) and the call sites before inventing semantics. Mark anything inferred with a `TODO(verify)` comment.
 - **Small steps, always green.** Run `make test` before saying something works. Commit after each working step.
 - Keep `src/vm/` portable C99, no dependencies, `-Wall -Wextra` clean (it must compile with VitaSDK's `arm-vita-eabi-gcc`).
+- **The script dialect is 0-based.** Tables built by constructors, `#t`, `t[#t] = v`, varargs `arg[0]`, `unpack`, and
+  PopCap's `string.sub(s, start0, length)` / `byte` / `find` all count from 0. Anything C hands to Lua (lists, indices,
+  string positions) must follow that too. Evidence per native: `docs/natives.md`.
+- **GC rooting from C.** A value referenced only from C must live in `L->registry`. Values a native keeps across a call
+  back into Lua must sit on the VM stack below `L->top` (see `t_sort`, `t_foreach`); writes above `L->top` need `touch()`.
+  Collections only happen at interpreter safepoints, never mid-native. Run `make test-gc` after touching any of this.
 
 ## Layout
 ```
