@@ -87,7 +87,7 @@ int img_load(Image *img, const char *rel, char *err, int errsz, char *warn, int 
     Image col = {0, 0, NULL}, mask = {0, 0, NULL};
     found[0] = mfound[0] = 0;
     int rc = decode_probe(norm, COLOR_EXT, &col, found, sizeof found, &g_info.color_src, err, errsz);
-    snprintf(g_info.color, sizeof g_info.color, "%s", found);
+    snprintf(g_info.color, sizeof g_info.color, "%.250s", found);
     if (rc < 0) return -1;
 
     char ms[1100], mp[1100];
@@ -95,7 +95,7 @@ int img_load(Image *img, const char *rel, char *err, int errsz, char *warn, int 
     merr[0] = 0;
     int mrc = decode_probe(ms, MASK_EXT, &mask, mfound, sizeof mfound, &g_info.mask_src, merr, sizeof merr);
     if (mrc == 0) mrc = decode_probe(mp, MASK_EXT, &mask, mfound, sizeof mfound, &g_info.mask_src, merr, sizeof merr);
-    snprintf(g_info.mask, sizeof g_info.mask, "%s", mfound);
+    snprintf(g_info.mask, sizeof g_info.mask, "%.250s", mfound);
     double t_merge = clk();
 
     if (rc == 0 && mrc <= 0) {

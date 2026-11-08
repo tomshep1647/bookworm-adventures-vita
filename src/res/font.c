@@ -55,15 +55,15 @@ static int parse_val(P *p, Val *v) {
             if (v->n == cap) {
                 cap = cap ? cap * 2 : 16;
                 Val *ni = (Val *)realloc(v->items, sizeof *ni * (size_t)cap);
-                if (!ni) return fail(p, "out of memory");
+                if (!ni) { val_free(v); return fail(p, "out of memory"); }
                 v->items = ni;
             }
-            if (parse_val(p, &v->items[v->n]) != 0) return -1;
+            if (parse_val(p, &v->items[v->n]) != 0) { val_free(v); return -1; }   /* the failed item freed itself */
             v->n++;
             skip_ws(p);
             if (p->p < p->end && *p->p == ',') p->p++;
             else if (p->p < p->end && *p->p == ')') { p->p++; return 0; }
-            else return fail(p, "expected ',' or ')' in list");
+            else { val_free(v); return fail(p, "expected ',' or ')' in list"); }
         }
     }
     if (c == '\'' || c == '"') {
