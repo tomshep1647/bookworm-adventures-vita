@@ -1,0 +1,154 @@
+/* canvas.c - see canvas.h */
+#include "canvas.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int canvas_init(Canvas *c, int w, int h) {
+    memset(c, 0, sizeof *c);
+    c->px = (unsigned char *)calloc((size_t)w * (size_t)h, 4);
+    if (!c->px) return -1;
+    c->w = w; c->h = h;
+    canvas_clear_clip(c);
+    return 0;
+}
+void canvas_free(Canvas *c) { free(c->px); memset(c, 0, sizeof *c); }
+void canvas_clear_clip(Canvas *c) { c->cx0 = 0; c->cy0 = 0; c->cx1 = c->w; c->cy1 = c->h; }
+void canvas_set_clip(Canvas *c, int x, int y, int w, int h) {
+    c->cx0 = x < 0 ? 0 : x; c->cy0 = y < 0 ? 0 : y;
+    c->cx1 = x + w > c->w ? c->w : x + w; c->cy1 = y + h > c->h ? c->h : y + h;
+    if (c->cx1 < c->cx0) c->cx1 = c->cx0;
+    if (c->cy1 < c->cy0) c->cy1 = c->cy0;
+}
+void canvas_clear(Canvas *c, Rgba col) {
+    for (size_t i = 0; i < (size_t)c->w * (size_t)c->h; i++) {
+        unsigned char *d = c->px + i * 4;
+        d[0] = col.r; d[1] = col.g; d[2] = col.b; d[3] = col.a;
+    }
+}
+
+/* src over dst; dst alpha is kept at least as opaque as before (the screen is opaque) */
+static inline void blend(unsigned char *d, unsigned r, unsigned g, unsigned b, unsigned a, int mode) {
+    if (a == 0) return;
+    if (mode == CANVAS_ADDITIVE) {
+        unsigned x;
+        x = d[0] + r * a / 255; d[0] = (unsigned char)(x > 255 ? 255 : x);
+        x = d[1] + g * a / 255; d[1] = (unsigned char)(x > 255 ? 255 : x);
+        x = d[2] + b * a / 255; d[2] = (unsigned char)(x > 255 ? 255 : x);
+        return;
+    }
+    if (a == 255) { d[0] = (unsigned char)r; d[1] = (unsigned char)g; d[2] = (unsigned char)b; d[3] = 255; return; }
+    unsigned ia = 255 - a;
+    d[0] = (unsigned char)((r * a + d[0] * ia + 127) / 255);
+    d[1] = (unsigned char)((g * a + d[1] * ia + 127) / 255);
+    d[2] = (unsigned char)((b * a + d[2] * ia + 127) / 255);
+    d[3] = (unsigned char)(a + d[3] * ia / 255);
+}
+
+void canvas_fill_rect(Canvas *c, int x, int y, int w, int h, Rgba col, int mode) {
+    int x0 = x < c->cx0 ? c->cx0 : x, y0 = y < c->cy0 ? c->cy0 : y;
+    int x1 = x + w > c->cx1 ? c->cx1 : x + w, y1 = y + h > c->cy1 ? c->cy1 : y + h;
+    for (int j = y0; j < y1; j++)
+        for (int i = x0; i < x1; i++) blend(c->px + ((size_t)j * c->w + i) * 4, col.r, col.g, col.b, col.a, mode);
+}
+
+void canvas_blit_scaled(Canvas *c, const Image *img, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh,
+                        const Rgba *tint, int mode) {
+    if (!img || !img->rgba || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+    /* clamp the source rect to the image */
+    if (sx < 0 || sy < 0 || sx + sw > img->w || sy + sh > img->h) {
+        if (sx < 0 || sy < 0 || sx >= img->w || sy >= img->h) return;
+        if (sx + sw > img->w) sw = img->w - sx;
+        if (sy + sh > img->h) sh = img->h - sy;
+    }
+    int x0 = dx < c->cx0 ? c->cx0 : dx, y0 = dy < c->cy0 ? c->cy0 : dy;
+    int x1 = dx + dw > c->cx1 ? c->cx1 : dx + dw, y1 = dy + dh > c->cy1 ? c->cy1 : dy + dh;
+    unsigned tr = tint ? tint->r : 255, tg = tint ? tint->g : 255, tb = tint ? tint->b : 255, ta = tint ? tint->a : 255;
+    for (int j = y0; j < y1; j++) {
+        int v = sy + (int)((long)(j - dy) * sh / dh);
+        const unsigned char *srow = img->rgba + (size_t)v * img->w * 4;
+        unsigned char *drow = c->px + (size_t)j * c->w * 4;
+        for (int i = x0; i < x1; i++) {
+            int u = sx + (int)((long)(i - dx) * sw / dw);
+            const unsigned char *s = srow + (size_t)u * 4;
+            unsigned a = s[3];
+            if (tint) a = a * ta / 255;
+            if (!a) continue;
+            if (tint) blend(drow + (size_t)i * 4, s[0] * tr / 255, s[1] * tg / 255, s[2] * tb / 255, a, mode);
+            else blend(drow + (size_t)i * 4, s[0], s[1], s[2], a, mode);
+        }
+    }
+}
+
+void canvas_blit(Canvas *c, const Image *img, int sx, int sy, int sw, int sh, int dx, int dy, const Rgba *tint, int mode) {
+    canvas_blit_scaled(c, img, sx, sy, sw, sh, dx, dy, sw, sh, tint, mode);
+}
+
+/* ---- PNG writer: RGB, filter 0, zlib stream of stored blocks ---- */
+static unsigned long crc_table[256];
+static void crc_init(void) {
+    for (unsigned long n = 0; n < 256; n++) {
+        unsigned long c = n;
+        for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320UL ^ (c >> 1) : c >> 1;
+        crc_table[n] = c;
+    }
+}
+static unsigned long crc(unsigned long c, const unsigned char *b, size_t n) {
+    c ^= 0xFFFFFFFFUL;
+    for (size_t i = 0; i < n; i++) c = crc_table[(c ^ b[i]) & 0xFF] ^ (c >> 8);
+    return c ^ 0xFFFFFFFFUL;
+}
+static void be32(unsigned char *p, unsigned long v) { p[0] = (unsigned char)(v >> 24); p[1] = (unsigned char)(v >> 16); p[2] = (unsigned char)(v >> 8); p[3] = (unsigned char)v; }
+static void chunk(FILE *f, const char *type, const unsigned char *data, size_t n) {
+    unsigned char hdr[8];
+    be32(hdr, (unsigned long)n); memcpy(hdr + 4, type, 4);
+    fwrite(hdr, 1, 8, f);
+    if (n) fwrite(data, 1, n, f);
+    /* the CRC covers the type and the data */
+    unsigned long c = crc(0, (const unsigned char *)type, 4);
+    if (n) c = crc(c, data, n);
+    unsigned char t[4];
+    be32(t, c);
+    fwrite(t, 1, 4, f);
+}
+
+int canvas_write_png(const Canvas *c, const char *path) {
+    crc_init();
+    size_t raw_n = (size_t)c->h * (1 + (size_t)c->w * 3);
+    unsigned char *raw = (unsigned char *)malloc(raw_n);
+    if (!raw) return -1;
+    for (int y = 0; y < c->h; y++) {
+        unsigned char *r = raw + (size_t)y * (1 + (size_t)c->w * 3);
+        r[0] = 0;
+        for (int x = 0; x < c->w; x++) memcpy(r + 1 + x * 3, c->px + ((size_t)y * c->w + x) * 4, 3);
+    }
+    size_t nblocks = (raw_n + 65534) / 65535;
+    size_t z_n = 2 + raw_n + nblocks * 5 + 4;
+    unsigned char *z = (unsigned char *)malloc(z_n);
+    if (!z) { free(raw); return -1; }
+    size_t o = 0;
+    z[o++] = 0x78; z[o++] = 0x01;
+    unsigned long s1 = 1, s2 = 0;
+    for (size_t i = 0; i < raw_n; i++) { s1 = (s1 + raw[i]) % 65521; s2 = (s2 + s1) % 65521; }
+    for (size_t pos = 0; pos < raw_n; pos += 65535) {
+        size_t n = raw_n - pos < 65535 ? raw_n - pos : 65535;
+        z[o++] = pos + n == raw_n ? 1 : 0;
+        z[o++] = (unsigned char)n; z[o++] = (unsigned char)(n >> 8);
+        z[o++] = (unsigned char)~n; z[o++] = (unsigned char)(~n >> 8);
+        memcpy(z + o, raw + pos, n); o += n;
+    }
+    be32(z + o, (s2 << 16) | s1); o += 4;
+    FILE *f = fopen(path, "wb");
+    if (!f) { free(raw); free(z); return -1; }
+    static const unsigned char sig[8] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
+    fwrite(sig, 1, 8, f);
+    unsigned char ihdr[13];
+    be32(ihdr, (unsigned long)c->w); be32(ihdr + 4, (unsigned long)c->h);
+    ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+    chunk(f, "IHDR", ihdr, 13);
+    chunk(f, "IDAT", z, o);
+    chunk(f, "IEND", NULL, 0);
+    fclose(f);
+    free(raw); free(z);
+    return 0;
+}

@@ -3,16 +3,17 @@ CC     ?= gcc
 CFLAGS ?= -O2 -Wall -Wextra
 B      := build
 VMSRC  := src/vm/lvm.c src/vm/lcompile.c
-RESSRC := src/res/fs.c src/res/pak.c src/res/resources.c src/res/image.c
-RESHDR := src/res/fs.h src/res/pak.h src/res/resources.h src/res/image.h
+RESSRC := src/res/fs.c src/res/pak.c src/res/resources.c src/res/image.c src/res/font.c
+RESHDR := src/res/fs.h src/res/pak.h src/res/resources.h src/res/image.h src/res/font.h
+GFXSRC := src/gfx/canvas.c
 RESINC := -Isrc/res -Ithird_party/stb
 
 # SDL2 is only needed for the PC frontend; everything else builds without it.
 SDL_CFLAGS := $(shell sdl2-config --cflags 2>/dev/null)
 SDL_LIBS   := $(shell sdl2-config --libs 2>/dev/null)
 
-.PHONY: all extract test test-gc clean resview overlay
-all: $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest
+.PHONY: all extract test test-gc clean resview overlay fontsheet
+all: $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet
 
 $(B)/vmtest: $(VMSRC) src/vm/lvm.h tests/vmtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -Isrc/vm $(VMSRC) tests/vmtest.c -o $@ -lm
@@ -26,6 +27,15 @@ $(B)/paktest: $(RESSRC) $(RESHDR) tests/paktest.c | $(B)
 # vmtest reading the scripts through fs (main.pak or loose files), as the Vita build does
 $(B)/vmtest-pak: $(VMSRC) src/vm/lvm.h $(RESSRC) $(RESHDR) tests/vmtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -D_DEFAULT_SOURCE -DVMTEST_PAK -Isrc/vm $(RESINC) $(VMSRC) $(RESSRC) tests/vmtest.c -o $@ -lm
+
+# bitmap fonts + canvas
+$(B)/fonttest: $(RESSRC) $(RESHDR) $(GFXSRC) src/gfx/canvas.h tests/fonttest.c | $(B)
+	$(CC) $(CFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) -Isrc/gfx $(RESSRC) $(GFXSRC) tests/fonttest.c -o $@ -lm
+# every manifest font rendered to build/fontsheet.png (no window needed)
+$(B)/fontsheet: $(RESSRC) $(RESHDR) $(GFXSRC) src/gfx/canvas.h src/pc/fontsheet.c | $(B)
+	$(CC) $(CFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) -Isrc/gfx $(RESSRC) $(GFXSRC) src/pc/fontsheet.c -o $@ -lm
+fontsheet: $(B)/fontsheet
+	$(B)/fontsheet
 
 # the Vita app's line logger, PC backend
 $(B)/logtest: src/vita/applog.c src/vita/applog.h tests/logtest.c | $(B)
@@ -61,7 +71,8 @@ test-gc: | $(B)
 	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) $(RESSRC) tests/paktest.c -o $(B)/paktest-gc -lm
 	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE -DVMTEST_PAK -Isrc/vm $(RESINC) $(VMSRC) $(RESSRC) tests/vmtest.c -o $(B)/vmtest-pak-gc -lm
 	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE -Isrc/vita src/vita/applog.c tests/logtest.c -o $(B)/logtest-gc
-	VMTEST=$(B)/vmtest-gc VMCALL=$(B)/vmcall-gc RESTEST=$(B)/restest-gc PAKTEST=$(B)/paktest-gc VMTESTPAK=$(B)/vmtest-pak-gc LOGTEST=$(B)/logtest-gc CHURN=1 \
+	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) -Isrc/gfx $(RESSRC) $(GFXSRC) tests/fonttest.c -o $(B)/fonttest-gc -lm
+	VMTEST=$(B)/vmtest-gc VMCALL=$(B)/vmcall-gc RESTEST=$(B)/restest-gc PAKTEST=$(B)/paktest-gc VMTESTPAK=$(B)/vmtest-pak-gc LOGTEST=$(B)/logtest-gc FONTTEST=$(B)/fonttest-gc CHURN=1 \
 	  scripts/run_vmtest.sh
 
 clean:

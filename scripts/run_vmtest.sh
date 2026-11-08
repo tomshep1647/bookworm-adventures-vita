@@ -31,6 +31,10 @@ if ${PAKTEST:-./build/paktest} "$PAKTMP" "$@" > build/paktest.out; then
 else
     grep -E '^FAIL' build/paktest.out | head -20; tail -1 build/paktest.out; exit 1
 fi
+echo "font checks:"
+FONTDATA=build/extracted; [ -f input/main.pak ] && FONTDATA=input/main.pak
+${FONTTEST:-./build/fonttest} "$FONTDATA" build/fonttest.tmp > build/fonttest.out || { grep -E '^FAIL' build/fonttest.out; tail -1 build/fonttest.out; exit 1; }
+tail -1 build/fonttest.out
 echo "log checks:"
 LOGTMP=build/logtest.tmp; rm -rf "$LOGTMP"
 ${LOGTEST:-./build/logtest} "$LOGTMP" > build/logtest.out || { grep -E '^FAIL' build/logtest.out; tail -1 build/logtest.out; exit 1; }
