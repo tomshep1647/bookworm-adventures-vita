@@ -159,3 +159,33 @@ Built and tested on PC (`build/vitamenu`, in `make test`); **not yet run on the 
   scaling + text; "frame" includes the vblank wait, so it will read ~16.7 ms if work fits. Every frame redraws the whole menu
   (worst case on purpose; the menu does not need that).
 - On PC the 300 frames cost 2.2 ms average work. The Cortex-A9 figure is for the owner's log.
+
+## Step 6 result: GPU drawing on the Vita (owner's log of build 26761a5: software path = work avg 236 ms, ~4 fps)
+Built, and tested on PC (`make test`: 36 checks on the software backend, 15 in the SDL self-test); **not yet run on the device**.
+- **Backends behind `gfx.h`:** `src/gfx/gfx_sdl.c` (SDL2 renderer: GXM on the Vita, whatever SDL picks on PC) and
+  `src/vita/gfx_sw.c` (pure software, only for the PC test suite). The Vita VPK links only the SDL one.
+- **Install (done on this machine):** `$VITASDK/bin/vdpm install sdl2` (SDL 2.32.8 for the Vita; no libshacccg needed for SDL's renderer).
+- **Frame model:** the game draws into an 800x600 render-target texture; `gfx_end_canvas` draws it to the screen with linear
+  (bilinear) filtering, letterboxed 725x544 at x 117; the bars are cleared black and carry the build-ID label
+  (`gfx_draw_screen`, 1:1 screen pixels). If a renderer had no render targets the backend falls back to viewport + scale
+  (`gfx_describe` says which one is in use; the Vita log line `gfx:` shows it).
+- **Painter (`src/gfx/painter.h`):** `mm_paint` draws the menu through a `Painter` (image id + decoded Image + rect + tint).
+  The canvas painter is the old software path (screenshots, diff vs the native screenshot, tests). The GPU painter uploads
+  each image once as an RGBA texture (the mask was folded into alpha by `image.c` at load), keeps it in a cache keyed by
+  id (`IMAGE_*`, `font:FONT_X:layer` for glyph sheets) and draws quads. `gfx_painter_scene(name, budget)` sets the per-scene
+  budget (menu: 24 MB, it needs about 3 MB on PC by the self-test's count); a scene change destroys the old scene's textures;
+  over budget, least-recently-used textures not drawn this frame are evicted, and draws that cannot be made to fit are counted.
+- **For the animations:** `gfx_draw_quad` takes scale (dst size), rotation around a pivot, RGB modulation, alpha, and
+  alpha or additive blending (`gfx_painter_quad` goes through the cache). Checked on the software backend (scale, modulation,
+  additive accumulation, rotation about a corner and the centre) and run through SDL's software renderer in the self-test;
+  the additive formula is SDL's ADD (dst + src*alpha), TODO(verify) against SexyApp's additive mode.
+- **Input:** touch = SDL finger events mapped by us (same letterbox math as the mouse, `gfx_util.h`): finger x,y are 0..1 over
+  the 960x544 screen -> `sx = x*960` -> `gx = (sx-117)*800/725`, `gy = sy*600/544`; bars give (-1,-1). SDL's touch-to-mouse
+  emulation is off. The pad is read with sceCtrl in `main.c` and posted with `gfx_post_key`. TODO(verify) on the device that
+  SDL's finger coordinates cover the whole screen as assumed.
+- **Clocks:** `main.c` sets ARM 444, bus 222, GPU 222, GPU crossbar 166 MHz and logs the values before and after.
+- **Log:** `gfx:` line (renderer), clocks, then one line per 300 frames (work avg/worst, paint avg, frame time with vblank;
+  at most 24 lines), `after 300 frames:` GC, memory and `textures` lines (resident, MB of budget, uploads and their time,
+  cache hits, evictions), the same at exit. The CPU copy of each image stays in RAM too (hit tests need the alpha), so
+  texture memory is extra, not a move.
+- **Not done:** no GPU-time measurement (SDL gives none; `frame` includes the vblank wait, so ~16.7 ms means "keeps up").

@@ -5,7 +5,7 @@ B      := build
 VMSRC  := src/vm/lvm.c src/vm/lcompile.c
 RESSRC := src/res/fs.c src/res/pak.c src/res/resources.c src/res/image.c src/res/font.c
 RESHDR := src/res/fs.h src/res/pak.h src/res/resources.h src/res/image.h src/res/font.h
-GFXSRC := src/gfx/canvas.c
+GFXSRC := src/gfx/canvas.c src/gfx/painter.c
 ENGSRC = src/engine/engine.c $(VMSRC) $(RESSRC) $(GFXSRC)
 SCRSRC = src/screens/mainmenu.c
 ENGINC = -Isrc/engine -Isrc/vm -Isrc/gfx -Isrc/screens $(RESINC)
@@ -62,9 +62,9 @@ menushot: $(B)/menushot
 	$(B)/menushot
 
 # the PC game window (SDL2): boot + main menu. make game runs it; --selftest drives it with scripted events
-$(B)/game: $(ENGSRC) $(SCRSRC) src/engine/engine.h src/screens/mainmenu.h src/gfx/gfx.h src/gfx/gfx_sdl.c src/pc/game.c | $(B)
+$(B)/game: $(ENGSRC) $(SCRSRC) src/engine/engine.h src/screens/mainmenu.h src/gfx/gfx.h src/gfx/gfx_util.h src/gfx/gfx_sdl.c src/gfx/painter_gfx.c src/gfx/painter.h src/pc/game.c | $(B)
 	@command -v sdl2-config >/dev/null || { echo "SDL2 not found: sudo apt install libsdl2-dev"; exit 1; }
-	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(SDL_CFLAGS) $(ENGSRC) $(SCRSRC) src/gfx/gfx_sdl.c src/pc/game.c -o $@ $(SDL_LIBS) -lm
+	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(SDL_CFLAGS) $(ENGSRC) $(SCRSRC) src/gfx/gfx_sdl.c src/gfx/painter_gfx.c src/pc/game.c -o $@ $(SDL_LIBS) -lm
 game: $(B)/game
 	$(B)/game
 
@@ -76,8 +76,8 @@ findpos: $(B)/findpos
 	  'IMAGE_MM_LOCKED_LEFT*3' 'IMAGE_MM_LOCKED_RIGHT*3'
 
 # the Vita menu mode on PC: touch mapping checks, then the real menu loop on the software backend (tests/vitamenu.c)
-$(B)/vitamenu: $(ENGSRC) $(SCRSRC) src/vita/gfx_sw.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/applog.c tests/vitamenu.c $(wildcard src/vita/*.h src/gfx/*.h src/screens/*.h src/engine/*.h) | $(B)
-	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) -Isrc/vita -I$(VFONT_DIR) $(ENGSRC) $(SCRSRC) src/vita/gfx_sw.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/applog.c tests/vitamenu.c -o $@ -lm
+$(B)/vitamenu: $(ENGSRC) $(SCRSRC) src/gfx/painter_gfx.c src/vita/gfx_sw.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/applog.c tests/vitamenu.c $(wildcard src/vita/*.h src/gfx/*.h src/screens/*.h src/engine/*.h) | $(B)
+	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) -Isrc/vita -I$(VFONT_DIR) $(ENGSRC) $(SCRSRC) src/gfx/painter_gfx.c src/vita/gfx_sw.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/applog.c tests/vitamenu.c -o $@ -lm
 
 # the Vita app's line logger, PC backend
 $(B)/logtest: src/vita/applog.c src/vita/applog.h tests/logtest.c | $(B)
@@ -134,10 +134,12 @@ VITA_VER     := 01.00
 VFONT_DIR    := $(VITASDK)/share/gcc-arm-vita-eabi/samples/common
 BUILD_ID     := $(shell git describe --always --dirty 2>/dev/null || echo nogit)
 VCFLAGS  := -O2 -Wall -Wextra -std=gnu99 -D_DEFAULT_SOURCE -DBUILD_ID='"$(BUILD_ID)"' -DTITLE_ID='"$(VITA_TITLEID)"' \
-            -Isrc/vm -Isrc/res -Isrc/vita -Isrc/engine -Isrc/gfx -Isrc/screens -Ithird_party/stb -I$(VFONT_DIR)
-VITA_SRC := $(VMSRC) $(RESSRC) src/engine/engine.c $(GFXSRC) $(SCRSRC) src/vita/gfx_sw.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/applog.c src/vita/main.c tests/vmtest.c
+            -Isrc/vm -Isrc/res -Isrc/vita -Isrc/engine -Isrc/gfx -Isrc/screens -Ithird_party/stb -I$(VFONT_DIR) \
+            -I$(VITASDK)/arm-vita-eabi/include/SDL2
+VITA_SRC := $(VMSRC) $(RESSRC) src/engine/engine.c $(GFXSRC) $(SCRSRC) src/gfx/painter_gfx.c src/gfx/gfx_sdl.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/applog.c src/vita/main.c tests/vmtest.c
 VITA_OBJ := $(patsubst %.c,$(VB)/obj/%.o,$(VITA_SRC))
-VITA_LIBS := -lSceDisplay_stub -lSceCtrl_stub -lSceTouch_stub -lSceSysmem_stub -lSceLibKernel_stub -lm
+# SDL2 (vdpm install sdl2) with the system stubs it needs (sdl2-config --libs lists them)
+VITA_LIBS := $(shell $(VITASDK)/arm-vita-eabi/bin/sdl2-config --libs 2>/dev/null) -lSceDisplay_stub -lSceCtrl_stub -lSceTouch_stub -lScePower_stub -lSceSysmem_stub -lSceLibKernel_stub -lm
 
 .PHONY: vita vita-preview
 vita: $(VB)/bookworm-test.vpk

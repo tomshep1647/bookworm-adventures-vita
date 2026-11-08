@@ -9,8 +9,8 @@
  * survives crashes. The earlier build reopened stdout and stderr onto the same file with freopen and left a 0-byte
  * log on the device; see docs/vita.md. The log status (OK with line/byte count, or FAILED with the error) is on screen.
  *
- * Default mode: the main menu (menuapp.c) on the software gfx backend (gfx_sw.c), 800x600 letterboxed to 725x544.
- *   Touch = mouse, D-pad moves between unlocked items, Cross activates, Start quits.
+ * Default mode: the main menu (menuapp.c) through SDL2's renderer (GXM, gfx_sdl.c): 800x600 canvas, bilinear to 960x544,
+ *   letterboxed to 725x544. Touch = mouse, D-pad moves between unlocked items, Cross activates, Start quits.
  * Hold L while launching: the old test screen instead. Its controls: Left/Right previous/next image, L/R jump 10,
  *   Triangle run the VM check (once), Start quit.
  */
@@ -18,7 +18,7 @@
 #include <psp2/display.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
-#include <psp2/touch.h>
+#include <psp2/power.h>
 #include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,7 +27,6 @@
 #include "swfb.h"
 #include "fs.h"
 #include "gfx.h"
-#include "gfx_sw.h"
 #include "menuapp.h"
 #include "viewer.h"
 
@@ -156,7 +155,7 @@ static void run_vm_check(Viewer *v) {
 
 static double now_s(void) { return (double)sceKernelGetProcessTimeWide() / 1e6; }
 
-/* menu mode input: the pad's edges become GFX_KEY_* presses, the front touch panel becomes the mouse */
+/* menu mode: the pad's edges become GFX_KEY_* presses (touch comes from SDL's finger events inside gfx_sdl.c) */
 static void poll_input(void) {
     static unsigned prev;
     SceCtrlData pad;
@@ -164,33 +163,28 @@ static void poll_input(void) {
     sceCtrlPeekBufferPositive(0, &pad, 1);
     unsigned pressed = pad.buttons & ~prev;
     prev = pad.buttons;
-    if (pressed & SCE_CTRL_START) gfxsw_quit();
-    if (pressed & SCE_CTRL_LEFT) gfxsw_key(GFX_KEY_LEFT);
-    if (pressed & SCE_CTRL_RIGHT) gfxsw_key(GFX_KEY_RIGHT);
-    if (pressed & SCE_CTRL_UP) gfxsw_key(GFX_KEY_UP);
-    if (pressed & SCE_CTRL_DOWN) gfxsw_key(GFX_KEY_DOWN);
-    if (pressed & SCE_CTRL_CROSS) gfxsw_key(GFX_KEY_ENTER);
-    SceTouchData td;
-    memset(&td, 0, sizeof td);
-    if (sceTouchPeek(SCE_TOUCH_PORT_FRONT, &td, 1) > 0 && td.reportNum > 0) gfxsw_touch(1, td.report[0].x, td.report[0].y);
-    else gfxsw_touch(0, 0, 0);
+    if (pressed & SCE_CTRL_START) gfx_post_quit();
+    if (pressed & SCE_CTRL_LEFT) gfx_post_key(GFX_KEY_LEFT);
+    if (pressed & SCE_CTRL_RIGHT) gfx_post_key(GFX_KEY_RIGHT);
+    if (pressed & SCE_CTRL_UP) gfx_post_key(GFX_KEY_UP);
+    if (pressed & SCE_CTRL_DOWN) gfx_post_key(GFX_KEY_DOWN);
+    if (pressed & SCE_CTRL_CROSS) gfx_post_key(GFX_KEY_ENTER);
 }
-static void present_cb(void *user, const uint32_t *px) { (void)user; display_show(px); }
 
-static int run_menu(uint32_t *frame) {
-    SceTouchPanelInfo pi;
-    memset(&pi, 0, sizeof pi);
-    sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
-    int r = sceTouchGetPanelInfo(SCE_TOUCH_PORT_FRONT, &pi);
-    if (r >= 0) {
-        log_line("touch front panel: x %d..%d, y %d..%d", pi.minAaX, pi.maxAaX, pi.minAaY, pi.maxAaY);
-        gfxsw_set_touch_range(pi.minAaX, pi.minAaY, pi.maxAaX, pi.maxAaY);
-    } else log_line("sceTouchGetPanelInfo = 0x%08X, assuming 0..1919 x 0..1087", (unsigned)r);
-    static Fb fb;
-    fb.px = frame; fb.w = SCREEN_W; fb.h = SCREEN_H; fb.pitch = SCREEN_W;
-    gfxsw_set_output(frame, SCREEN_W, SCREEN_H, SCREEN_W);
-    gfxsw_set_present(present_cb, NULL);
-    MenuAppCfg cfg = {DATA_ROOT, BUILD_ID, &fb, now_s, memory_text, poll_input, NULL, 0};
+/* maximum clocks: ARM 444 MHz, bus 222, GPU 222, GPU crossbar 166 (the SDK's documented maxima) */
+static void max_clocks(void) {
+    log_line("clocks before: arm %d, bus %d, gpu %d, gpu xbar %d MHz", scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(),
+             scePowerGetGpuClockFrequency(), scePowerGetGpuXbarClockFrequency());
+    int r1 = scePowerSetArmClockFrequency(444), r2 = scePowerSetBusClockFrequency(222), r3 = scePowerSetGpuClockFrequency(222),
+        r4 = scePowerSetGpuXbarClockFrequency(166);
+    log_line("clocks set (results 0x%X 0x%X 0x%X 0x%X): arm %d, bus %d, gpu %d, gpu xbar %d MHz", (unsigned)r1, (unsigned)r2, (unsigned)r3,
+             (unsigned)r4, scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(), scePowerGetGpuClockFrequency(),
+             scePowerGetGpuXbarClockFrequency());
+}
+
+static int run_menu(void) {
+    max_clocks();
+    MenuAppCfg cfg = {DATA_ROOT, BUILD_ID, now_s, memory_text, poll_input, NULL, 0};
     int rc = menuapp_run(&cfg);
     log_line("exit from the menu (rc %d); %s", rc, log_ok() ? "log OK" : log_first_error());
     return rc;
@@ -201,23 +195,22 @@ int main(void) {
     log_start(DATA_ROOT "/log.txt", "bookworm-vita test build " BUILD_ID " (title " TITLE_ID ")");
     log_line("log: %s", log_status());
 
-    if (display_init() != 0) { log_line("display init failed, exiting"); sceKernelExitProcess(0); return 0; }
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_DIGITAL);
+    SceCtrlData first;
+    memset(&first, 0, sizeof first);
+    sceCtrlPeekBufferPositive(0, &first, 1);
+    if (!(first.buttons & SCE_CTRL_LTRIGGER)) {      /* menu mode: SDL owns the display */
+        run_menu();
+        sceKernelExitProcess(0);
+        return 0;
+    }
+    log_line("L held at launch: old test screen (software framebuffer)");
+
+    if (display_init() != 0) { log_line("display init failed, exiting"); sceKernelExitProcess(0); return 0; }
 
     uint32_t *frame = (uint32_t *)malloc(FB_BYTES);
     if (!frame) { log_line("out of memory for the %d KB frame, exiting", FB_BYTES / 1024); sceKernelExitProcess(0); return 0; }
     Fb fb = {frame, SCREEN_W, SCREEN_H, SCREEN_W};
-
-    SceCtrlData first;
-    memset(&first, 0, sizeof first);
-    sceCtrlPeekBufferPositive(0, &first, 1);
-    if (!(first.buttons & SCE_CTRL_LTRIGGER)) {
-        run_menu(frame);
-        free(frame);
-        sceKernelExitProcess(0);
-        return 0;
-    }
-    log_line("L held at launch: old test screen");
 
     static Viewer v;
     SceUInt64 t0 = sceKernelGetProcessTimeWide();

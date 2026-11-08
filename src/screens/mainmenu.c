@@ -54,25 +54,28 @@ void mm_read_profile(MainMenu *m) {
     m->unlocked[MM_TOME] = profile_flag("UnlockedBestiary");   /* "Bestiary unlocked" = Tome of Knowledge, TODO(verify) */
 }
 
-static void draw_id(Canvas *c, const char *id, int x, int y) {
+static void draw_id(Painter *p, const char *id, int x, int y) {
     const Image *img = eng_image(id, NULL, NULL);
-    if (img) canvas_blit(c, img, 0, 0, img->w, img->h, x, y, NULL, CANVAS_NORMAL);
+    if (img) p->blit(p, id, img, 0, 0, img->w, img->h, x, y, NULL);
 }
-typedef struct { Canvas *c; Rgba col; } TextCtx;
+typedef struct { Painter *p; Rgba col; const char *font; const Font *f; } TextCtx;
 static void text_blit(void *ctx, const Image *img, int sx, int sy, int sw, int sh, int dx, int dy) {
     TextCtx *t = (TextCtx *)ctx;
-    canvas_blit(t->c, img, sx, sy, sw, sh, dx, dy, &t->col, CANVAS_NORMAL);
+    char key[64] = "font";
+    for (int i = 0; i < t->f->nlayers; i++)
+        if (&t->f->layer[i].img == img) { snprintf(key, sizeof key, "font:%s:%d", t->font, i); break; }
+    t->p->blit(t->p, key, img, sx, sy, sw, sh, dx, dy, &t->col);
 }
-static int text_centred(Canvas *c, const char *font, const char *s, int cx, int base, Rgba col) {
+static int text_centred(Painter *p, const char *font, const char *s, int cx, int base, Rgba col) {
     const Font *f = eng_font(font);
     if (!f) return 0;
     int w = font_string_width(f, s);
-    TextCtx t = {c, col};
+    TextCtx t = {p, col, font, f};
     font_draw(f, s, cx - w / 2, base, text_blit, &t);
     return w;
 }
 
-void mm_draw(const MainMenu *m, Canvas *c) {
+void mm_paint(const MainMenu *m, Painter *c) {
     draw_id(c, "IMAGE_MM_BG", 0, 0);
     /* hovered building: its highlighted copy over the painted one */
     int h = m->hover >= 0 ? m->hover : m->focus;
@@ -87,7 +90,7 @@ void mm_draw(const MainMenu *m, Canvas *c) {
     text_centred(c, "FONT_SMALL", m->name, NAME_CX, NAME_BASE, (Rgba){107, 39, 2, 255});
     Rgba red = {200, 2, 2, 255};
     int w = text_centred(c, "FONT_MEDIUM", LINK_TEXT, LINK_CX, LINK_BASE, red);
-    canvas_fill_rect(c, LINK_CX - w / 2, LINK_BASE + 3, w, 1, red, CANVAS_NORMAL);   /* underline at y 215 */
+    c->fill(c, LINK_CX - w / 2, LINK_BASE + 3, w, 1, red);   /* underline at y 215 */
     /* TODO(verify): the link's hover look (colour change?) and the tooltip scroll need hover screenshots */
 }
 
@@ -146,4 +149,10 @@ int mm_key(MainMenu *m, int key) {
     m->focus = ORDER[at];
     m->hover = -1;
     return -1;
+}
+
+void mm_draw(const MainMenu *m, Canvas *c) {
+    CanvasPainter p;
+    canvas_painter_init(&p, c);
+    mm_paint(m, &p.base);
 }

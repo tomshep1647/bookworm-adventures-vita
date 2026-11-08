@@ -10,6 +10,7 @@
 #include "gfx.h"
 #include "gfx_sw.h"
 #include "menuapp.h"
+#include "painter.h"
 #include "swfb.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,7 +23,6 @@ static int g_pass, g_fail;
 static void check(int ok, const char *what) { if (ok) g_pass++; else { g_fail++; printf("FAIL vitamenu: %s\n", what); } }
 
 static uint32_t g_px[SW * SH];
-static Fb g_fb = {g_px, SW, SH, SW};
 
 /* panel coordinates (1920x1088 front panel) of a game pixel, the inverse of the mapping under test */
 static void panel_of(int gx, int gy, int *px, int *py) {
@@ -73,6 +73,76 @@ static void part1(void) {
     gfx_shutdown();
 }
 
+/* ---- GPU path pieces on the software backend: quads and the texture cache ---- */
+static uint32_t px_at(int sx, int sy) { return g_px[sy * SW + sx]; }
+static void part1b(void) {
+    gfxsw_set_output(g_px, SW, SH, SW);
+    gfx_init("t", 800, 600, SW, SH);
+    unsigned char white[4 * 4 * 4], half[4 * 4 * 4];
+    for (int i = 0; i < 16; i++) { memset(white + i * 4, 255, 4); half[i * 4] = 255; half[i * 4 + 1] = 0; half[i * 4 + 2] = 0; half[i * 4 + 3] = 255; }
+    GfxTexture *tw = gfx_texture_create(4, 4, white), *tr = gfx_texture_create(4, 4, half);
+    gfx_clear(0, 0, 0);
+    int cx, cy, cw, ch;
+    gfxsw_canvas_rect(&cx, &cy, &cw, &ch);
+    /* scale: 4x4 texel quad drawn 80x80 game px covers 80*725/800 = 72 screen px */
+    GfxQuad q = {0, 0, 4, 4, 100, 100, 80, 80, 0, 0, 0, 255, 255, 255, 255, GFX_BLEND_ALPHA};
+    gfx_draw_quad(tw, &q);
+    int sx = cx + 100 * cw / 800 + 10, sy = 100 * ch / 600 + 10;
+    check(px_at(sx, sy) == 0xFFFFFFFFu, "quad: white texel at the scaled position");
+    check(px_at(cx + 100 * cw / 800 - 3, sy) == 0xFF000000u, "quad: nothing left of the dst rect");
+    /* modulation: red (255,0,0) tint on white gives red; alpha 128 over black gives half */
+    gfx_clear(0, 0, 0);
+    q.r = 255; q.g = 0; q.b = 0; q.a = 128;
+    gfx_draw_quad(tw, &q);
+    uint32_t p = px_at(sx, sy);
+    check((p & 255) >= 126 && (p & 255) <= 129 && ((p >> 8) & 255) == 0 && ((p >> 16) & 255) == 0, "quad: colour and alpha modulation (red at 50%)");
+    /* additive: red texture added twice onto black saturates at 255 per pass of full alpha, twice 128 -> ~255 */
+    gfx_clear(0, 0, 0);
+    q.r = q.g = q.b = 255; q.a = 128; q.blend = GFX_BLEND_ADD;
+    gfx_draw_quad(tr, &q); gfx_draw_quad(tr, &q);
+    p = px_at(sx, sy);
+    check((p & 255) >= 253 && ((p >> 8) & 255) == 0, "quad: additive blend accumulates (2 x 50% red = full red)");
+    q.blend = GFX_BLEND_ALPHA; q.a = 255;
+    gfx_draw_quad(tr, &q);
+    /* rotation 90 degrees clockwise about the rect centre keeps a square covering the same area; around its
+     * top-left corner it moves the square left of x=100 */
+    gfx_clear(0, 0, 0);
+    q.r = q.g = q.b = 255; q.angle = 3.14159265f / 2; q.cx = 0; q.cy = 0;
+    gfx_draw_quad(tw, &q);
+    check(px_at(cx + 60 * cw / 800, sy) == 0xFFFFFFFFu && px_at(cx + 110 * cw / 800, sy) == 0xFF000000u,
+          "quad: 90 degrees clockwise around the top-left corner swings the square to the left of it");
+    gfx_clear(0, 0, 0);
+    q.cx = 40; q.cy = 40;
+    gfx_draw_quad(tw, &q);
+    check(px_at(sx, sy) == 0xFFFFFFFFu, "quad: 90 degrees around the centre covers the same square");
+    gfx_texture_destroy(tw); gfx_texture_destroy(tr);
+
+    /* texture cache: key, one upload, hits, per-scene budget with LRU eviction */
+    GfxPainter gp;
+    gfx_painter_init(&gp, NULL);
+    gfx_painter_scene(&gp, "a", 3 * 4 * 100 * 100);          /* room for three 100x100 images */
+    Image im = {100, 100, (unsigned char *)calloc(1, 100 * 100 * 4)};
+    const char *keys[] = {"IMAGE_A", "IMAGE_B", "IMAGE_C", "IMAGE_D"};
+    for (int f = 0; f < 3; f++) { gfx_painter_frame(&gp); for (int i = 0; i < 3; i++) gp.base.blit(&gp.base, keys[i], &im, 0, 0, 100, 100, i * 100, 0, NULL); }
+    PgStats st = gfx_painter_stats(&gp);
+    check(st.uploads == 3 && st.hits == 6 && st.textures == 3 && st.bytes == 120000, "cache: three images uploaded once each, then drawn from cache");
+    gfx_painter_frame(&gp);
+    gp.base.blit(&gp.base, "IMAGE_B", &im, 0, 0, 100, 100, 0, 0, NULL);
+    gp.base.blit(&gp.base, "IMAGE_C", &im, 0, 0, 100, 100, 0, 0, NULL);
+    gp.base.blit(&gp.base, "IMAGE_D", &im, 0, 0, 100, 100, 0, 0, NULL);   /* over budget: evicts A, the least recently used */
+    st = gfx_painter_stats(&gp);
+    check(st.evictions == 1 && st.textures == 3 && st.bytes == 120000 && st.over_budget == 0, "cache: LRU eviction keeps to the budget");
+    gp.base.blit(&gp.base, "IMAGE_A", &im, 0, 0, 100, 100, 0, 0, NULL);   /* A again, A is in use now, B C D too: nothing evictable */
+    st = gfx_painter_stats(&gp);
+    check(st.over_budget == 1 && st.textures == 4, "cache: when every texture is in use the budget is exceeded and counted");
+    gfx_painter_scene(&gp, "b", 1000000);
+    st = gfx_painter_stats(&gp);
+    check(st.textures == 0 && st.bytes == 0, "cache: a new scene drops the old scene's textures");
+    free(im.rgba);
+    gfx_painter_free(&gp);
+    gfx_shutdown();
+}
+
 /* ---- part 2 ---- */
 static int g_frame, g_saved;
 static int g_px_lib[2], g_px_boot[2];
@@ -109,6 +179,7 @@ static int count_lines(const char *path, const char *needle) {
 
 int main(int argc, char **argv) {
     part1();
+    part1b();
     const char *data = argc > 1 ? argv[1] : "input/main.pak";
     FILE *f = fopen(data, "rb");
     if (!f) { printf("vitamenu: %d passed, %d failed (menu loop skipped: %s not found)\n", g_pass, g_fail, data); return g_fail != 0; }
@@ -121,7 +192,7 @@ int main(int argc, char **argv) {
     panel_of(700, 530, &g_px_boot[0], &g_px_boot[1]);
     gfx_shutdown();
     gfxsw_set_output(g_px, SW, SH, SW);
-    MenuAppCfg cfg = {data, "test-build-id-0123456789", &g_fb, now_s, memtext, poll, "build/overlay", 0};
+    MenuAppCfg cfg = {data, "test-build-id-0123456789", now_s, memtext, poll, "build/overlay", 0};
     /* menuapp mounts the data itself; the overlay is the PC one unless the data folder has its own */
     int rc = menuapp_run(&cfg);
     check(rc == 0, "menuapp_run returned 0");
@@ -132,8 +203,10 @@ int main(int argc, char **argv) {
     check(count_lines("build/vitamenu.log", "activated ") == 2, "nothing else activated");
     check(count_lines("build/vitamenu.log", "JPEG 2000 not supported") == 0, "all menu images loaded (overlay)");
     check(count_lines("build/vitamenu.log", "STUBBED") == 1, "sexy.LoadPAMFile stub logged once");
-    check(count_lines("build/vitamenu.log", "menu frames 1..300:") == 1, "frame statistics logged");
+    check(count_lines("build/vitamenu.log", "frames 1..300:") == 1, "frame statistics logged");
     check(count_lines("build/vitamenu.log", "after 300 frames: gc") == 1, "GC statistics logged");
+    check(count_lines("build/vitamenu.log", "after 300 frames: textures scene 'mainmenu'") == 1, "texture memory logged");
+    check(count_lines("build/vitamenu.log", "0 evictions, 0 over budget") >= 1, "the menu fits its texture budget");
     check(g_saved, "hover frame saved");
     printf("vitamenu: %d passed, %d failed (build/vita-menu.png, build/vitamenu.log)\n", g_pass, g_fail);
     return g_fail != 0;

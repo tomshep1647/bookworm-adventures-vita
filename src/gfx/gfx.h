@@ -1,6 +1,12 @@
-/* gfx.h - the drawing/input interface the game code uses. Backends: gfx_sdl.c (PC, SDL2); Vita later.
- * Kept deliberately small; it grows as the engine bindings need more. Coordinates are in game pixels
- * (gfx_init's logical size); the backend scales to the window/screen with letterboxing. */
+/* gfx.h - the drawing/input interface the game code uses. Backends:
+ *   src/gfx/gfx_sdl.c  SDL2 renderer (GPU): PC and Vita (GXM);
+ *   src/vita/gfx_sw.c  pure software, no dependencies: the PC test suite (tests/vitamenu.c).
+ * Coordinates are in game pixels (gfx_init's logical size, 800x600). The backend draws the game into a logical-size
+ * canvas and, when the frame ends, scales that to the screen with bilinear filtering and black letterbox bars.
+ *
+ * Frame: gfx_clear / gfx_draw / gfx_draw_quad / gfx_fill_rect (canvas), then optionally gfx_draw_screen (screen
+ * pixels, e.g. in the bars; this ends the canvas first), then gfx_present. A frame that only calls gfx_present or only
+ * canvas draws works too: the canvas is composed on demand. */
 #ifndef GFX_H
 #define GFX_H
 
@@ -9,8 +15,11 @@ typedef struct GfxTexture GfxTexture;
 int gfx_init(const char *title, int logical_w, int logical_h, int window_w, int window_h);
 void gfx_shutdown(void);
 void gfx_set_title(const char *title);
+/* one line for the log: backend, renderer, screen size, how the canvas is scaled */
+const char *gfx_describe(void);
 
-/* rgba: w*h*4 bytes, R G B A, not premultiplied. The data is copied. */
+/* rgba: w*h*4 bytes, R G B A, not premultiplied (the image loader has already folded the mask into alpha).
+ * The data is copied (uploaded once). */
 GfxTexture *gfx_texture_create(int w, int h, const unsigned char *rgba);
 /* replace the whole texture's pixels (same size as created), e.g. a canvas every frame */
 void gfx_texture_update(GfxTexture *t, const unsigned char *rgba);
@@ -20,14 +29,40 @@ void gfx_clear(unsigned char r, unsigned char g, unsigned char b);
 void gfx_fill_rect(int x, int y, int w, int h, unsigned char r, unsigned char g, unsigned char b, unsigned char a);
 /* draw src rect of t to dst rect, alpha blended */
 void gfx_draw(GfxTexture *t, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh);
+
+/* General quad (what the .pam animations need): scaled, rotated, colour- and alpha-modulated, alpha or additive.
+ * The src rect is drawn into the dst rect (dx,dy = top-left before rotation, dw/dh may differ from sw/sh = scale),
+ * then rotated by angle (radians, clockwise on screen) around (cx,cy), given in game pixels relative to the dst
+ * top-left. r,g,b multiply the texel, a multiplies its alpha (255 = unchanged).
+ * GFX_BLEND_ALPHA: dst = src*a + dst*(1-a). GFX_BLEND_ADD: dst = dst + src*a (SDL's ADD mode; the software backend
+ * does the same). TODO(verify) against SexyApp's additive mode when the animations are drawn. */
+enum { GFX_BLEND_ALPHA, GFX_BLEND_ADD };
+typedef struct {
+    int sx, sy, sw, sh;
+    float dx, dy, dw, dh;
+    float angle, cx, cy;
+    unsigned char r, g, b, a;
+    int blend;
+} GfxQuad;
+void gfx_draw_quad(GfxTexture *t, const GfxQuad *q);
+
+/* compose the canvas onto the screen (bilinear, letterboxed) if that has not happened this frame */
+void gfx_end_canvas(void);
+/* draw a texture 1:1 at screen pixel x,y, after the canvas (ends it first); alpha blended */
+void gfx_draw_screen(GfxTexture *t, int x, int y);
 void gfx_present(void);
 
-/* input: returns the next pending event, GFX_EV_NONE when the queue is empty. Mouse positions are in game pixels
- * (gfx_init's logical size), already corrected for window scaling and letterboxing. */
+/* input: returns the next pending event, GFX_EV_NONE when the queue is empty. Mouse positions are in game pixels,
+ * already corrected for window scaling and letterboxing; a position outside the canvas is (-1,-1) and hits nothing.
+ * Touch (the Vita's front panel, SDL finger events) is translated to the same mouse events: finger down = move + down,
+ * moving = move, lifting = up at the last position and then a move to (-1,-1). Only the first finger counts. */
 enum { GFX_EV_NONE, GFX_EV_QUIT, GFX_EV_KEY, GFX_EV_MOUSE_MOVE, GFX_EV_MOUSE_DOWN, GFX_EV_MOUSE_UP };
 enum { GFX_KEY_OTHER, GFX_KEY_LEFT, GFX_KEY_RIGHT, GFX_KEY_UP, GFX_KEY_DOWN, GFX_KEY_ESCAPE, GFX_KEY_SPACE,
        GFX_KEY_ENTER, GFX_KEY_TAB };
 typedef struct { int type, key, x, y, button; } GfxEvent;   /* button: 1 left, 2 middle, 3 right */
 int gfx_poll(GfxEvent *ev);
+/* events from outside the backend (the Vita pad is read with sceCtrl by the app) */
+void gfx_post_key(int gfx_key);
+void gfx_post_quit(void);
 
 #endif

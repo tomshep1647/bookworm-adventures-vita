@@ -11,6 +11,7 @@
 #include "fs.h"
 #include "gfx.h"
 #include "mainmenu.h"
+#include "painter.h"
 #include <SDL.h>
 #include <stdio.h>
 #include <string.h>
@@ -61,6 +62,12 @@ static void push_mouse(int type, int x, int y) {
     else { e.type = type; e.button.button = SDL_BUTTON_LEFT; e.button.x = x; e.button.y = y; e.button.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED; }
     SDL_PushEvent(&e);
 }
+static void push_finger(int type, float x, float y) {   /* normalized 0..1 over the window, as SDL reports touch */
+    SDL_Event e;
+    memset(&e, 0, sizeof e);
+    e.type = type; e.tfinger.fingerId = 1; e.tfinger.x = x; e.tfinger.y = y;
+    SDL_PushEvent(&e);
+}
 static void push_key(SDL_Keycode k) {
     SDL_Event e;
     memset(&e, 0, sizeof e);
@@ -95,6 +102,12 @@ static int selftest(MainMenu *m, Canvas *c, GfxTexture *screen) {
     check(m->focus == MM_ADVENTURE, "Right, Right from nothing: Options then Adventure (locked tent skipped)");
     push_key(SDLK_RETURN); drain(m, &act);
     check(act == MM_ADVENTURE, "Enter activates the selection");
+    /* touch: the window is 800x600 here, so normalized (230/800, 300/600) is the library */
+    act = -1;
+    push_finger(SDL_FINGERDOWN, 230.f / 800, 300.f / 600); drain(m, &act);
+    check(m->hover == MM_ADVENTURE, "finger down on the library hovers Adventure");
+    push_finger(SDL_FINGERUP, 230.f / 800, 300.f / 600); drain(m, &act);
+    check(act == MM_ADVENTURE && m->hover == -1, "lifting the finger activates it and clears the hover");
     push_mouse(SDL_MOUSEMOTION, 700, 530); drain(m, &act);
     check(m->hover == MM_QUIT, "mouse over the boot hovers Quit");
     mm_draw(m, c);
@@ -106,6 +119,30 @@ static int selftest(MainMenu *m, Canvas *c, GfxTexture *screen) {
     for (int i = 0; i < 60; i++) { mm_draw(m, c); gfx_texture_update(screen, c->px); gfx_draw(screen, 0, 0, W, H, 0, 0, W, H); gfx_present(); }
     double ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency() / 60.0;
     printf("frame: %.2f ms per frame for menu draw + texture upload (PC, dummy video driver)\n", ms);
+    /* the GPU path through SDL's renderer (software renderer under the dummy driver): painter, rotated additive quad, screen label */
+    static GfxPainter gp;
+    gfx_painter_init(&gp, NULL);
+    gfx_painter_scene(&gp, "mainmenu", 24ul * 1024 * 1024);
+    const Image *lg = eng_image("IMAGE_MM_LOGO", NULL, NULL);
+    SDL_ClearError();   /* the accelerated renderer attempt in gfx_init leaves one under the dummy driver */
+    Uint64 g0 = SDL_GetPerformanceCounter();
+    for (int i = 0; i < 60; i++) {
+        gfx_painter_frame(&gp);
+        gfx_clear(0, 0, 0);
+        mm_paint(m, &gp.base);
+        GfxQuad q = {0, 0, lg->w, lg->h, 100, 250, lg->w / 2.0f, lg->h / 2.0f, (float)i * 0.1f, lg->w / 4.0f, lg->h / 4.0f, 255, 200, 200, 128, GFX_BLEND_ADD};
+        gfx_painter_quad(&gp, "IMAGE_MM_LOGO", lg, &q);
+        gfx_draw_screen(screen, 0, 0);
+        gfx_present();
+    }
+    double gms = (double)(SDL_GetPerformanceCounter() - g0) * 1000.0 / (double)SDL_GetPerformanceFrequency() / 60.0;
+    PgStats gs = gfx_painter_stats(&gp);
+    check(gs.uploads == gs.textures && gs.uploads >= 5, "GPU painter uploaded each image once (no re-uploads)");
+    check(gs.hits > 60 * 5, "GPU painter drew from its cache after the first frame");
+    if (SDL_GetError()[0]) printf("sdl error: %s\n", SDL_GetError());
+    check(SDL_GetError()[0] == 0, "no SDL error during the GPU path");
+    printf("gpu: %s\ngpu: %.2f ms per frame via the SDL renderer (%lu textures, %.2f MB, %lu uploads)\n", gfx_describe(), gms, gs.textures, (double)gs.bytes / 1048576.0, gs.uploads);
+    gfx_painter_free(&gp);
     printf("selftest: %d passed, %d failed (build/game_selftest.png shows the Quit hover)\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }
@@ -130,16 +167,21 @@ int main(int argc, char **argv) {
     int rc = 0;
     if (self) rc = selftest(&m, &c, screen);
     else {
-        printf("main menu: mouse hover/click, arrows/Tab + Enter, Esc quits\n");
+        printf("main menu (GPU painter, %s): mouse hover/click, arrows/Tab + Enter, Esc quits\n", gfx_describe());
+        static GfxPainter gp;          /* the same path the Vita uses: textures uploaded once, drawn as quads */
+        gfx_painter_init(&gp, NULL);
+        gfx_painter_scene(&gp, "mainmenu", 24ul * 1024 * 1024);
         while (!g_quit) {
             GfxEvent ev;
             while (gfx_poll(&ev) != GFX_EV_NONE) activate(&m, handle(&m, &ev));
-            mm_draw(&m, &c);
-            gfx_texture_update(screen, c.px);
+            gfx_painter_frame(&gp);
             gfx_clear(0, 0, 0);
-            gfx_draw(screen, 0, 0, W, H, 0, 0, W, H);
+            mm_paint(&m, &gp.base);
             gfx_present();             /* vsync paces the loop */
         }
+        PgStats st = gfx_painter_stats(&gp);
+        printf("textures: %lu resident, %.2f MB, %lu uploads, %lu draws from cache\n", st.textures, (double)st.bytes / 1048576.0, st.uploads, st.hits);
+        gfx_painter_free(&gp);
     }
     gfx_texture_destroy(screen);
     gfx_shutdown();

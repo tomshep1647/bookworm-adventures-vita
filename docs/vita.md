@@ -5,7 +5,7 @@
 no vdpm packages are needed yet. The VPK contains only `eboot.bin` and `sce_sys/param.sfo`: no game data.
 
 ## Menu mode (default) and test screen (src/vita)
-The app starts in the main menu (docs/mainmenu.md, Step 5 result); hold L at launch for the test screen below. The menu needs
+The app starts in the main menu (docs/mainmenu.md, Step 5 and 6 results), drawn on the GPU through SDL2 (`vdpm install sdl2`); hold L at launch for the test screen below (software framebuffer, no SDL). The menu needs
 `main.pak` and the `overlay/` folder in `ux0:data/bookworm/` (the JPEG 2000 menu images come from the overlay).
 
 ## Test screen (src/vita)
@@ -55,7 +55,7 @@ twice). Device behaviour is not confirmed; only the analysis is.
 - Not verified on the device: anything. Run results come from the owner.
 
 ## vdpm packages for later steps (not installed, not needed for this VPK)
-- `sdl2` (no dependencies): would let `src/gfx/gfx_sdl.c` run unchanged on the Vita (GXM renderer, no libshacccg).
+- `sdl2`: installed since step 6; `src/gfx/gfx_sdl.c` runs unchanged on PC and Vita (GXM renderer, no libshacccg).
 - `libogg libvorbis` for OGG music/sounds, unless we use stb_vorbis (header-only).
 - `vitaGL` (+ libmathneon, vitaShaRK, taihen, SceShaccCgExt; pulled automatically) or `sdl2_vitagl` only if we
   choose OpenGL rendering. No OpenJPEG package exists: JPEG 2000 needs offline conversion or vendoring.

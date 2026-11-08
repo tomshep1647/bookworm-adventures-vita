@@ -6,7 +6,8 @@
 #include "engine.h"
 #include "fs.h"
 #include "gfx.h"
-#include "gfx_sw.h"
+#include "painter.h"
+#include "swfb.h"
 #include "mainmenu.h"
 #include <stdio.h>
 #include <string.h>
@@ -14,6 +15,8 @@
 #define W 800
 #define H 600
 #define STAT_FRAMES 300
+#define MAX_STAT_LINES 24      /* one line per 300 frames; stop logging after this many (the log is size-checked) */
+#define TEX_BUDGET (24ul * 1024 * 1024)   /* texture memory for the menu scene (it needs about 9 MB) */
 
 static int g_quit;
 static const MenuAppCfg *g_cfg;
@@ -56,6 +59,26 @@ static void log_gc_mem(const char *when) {
     log_line("%s: %s", when, mem);
 }
 
+/* a small static text label (debug font) as a texture, drawn 1:1 in the screen's black bars */
+static GfxTexture *label(const char *line1, const char *line2, const char *line3, const char *line4, int *h_out) {
+    enum { LW = 112, LH = 52 };
+    static uint32_t px[LW * LH];
+    memset(px, 0, sizeof px);                          /* transparent */
+    Fb fb = {px, LW, LH, LW};
+    const char *lines[4] = {line1, line2, line3, line4};
+    for (int i = 0; i < 4; i++)
+        if (lines[i] && lines[i][0]) fb_text(&fb, 0, i * 12, lines[i], i < 2 ? FB_RGB(200, 200, 200) : FB_RGB(255, 255, 255), 1);
+    *h_out = LH;
+    return gfx_texture_create(LW, LH, (const unsigned char *)px);
+}
+
+static void log_tex(const char *when, const GfxPainter *gp) {
+    PgStats s = gfx_painter_stats(gp);
+    log_line("%s: textures scene '%s': %lu resident, %.2f MB of %.0f MB budget (peak %.2f MB), %lu uploads (%.1f ms total), %lu draws from cache, %lu evictions, %lu over budget",
+             when, s.scene, s.textures, (double)s.bytes / 1048576.0, (double)s.budget / 1048576.0, (double)s.peak_bytes / 1048576.0,
+             s.uploads, s.upload_ms, s.hits, s.evictions, s.over_budget);
+}
+
 int menuapp_run(const MenuAppCfg *cfg) {
     g_cfg = cfg;
     g_quit = 0;
@@ -78,20 +101,20 @@ int menuapp_run(const MenuAppCfg *cfg) {
     MainMenu m;
     mm_init(&m, "Lex");                /* TODO: the real profile (users/NAME.dat) and its name */
     mm_read_profile(&m);
-    Canvas c;
-    if (canvas_init(&c, W, H) != 0) { log_line("out of memory for the %dx%d canvas", W, H); return -1; }
-    if (gfx_init("Bookworm Adventures (rebuild)", W, H, 960, 544) != 0) { log_line("gfx_init failed"); canvas_free(&c); return -1; }
-    GfxTexture *screen = gfx_texture_create(W, H, c.px);
-    int cx, cy, cw, ch;
-    gfxsw_canvas_rect(&cx, &cy, &cw, &ch);
-    log_line("screen: canvas %dx%d at x %d y %d size %dx%d on %dx%d, nearest-neighbour software scaling", W, H, cx, cy, cw, ch, cfg->fb->w, cfg->fb->h);
-
+    if (gfx_init("Bookworm Adventures (rebuild)", W, H, 960, 544) != 0) { log_line("gfx_init failed"); return -1; }
+    log_line("gfx: %s", gfx_describe());
+    static GfxPainter gp;
+    gfx_painter_init(&gp, cfg->now);
+    gfx_painter_scene(&gp, "mainmenu", TEX_BUDGET);
+    int lh1, lh2;
     char id1[16], id2[16];
     snprintf(id1, sizeof id1, "%.13s", cfg->build);
     snprintf(id2, sizeof id2, "%.13s", strlen(cfg->build) > 13 ? cfg->build + 13 : "");
+    GfxTexture *lab = label("bookworm-vita", "build", id1, id2, &lh1);
+    GfxTexture *hint = label("Start: quit", "", "", "", &lh2);
 
-    double sum_work = 0, worst_work = 0, sum_frame = 0, worst_frame = 0, sum_draw = 0, first_work = 0;
-    int worst_work_at = 0, frames = 0;
+    double sum_work = 0, worst_work = 0, sum_frame = 0, worst_frame = 0, sum_draw = 0;
+    int worst_work_at = 0, frames = 0, win_frames = 0, stat_lines = 0, win_start = 1;
     double frame_start = cfg->now();
     log_line("menu loop: start");
     while (!g_quit && (cfg->max_frames == 0 || frames < cfg->max_frames)) {
@@ -101,43 +124,44 @@ int menuapp_run(const MenuAppCfg *cfg) {
         if (g_quit) break;
 
         double a = cfg->now();
-        mm_draw(&m, &c);
-        double b = cfg->now();
-        gfx_texture_update(screen, c.px);
+        gfx_painter_frame(&gp);
         gfx_clear(0, 0, 0);
-        gfx_draw(screen, 0, 0, W, H, 0, 0, W, H);
-        fb_text(cfg->fb, 6, 6, "bookworm-vita", FB_RGB(200, 200, 200), 1);
-        fb_text(cfg->fb, 6, 18, "build", FB_RGB(200, 200, 200), 1);
-        fb_text(cfg->fb, 6, 30, id1, FB_RGB(255, 255, 255), 1);
-        if (id2[0]) fb_text(cfg->fb, 6, 42, id2, FB_RGB(255, 255, 255), 1);
-        fb_text(cfg->fb, 6, cfg->fb->h - 18, "Start: quit", FB_RGB(200, 200, 200), 1);
+        mm_paint(&m, &gp.base);
+        double b = cfg->now();
+        gfx_end_canvas();                                     /* bilinear canvas -> screen, letterboxed */
+        gfx_draw_screen(lab, 4, 4);                           /* build ID in the left bar */
+        gfx_draw_screen(hint, 4, 544 - 20);
         double work_end = cfg->now();
         gfx_present();                  /* waits for vblank, so frame time is capped at 16.7 ms */
         double end = cfg->now();
 
-        frames++;
-        if (frames <= STAT_FRAMES) {
-            double work = work_end - frame_start, frame = end - frame_start;
-            /* "work" = input + menu draw + scale + text, "frame" = loop to loop including the vblank wait */
-            if (frames == 1) first_work = work;
-            sum_work += work; sum_frame += frame; sum_draw += b - a;
-            if (work > worst_work) { worst_work = work; worst_work_at = frames; }
-            if (frame > worst_frame) worst_frame = frame;
-            if (frames == STAT_FRAMES) {
-                log_line("menu frames 1..%d: work avg %.2f ms worst %.2f ms (frame %d; frame 1 = %.2f ms, loads images on first use), "
-                         "menu draw avg %.2f ms, frame time incl. vblank avg %.2f ms worst %.2f ms",
-                         STAT_FRAMES, sum_work * 1000 / STAT_FRAMES, worst_work * 1000, worst_work_at, first_work * 1000,
-                         sum_draw * 1000 / STAT_FRAMES, sum_frame * 1000 / STAT_FRAMES, worst_frame * 1000);
-                log_gc_mem("after 300 frames");
+        frames++; win_frames++;
+        /* "work" = input + painting + submitting; "frame" = loop to loop including the vblank wait */
+        double work = work_end - frame_start, frame = end - frame_start;
+        sum_work += work; sum_frame += frame; sum_draw += b - a;
+        if (work > worst_work) { worst_work = work; worst_work_at = frames; }
+        if (frame > worst_frame) worst_frame = frame;
+        if (win_frames == STAT_FRAMES) {
+            if (stat_lines++ < MAX_STAT_LINES) {
+                char title[40];
+                snprintf(title, sizeof title, "frames %d..%d", win_start, frames);
+                log_line("%s: work avg %.2f ms worst %.2f ms (frame %d), paint avg %.2f ms, frame time incl. vblank avg %.2f ms worst %.2f ms%s",
+                         title, sum_work * 1000 / STAT_FRAMES, worst_work * 1000, worst_work_at, sum_draw * 1000 / STAT_FRAMES,
+                         sum_frame * 1000 / STAT_FRAMES, worst_frame * 1000, win_start == 1 ? "  [window 1 includes the image uploads]" : "");
+                if (stat_lines == 1) { log_gc_mem("after 300 frames"); log_tex("after 300 frames", &gp); }
             }
+            win_frames = 0; win_start = frames + 1;
+            sum_work = sum_frame = sum_draw = worst_work = worst_frame = 0; worst_work_at = 0;
         }
         frame_start = end;
     }
     log_line("menu loop: end after %d frames", frames);
     log_gc_mem("at exit");
-    gfx_texture_destroy(screen);
+    log_tex("at exit", &gp);
+    gfx_painter_free(&gp);
+    gfx_texture_destroy(lab);
+    gfx_texture_destroy(hint);
     gfx_shutdown();
-    canvas_free(&c);
     eng_shutdown();
     return 0;
 }

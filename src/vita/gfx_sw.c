@@ -1,6 +1,8 @@
 /* gfx_sw.c - software backend for gfx.h, see gfx_sw.h */
 #include "gfx_sw.h"
 #include "gfx.h"
+#include "gfx_util.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -12,6 +14,7 @@ static int g_lw, g_lh;                 /* logical size */
 static int g_cx, g_cy, g_cw, g_ch;     /* canvas rect in the output */
 static void (*g_present)(void *, const uint32_t *);
 static void *g_present_user;
+static uint32_t blend(uint32_t d, unsigned r, unsigned g, unsigned b, unsigned a);
 static int g_tminx = 0, g_tminy = 0, g_tmaxx = 1919, g_tmaxy = 1087;
 
 void gfxsw_set_output(uint32_t *px, int w, int h, int pitch) { g_out = px; g_ow = w; g_oh = h; g_opitch = pitch; }
@@ -24,14 +27,26 @@ int gfx_init(const char *title, int lw, int lh, int ww, int wh) {
     (void)title; (void)ww; (void)wh;
     if (!g_out || lw <= 0 || lh <= 0) return -1;
     g_lw = lw; g_lh = lh;
-    /* fit inside the output keeping the aspect ratio */
-    if ((long)g_ow * lh <= (long)g_oh * lw) { g_cw = g_ow; g_ch = (int)((long)lh * g_ow / lw); }
-    else { g_ch = g_oh; g_cw = (int)((long)lw * g_oh / lh); }
-    g_cx = (g_ow - g_cw) / 2; g_cy = (g_oh - g_ch) / 2;
+    gfxu_letterbox(g_ow, g_oh, lw, lh, &g_cx, &g_cy, &g_cw, &g_ch);
     return 0;
 }
 void gfx_shutdown(void) { g_out = NULL; }
 void gfx_set_title(const char *title) { (void)title; }
+const char *gfx_describe(void) { return "software backend (no GPU; PC test suite)"; }
+void gfx_end_canvas(void) {}
+void gfx_draw_screen(GfxTexture *t, int x, int y) {
+    if (!t) return;
+    for (int j = 0; j < t->h; j++) {
+        int py = y + j;
+        if (py < 0 || py >= g_oh) continue;
+        uint32_t *row = g_out + (size_t)py * (size_t)g_opitch;
+        for (int i = 0; i < t->w; i++) {
+            int px = x + i;
+            const unsigned char *p = t->px + ((size_t)j * (size_t)t->w + (size_t)i) * 4;
+            if (px >= 0 && px < g_ow && p[3]) row[px] = blend(row[px], p[0], p[1], p[2], p[3]);
+        }
+    }
+}
 void gfxsw_canvas_rect(int *x, int *y, int *w, int *h) { *x = g_cx; *y = g_cy; *w = g_cw; *h = g_ch; }
 
 GfxTexture *gfx_texture_create(int w, int h, const unsigned char *rgba) {
@@ -98,42 +113,67 @@ void gfx_draw(GfxTexture *t, int sx, int sy, int sw, int sh, int dx, int dy, int
 }
 void gfx_present(void) { if (g_present) g_present(g_present_user, g_out); }
 
-/* ---- input ---- */
-#define QN 64
-static GfxEvent g_q[QN];
-static int g_qh, g_qt;
-static void push(int type, int key, int x, int y, int button) {
-    int next = (g_qt + 1) % QN;
-    if (next == g_qh) return;              /* full: drop (a frame polls many times over this) */
-    GfxEvent e = {type, key, x, y, button};
-    g_q[g_qt] = e; g_qt = next;
+/* ---- general quad: inverse-mapped, nearest, per output pixel ---- */
+static uint32_t add_px(uint32_t d, unsigned r, unsigned g, unsigned b, unsigned a) {
+    unsigned dr = d & 255, dg = (d >> 8) & 255, db = (d >> 16) & 255;
+    dr += r * a / 255; dg += g * a / 255; db += b * a / 255;
+    if (dr > 255) dr = 255;
+    if (dg > 255) dg = 255;
+    if (db > 255) db = 255;
+    return 0xFF000000u | (db << 16) | (dg << 8) | dr;
 }
-int gfx_poll(GfxEvent *ev) {
-    if (g_qh == g_qt) { memset(ev, 0, sizeof *ev); return GFX_EV_NONE; }
-    *ev = g_q[g_qh]; g_qh = (g_qh + 1) % QN;
-    return ev->type;
+void gfx_draw_quad(GfxTexture *t, const GfxQuad *q) {
+    if (!t || q->sw <= 0 || q->sh <= 0 || q->dw <= 0 || q->dh <= 0 || !g_lw) return;
+    float sxs = (float)g_cw / (float)g_lw, sys = (float)g_ch / (float)g_lh;     /* game -> output scale */
+    float ca = cosf(q->angle), sa = sinf(q->angle);
+    float pvx = q->dx + q->cx, pvy = q->dy + q->cy;                              /* pivot in game pixels */
+    /* bounding box of the rotated rect in game pixels */
+    float xs[4] = {q->dx, q->dx + q->dw, q->dx, q->dx + q->dw}, ys[4] = {q->dy, q->dy, q->dy + q->dh, q->dy + q->dh};
+    float minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f;
+    for (int i = 0; i < 4; i++) {
+        float rx = pvx + (xs[i] - pvx) * ca - (ys[i] - pvy) * sa, ry = pvy + (xs[i] - pvx) * sa + (ys[i] - pvy) * ca;
+        if (rx < minx) minx = rx;
+        if (rx > maxx) maxx = rx;
+        if (ry < miny) miny = ry;
+        if (ry > maxy) maxy = ry;
+    }
+    int x0 = g_cx + (int)floorf(minx * sxs), x1 = g_cx + (int)ceilf(maxx * sxs), y0 = g_cy + (int)floorf(miny * sys), y1 = g_cy + (int)ceilf(maxy * sys);
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > g_ow) x1 = g_ow;
+    if (y1 > g_oh) y1 = g_oh;
+    for (int py = y0; py < y1; py++) {
+        uint32_t *row = g_out + (size_t)py * (size_t)g_opitch;
+        for (int px = x0; px < x1; px++) {
+            float gx = ((float)(px - g_cx) + 0.5f) / sxs, gy = ((float)(py - g_cy) + 0.5f) / sys;   /* pixel centre in game px */
+            float rx = gx - pvx, ry = gy - pvy;
+            float ux = pvx + rx * ca + ry * sa - q->dx, uy = pvy - rx * sa + ry * ca - q->dy;       /* inverse rotation */
+            if (ux < 0 || uy < 0 || ux >= q->dw || uy >= q->dh) continue;
+            int u = q->sx + (int)(ux * (float)q->sw / q->dw), v = q->sy + (int)(uy * (float)q->sh / q->dh);
+            if (u < 0 || v < 0 || u >= t->w || v >= t->h) continue;
+            const unsigned char *p = t->px + ((size_t)v * (size_t)t->w + (size_t)u) * 4;
+            unsigned a = p[3] * q->a / 255, r = p[0] * q->r / 255, g = p[1] * q->g / 255, b = p[2] * q->b / 255;
+            row[px] = q->blend == GFX_BLEND_ADD ? add_px(row[px], r, g, b, a) : blend(row[px], r, g, b, a);
+        }
+    }
 }
 
-int gfxsw_to_game(int sx, int sy, int *gx, int *gy) {
-    int x = sx - g_cx, y = sy - g_cy;
-    if (x < 0 || y < 0 || x >= g_cw || y >= g_ch) { *gx = -1; *gy = -1; return 0; }
-    *gx = (int)((long)x * g_lw / g_cw);
-    *gy = (int)((long)y * g_lh / g_ch);
-    return 1;
-}
+/* ---- input ---- */
+static GfxuQueue g_q;
+static GfxuTouch g_touch;
+int gfx_poll(GfxEvent *ev) { return gfxu_pop(&g_q, ev); }
+void gfx_post_key(int key) { gfxu_push(&g_q, GFX_EV_KEY, key, 0, 0, 0); }
+void gfx_post_quit(void) { gfxu_push(&g_q, GFX_EV_QUIT, 0, 0, 0, 0); }
+
+int gfxsw_to_game(int sx, int sy, int *gx, int *gy) { return gfxu_to_game(sx, sy, g_cx, g_cy, g_cw, g_ch, g_lw, g_lh, gx, gy); }
 void gfxsw_touch(int down, int px, int py) {
-    static int was_down, lx = -1, ly = -1;
+    int gx = -1, gy = -1;
     if (down) {
         int sx = (int)((long)(px - g_tminx) * g_ow / (g_tmaxx - g_tminx + 1));
         int sy = (int)((long)(py - g_tminy) * g_oh / (g_tmaxy - g_tminy + 1));
-        gfxsw_to_game(sx, sy, &lx, &ly);
-        push(GFX_EV_MOUSE_MOVE, 0, lx, ly, 0);
-        if (!was_down) push(GFX_EV_MOUSE_DOWN, 0, lx, ly, 1);
-    } else if (was_down) {
-        push(GFX_EV_MOUSE_UP, 0, lx, ly, 1);
-        push(GFX_EV_MOUSE_MOVE, 0, -1, -1, 0);
+        gfxsw_to_game(sx, sy, &gx, &gy);
     }
-    was_down = down;
+    gfxu_touch(&g_q, &g_touch, down, gx, gy);
 }
-void gfxsw_key(int key) { push(GFX_EV_KEY, key, 0, 0, 0); }
-void gfxsw_quit(void) { push(GFX_EV_QUIT, 0, 0, 0, 0); }
+void gfxsw_key(int key) { gfx_post_key(key); }
+void gfxsw_quit(void) { gfx_post_quit(); }

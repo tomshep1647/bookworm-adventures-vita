@@ -1,5 +1,12 @@
-/* gfx_sdl.c - SDL2 backend for gfx.h (PC). */
+/* gfx_sdl.c - SDL2 renderer backend for gfx.h (PC and PS Vita). See gfx.h for the frame model.
+ *
+ * The game draws into an RGBA render-target texture of the logical size (800x600). gfx_end_canvas draws that texture
+ * onto the window/screen, letterboxed, with linear filtering (bilinear). If the renderer has no render targets the
+ * backend draws straight to the screen through a viewport and scale instead (logged by gfx_describe).
+ * Mouse and finger positions are mapped by us (gfx_util.h), not by SDL_RenderSetLogicalSize, so PC and Vita take the
+ * same path; touch-to-mouse emulation in SDL is switched off and SDL_FINGER* events are used. */
 #include "gfx.h"
+#include "gfx_util.h"
 #include <SDL.h>
 #include <stdio.h>
 
@@ -7,90 +14,187 @@ struct GfxTexture { SDL_Texture *tex; int w, h; };
 
 static SDL_Window *g_win;
 static SDL_Renderer *g_ren;
+static SDL_Texture *g_canvas;          /* render target, NULL = fallback (viewport + scale) */
+static int g_lw, g_lh;
+static int g_on_canvas;                /* 1 while draws go to the canvas */
+static GfxuQueue g_q;
+static GfxuTouch g_touch;
+static char g_desc[300];
 
-int gfx_init(const char *title, int logical_w, int logical_h, int window_w, int window_h) {
+static void out_size(int *w, int *h) { SDL_GetRendererOutputSize(g_ren, w, h); }
+static void letterbox(int *x, int *y, int *w, int *h) { int ow, oh; out_size(&ow, &oh); gfxu_letterbox(ow, oh, g_lw, g_lh, x, y, w, h); }
+static void begin_canvas(void) {
+    if (g_canvas) SDL_RenderSetViewport(g_ren, NULL), SDL_SetRenderTarget(g_ren, g_canvas);
+    else {
+        int x, y, w, h; letterbox(&x, &y, &w, &h);
+        SDL_Rect vp = {x, y, w, h};
+        SDL_RenderSetViewport(g_ren, &vp);
+        SDL_RenderSetScale(g_ren, (float)w / (float)g_lw, (float)h / (float)g_lh);
+    }
+    g_on_canvas = 1;
+}
+
+int gfx_init(const char *title, int lw, int lh, int ww, int wh) {
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");      /* we turn finger events into mouse events ourselves */
+    SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return -1; }
-    g_win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, window_w, window_h, SDL_WINDOW_RESIZABLE);
+    g_win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ww, wh, SDL_WINDOW_RESIZABLE);
     if (!g_win) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); SDL_Quit(); return -1; }
     g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     if (!g_ren) g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_SOFTWARE);
     if (!g_ren) { fprintf(stderr, "SDL_CreateRenderer: %s\n", SDL_GetError()); SDL_DestroyWindow(g_win); SDL_Quit(); return -1; }
-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
-    SDL_RenderSetLogicalSize(g_ren, logical_w, logical_h);   /* letterboxed scaling, like the Vita will need */
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");   /* applies to textures created from here on */
     SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
+    g_lw = lw; g_lh = lh;
+    SDL_RendererInfo ri; memset(&ri, 0, sizeof ri);
+    SDL_GetRendererInfo(g_ren, &ri);
+    if (ri.flags & SDL_RENDERER_TARGETTEXTURE)
+        g_canvas = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_TARGET, lw, lh);
+    int ow, oh; out_size(&ow, &oh);
+    int x, y, w, h; gfxu_letterbox(ow, oh, lw, lh, &x, &y, &w, &h);
+    snprintf(g_desc, sizeof g_desc, "SDL %d.%d.%d renderer '%s'%s%s, screen %dx%d, canvas %dx%d -> %dx%d at x %d y %d, %s",
+             SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_PATCHLEVEL, ri.name ? ri.name : "?",
+             ri.flags & SDL_RENDERER_ACCELERATED ? ", accelerated" : ", software", ri.flags & SDL_RENDERER_PRESENTVSYNC ? ", vsync" : "",
+             ow, oh, lw, lh, w, h, x, y, g_canvas ? "bilinear via render target" : "NO render targets: viewport + scale fallback");
+    begin_canvas();
     return 0;
 }
 void gfx_shutdown(void) {
+    if (g_canvas) SDL_DestroyTexture(g_canvas);
     if (g_ren) SDL_DestroyRenderer(g_ren);
     if (g_win) SDL_DestroyWindow(g_win);
-    g_ren = NULL; g_win = NULL;
+    g_canvas = NULL; g_ren = NULL; g_win = NULL;
     SDL_Quit();
 }
 void gfx_set_title(const char *title) { if (g_win) SDL_SetWindowTitle(g_win, title); }
+const char *gfx_describe(void) { return g_desc; }
 
 GfxTexture *gfx_texture_create(int w, int h, const unsigned char *rgba) {
     GfxTexture *t = (GfxTexture *)SDL_calloc(1, sizeof *t);
     if (!t) return NULL;
     t->tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, w, h);  /* bytes R,G,B,A */
     if (!t->tex) { fprintf(stderr, "SDL_CreateTexture %dx%d: %s\n", w, h, SDL_GetError()); SDL_free(t); return NULL; }
-    SDL_UpdateTexture(t->tex, NULL, rgba, w * 4);
+    if (rgba) SDL_UpdateTexture(t->tex, NULL, rgba, w * 4);
     SDL_SetTextureBlendMode(t->tex, SDL_BLENDMODE_BLEND);
     t->w = w; t->h = h;
     return t;
 }
-void gfx_texture_update(GfxTexture *t, const unsigned char *rgba) {
-    if (t) SDL_UpdateTexture(t->tex, NULL, rgba, t->w * 4);
-}
-void gfx_texture_destroy(GfxTexture *t) {
-    if (!t) return;
-    SDL_DestroyTexture(t->tex);
-    SDL_free(t);
-}
+void gfx_texture_update(GfxTexture *t, const unsigned char *rgba) { if (t) SDL_UpdateTexture(t->tex, NULL, rgba, t->w * 4); }
+void gfx_texture_destroy(GfxTexture *t) { if (t) { SDL_DestroyTexture(t->tex); SDL_free(t); } }
 
 void gfx_clear(unsigned char r, unsigned char g, unsigned char b) {
+    if (!g_on_canvas) begin_canvas();
     SDL_SetRenderDrawColor(g_ren, r, g, b, 255);
     SDL_RenderClear(g_ren);
 }
 void gfx_fill_rect(int x, int y, int w, int h, unsigned char r, unsigned char g, unsigned char b, unsigned char a) {
+    if (!g_on_canvas) begin_canvas();
     SDL_Rect rc = {x, y, w, h};
     SDL_SetRenderDrawColor(g_ren, r, g, b, a);
     SDL_RenderFillRect(g_ren, &rc);
 }
 void gfx_draw(GfxTexture *t, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh) {
+    if (!t) return;
+    if (!g_on_canvas) begin_canvas();
     SDL_Rect s = {sx, sy, sw, sh}, d = {dx, dy, dw, dh};
+    SDL_SetTextureColorMod(t->tex, 255, 255, 255);
+    SDL_SetTextureAlphaMod(t->tex, 255);
+    SDL_SetTextureBlendMode(t->tex, SDL_BLENDMODE_BLEND);
     SDL_RenderCopy(g_ren, t->tex, &s, &d);
 }
-void gfx_present(void) { SDL_RenderPresent(g_ren); }
+void gfx_draw_quad(GfxTexture *t, const GfxQuad *q) {
+    if (!t) return;
+    if (!g_on_canvas) begin_canvas();
+    SDL_Rect s = {q->sx, q->sy, q->sw, q->sh};
+    SDL_FRect d = {q->dx, q->dy, q->dw, q->dh};
+    SDL_FPoint c = {q->cx, q->cy};
+    SDL_SetTextureColorMod(t->tex, q->r, q->g, q->b);
+    SDL_SetTextureAlphaMod(t->tex, q->a);
+    SDL_SetTextureBlendMode(t->tex, q->blend == GFX_BLEND_ADD ? SDL_BLENDMODE_ADD : SDL_BLENDMODE_BLEND);
+    SDL_RenderCopyExF(g_ren, t->tex, &s, &d, (double)q->angle * 57.29577951308232, &c, SDL_FLIP_NONE);
+}
+
+void gfx_end_canvas(void) {
+    if (!g_on_canvas) return;
+    g_on_canvas = 0;
+    if (g_canvas) {
+        SDL_SetRenderTarget(g_ren, NULL);
+        SDL_RenderSetViewport(g_ren, NULL);
+        SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255);
+        SDL_RenderClear(g_ren);                            /* the bars */
+        int x, y, w, h; letterbox(&x, &y, &w, &h);
+        SDL_Rect d = {x, y, w, h};
+        SDL_SetTextureBlendMode(g_canvas, SDL_BLENDMODE_NONE);
+        SDL_RenderCopy(g_ren, g_canvas, NULL, &d);
+    } else {
+        SDL_RenderSetViewport(g_ren, NULL);
+        SDL_RenderSetScale(g_ren, 1.0f, 1.0f);
+    }
+}
+void gfx_draw_screen(GfxTexture *t, int x, int y) {
+    if (!t) return;
+    gfx_end_canvas();
+    SDL_Rect d = {x, y, t->w, t->h};
+    SDL_SetTextureColorMod(t->tex, 255, 255, 255);
+    SDL_SetTextureAlphaMod(t->tex, 255);
+    SDL_SetTextureBlendMode(t->tex, SDL_BLENDMODE_BLEND);
+    SDL_RenderCopy(g_ren, t->tex, NULL, &d);
+}
+void gfx_present(void) {
+    gfx_end_canvas();
+    SDL_RenderPresent(g_ren);
+    begin_canvas();                    /* the next frame starts on the canvas */
+}
+
+/* ---- input ---- */
+static void to_game(float wx, float wy, int *gx, int *gy) {
+    int ow, oh, x, y, w, h; out_size(&ow, &oh);
+    gfxu_letterbox(ow, oh, g_lw, g_lh, &x, &y, &w, &h);
+    gfxu_to_game((int)wx, (int)wy, x, y, w, h, g_lw, g_lh, gx, gy);
+}
+void gfx_post_key(int key) { gfxu_push(&g_q, GFX_EV_KEY, key, 0, 0, 0); }
+void gfx_post_quit(void) { gfxu_push(&g_q, GFX_EV_QUIT, 0, 0, 0, 0); }
 
 int gfx_poll(GfxEvent *ev) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
-        ev->key = ev->x = ev->y = ev->button = 0;
-        if (e.type == SDL_QUIT) { ev->type = GFX_EV_QUIT; return ev->type; }
-        /* with SDL_RenderSetLogicalSize, SDL reports mouse positions in logical (game) pixels */
-        if (e.type == SDL_MOUSEMOTION) { ev->type = GFX_EV_MOUSE_MOVE; ev->x = e.motion.x; ev->y = e.motion.y; return ev->type; }
-        if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) {
-            ev->type = e.type == SDL_MOUSEBUTTONDOWN ? GFX_EV_MOUSE_DOWN : GFX_EV_MOUSE_UP;
-            ev->x = e.button.x; ev->y = e.button.y;
-            ev->button = e.button.button == SDL_BUTTON_LEFT ? 1 : e.button.button == SDL_BUTTON_MIDDLE ? 2 : 3;
-            return ev->type;
-        }
-        if (e.type == SDL_KEYDOWN) {
-            ev->type = GFX_EV_KEY;
+        int gx, gy;
+        switch (e.type) {
+        case SDL_QUIT: gfx_post_quit(); break;
+        case SDL_MOUSEMOTION: to_game((float)e.motion.x, (float)e.motion.y, &gx, &gy); gfxu_push(&g_q, GFX_EV_MOUSE_MOVE, 0, gx, gy, 0); break;
+        case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP:
+            to_game((float)e.button.x, (float)e.button.y, &gx, &gy);
+            gfxu_push(&g_q, e.type == SDL_MOUSEBUTTONDOWN ? GFX_EV_MOUSE_DOWN : GFX_EV_MOUSE_UP, 0, gx, gy,
+                      e.button.button == SDL_BUTTON_LEFT ? 1 : e.button.button == SDL_BUTTON_MIDDLE ? 2 : 3);
+            break;
+        case SDL_FINGERDOWN: case SDL_FINGERMOTION: case SDL_FINGERUP: {
+            /* tfinger.x/y are 0..1 over the whole screen; the Vita panel covers the screen exactly */
+            static SDL_FingerID cur; static int have;
+            if (e.type == SDL_FINGERDOWN && !have) { cur = e.tfinger.fingerId; have = 1; }
+            if (!have || e.tfinger.fingerId != cur) break;
+            int ow, oh; out_size(&ow, &oh);
+            to_game(e.tfinger.x * (float)ow, e.tfinger.y * (float)oh, &gx, &gy);
+            gfxu_touch(&g_q, &g_touch, e.type != SDL_FINGERUP, gx, gy);
+            if (e.type == SDL_FINGERUP) have = 0;
+            break; }
+        case SDL_KEYDOWN: {
+            int k;
             switch (e.key.keysym.sym) {
-            case SDLK_LEFT: ev->key = GFX_KEY_LEFT; break;
-            case SDLK_RIGHT: ev->key = GFX_KEY_RIGHT; break;
-            case SDLK_UP: ev->key = GFX_KEY_UP; break;
-            case SDLK_DOWN: ev->key = GFX_KEY_DOWN; break;
-            case SDLK_ESCAPE: ev->key = GFX_KEY_ESCAPE; break;
-            case SDLK_SPACE: ev->key = GFX_KEY_SPACE; break;
-            case SDLK_RETURN: case SDLK_KP_ENTER: ev->key = GFX_KEY_ENTER; break;
-            case SDLK_TAB: ev->key = GFX_KEY_TAB; break;
-            default: ev->key = GFX_KEY_OTHER; break;
+            case SDLK_LEFT: k = GFX_KEY_LEFT; break;
+            case SDLK_RIGHT: k = GFX_KEY_RIGHT; break;
+            case SDLK_UP: k = GFX_KEY_UP; break;
+            case SDLK_DOWN: k = GFX_KEY_DOWN; break;
+            case SDLK_ESCAPE: k = GFX_KEY_ESCAPE; break;
+            case SDLK_SPACE: k = GFX_KEY_SPACE; break;
+            case SDLK_RETURN: case SDLK_KP_ENTER: k = GFX_KEY_ENTER; break;
+            case SDLK_TAB: k = GFX_KEY_TAB; break;
+            default: k = GFX_KEY_OTHER; break;
             }
-            return ev->type;
+            gfx_post_key(k);
+            break; }
+        default: break;
         }
+        if (g_q.head != g_q.tail) break;
     }
-    ev->type = GFX_EV_NONE; ev->key = 0;
-    return GFX_EV_NONE;
+    return gfxu_pop(&g_q, ev);
 }

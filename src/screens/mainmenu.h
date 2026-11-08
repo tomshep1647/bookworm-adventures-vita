@@ -9,6 +9,7 @@
 #ifndef MAINMENU_H
 #define MAINMENU_H
 #include "canvas.h"
+#include "painter.h"
 
 enum { MM_ADVENTURE, MM_MINIGAMES, MM_ARENA, MM_HALLOFFAME, MM_OPTIONS, MM_QUIT, MM_TOME, MM_CHANGE_USER, MM_COUNT };
 
@@ -23,7 +24,8 @@ typedef struct {
 void mm_init(MainMenu *m, const char *profile_name);
 /* read the unlock flags from the profile (keys named in the exe: UnlockedMiniGames, UnlockedArena, UnlockedBestiary) */
 void mm_read_profile(MainMenu *m);
-void mm_draw(const MainMenu *m, Canvas *c);
+void mm_paint(const MainMenu *m, Painter *p);    /* the menu through any painter (software or GPU) */
+void mm_draw(const MainMenu *m, Canvas *c);      /* = mm_paint with the software canvas painter */
 /* the button at (x, y) in 800x600 coordinates, -1 if none (locked buttons are not hit) */
 int mm_hit(const MainMenu *m, int x, int y);
 const char *mm_name(int button);
