@@ -87,6 +87,12 @@ $(VB)/obj/%.o: %.c $(wildcard src/*/*.h) | $(B)
 	@mkdir -p $(dir $@)
 	@test -x $(VCC) || { echo "arm-vita-eabi-gcc not found; set VITASDK (now $(VITASDK))"; exit 1; }
 	$(VCC) $(VCFLAGS) -c $< -o $@
+# main.c shows BUILD_ID: rebuild it whenever the ID changes (the stamp is rewritten only when it differs)
+$(VB)/build_id.stamp: FORCE
+	@mkdir -p $(VB); echo '$(BUILD_ID)' | cmp -s - $@ || echo '$(BUILD_ID)' > $@
+$(VB)/obj/src/vita/main.o: $(VB)/build_id.stamp
+.PHONY: FORCE
+FORCE:
 # vmtest.c becomes a function the Vita app calls (Triangle on the test screen)
 $(VB)/obj/tests/vmtest.o: VCFLAGS += -Dmain=vmtest_main -DVMTEST_PAK -DVMTEST_LOG
 
