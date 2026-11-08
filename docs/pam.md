@@ -69,7 +69,7 @@ Findings (V = verified here on the files or the render, S = from PopStudio only,
 - **Additive.** V: the append additive flag (0x4000) is never set in any file, so additive blending comes from the `(add)` part-name prefix.
 - **Not in version 1.** Image size, sprite names/rates/work areas, `main_sprite` flag exist only in versions 4+ (PopStudio). Our files are all version 1.
 
-## Checkpoint 3: mmlex against the native screen (`tools/pam.py` + a scratch compositor, not in git)
+## Checkpoint 3: mmlex against the native screen (`tools/pamrender.py`, `tests/pamrender_test.py`; PC only, needs ffmpeg and the owner's reference screenshot, skipped without them; never built for the Vita)
 Drew mmlex's main timeline (frames 0..160 of `idle`) with the rules above (parts via their JPG + `_` mask, ascending id, no scaling):
 - The result is Lex, assembled correctly (head, glasses, bow tie, tail), upright, at **1:1 scale**.
 - Fit against `reference/native/menu.png` on the opaque green-body pixels above the book (5,504 px): **mean |diff| 2.4 summed over R,G,B**
