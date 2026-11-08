@@ -10,7 +10,7 @@ All integers little-endian.
 | 0 | u32 | 0xBAF01954 | magic (bytes `54 19 F0 BA`); same in all 269 `images/pam/*.pam` |
 | 4 | u32 | 1 | version; 1 in all 269 files |
 | 8 | u8 | 12 | frame rate (fps). TODO(verify): value only, plausible; frames not read yet |
-| 9 | i16 x4 | 0, 0, 4500, 6000 | x, y, w, h. Units unknown: TODO(verify). Not pixels (800x600 menu); 4500/6000 = 225x300 if /20 (twips) |
+| 9 | i16 x4 | 0, 0, 4500, 6000 | x, y, w, h. /20 = pixels: 225x300 px. **Verified** by drawing mmlex at 1:1 against the native screen (Checkpoint 3 below); the x,y origin is 0,0 in every file checked there (mmlex) |
 | 17 | u16 | 24 | part count |
 | 19 | parts | | per part: u16 name length, name bytes, then 6 bytes |
 
@@ -19,14 +19,11 @@ All integers little-endian.
   convention for additive blending, which the prefix says but is not proven here; strip it to get the file name.
 - **Image files:** each part name (prefix stripped) matches a file in `images/pam/images/` (jpg + `_` mask gif, same convention as
   docs/resources.md): checked for all 24.
-- **The 6 bytes after each name** are all zero in mmlex: meaning unknown (candidates: per-part size or cel counts); TODO(verify) against
-  other .pam files, which may have non-zero values.
-- **The 6 bytes after each name** are three i16 (x, y, rot) in the same shape as a change record (below). Zero for 4,537 of ~5,000
-  parts, non-zero for 474 (e.g. `3SeaWitch` `3Seawitch_UprArm` = 1986, 498, 113; `3Seawitch_LwrArm` = 1081, 476, 0).
-  **They are not a default transform that the image's wrapper sprite repeats**: in every file the one-frame wrapper sprite of a
-  part has x=y=rot=0 (checked 5,018 wrappers; 474 non-zero parts all have a zero wrapper), so they are extra data. Likely the part's
-  origin/anchor offset. TODO(verify) meaning and units; ordering x,y,rot is by analogy with change records, and the third value is
-  usually 0, as rotation would be.
+- **The 6 bytes after each name** = the part's own transform: `i16 rot, i16 x, i16 y` in that order, rot/1000 radians, x and y /20 pixels.
+  Source: PopStudio `ImageInfo` Read for version 1 (concept only: rotation as sin/cos, translation in twips). **Verified**:
+  with it mmlex's parts assemble into Lex at 1:1 (Checkpoint 3). Zero for 4,537 of ~5,000 parts, non-zero for 474 (`3Seawitch_UprArm`:
+  rot 1.986 rad, x 24.9, y 5.65). My first reading (x, y, rot) was wrong; the field order is rot, x, y. It is applied to the image
+  first, then the sprite/object transform on top (the image wrappers' own change records are all 0,0,0, which is why it looked redundant).
 
 ## Checkpoint 2: sprites, timelines, frames (verified: all 269 files parse to exactly the last byte, `tools/pam.py`, `tests/pamtest.py`)
 No PopStudio checkout was available (`~/refs/PopStudio` absent); everything below is from the bytes. Layout after the part list:
@@ -39,28 +36,46 @@ No PopStudio checkout was available (`~/refs/PopStudio` absent); everything belo
 No names, rates or work areas per sprite. Sprite index = position in the list; the main timeline is the animation itself and
 holds the labels and commands (10Codex main: 261 frames, label `intro`).
 
-**Frame:** `u8 flags`, then in this order, each present when its bit is set. Bits 0xC0 never occur (parser rejects them).
+**Frame:** `u8 flags`, then in this order, each present when its bit is set. Flag names from PopStudio `FrameFlags`; byte layouts
+confirmed by our files (all 269 end exactly at EOF, and every id is consistent, see below). Counts: `u8 n`, and 255 means a `u16`
+count follows (PopStudio; no file here needs it).
 | bit | content |
 |---|---|
-| 0x01 remove | u8 n, n x u16 object id |
-| 0x02 append | u8 n, n x (u16 `id` | 0x8000 if the resource is a sprite, u8 resource index) |
-| 0x04 change | u8 n, n x (u16 `id` | flags, i16 x, i16 y, [i16 rot if 0x4000], [u8 r,g,b,a if 0x2000]) |
+| 0x01 remove | n x object id: `u16`, 2047 = escape, then `i32` (PopStudio; not needed here) |
+| 0x02 append | n x: `u16 v` (id = v & 2047, 2047 = escape + `i32`; 0x8000 resource is a sprite; 0x4000 additive; 0x2000 + `i16` preload frames; 0x1000 + string name; 0x0800 + `i32` timescale/65536), then `u8 resource` |
+| 0x04 change | n x: `u16 v` (id = v & 1023, 1023 = escape + `i32`; 0x4000 `i16` rotation/1000 rad comes first; then always `i16 x, i16 y` /20 px; 0x2000 then `u8 r,g,b,a`). PopStudio also has 0x1000 matrix, 0x0800 long coords, 0x8000 src rect, 0x0400 anim frame; **none occur in any of the 269 files**, the parser rejects them |
 | 0x08 label | u16 length + string |
-| 0x10 stop | no payload (seen 12 times: 6x flags 0x11, 5x 0x14, ...) |
-| 0x20 commands | u8 n, n x (string, string) |
+| 0x10 stop | no payload |
+| 0x20 commands | u8 n, n x (string command, string parameter): Flash `fscommand("cmd", "param")` (PopStudio's XFL import reads exactly that) |
 
-Evidence:
-- The append record was found from mmlex: the 4 first sprites are 14-byte one-frame wrappers `01 00 | 06 | 01 00 00 i | 01 00 00 00 00 00 00`
-  = append (id 0, image i) + change (id 0, x=y=0); sprite 4 appends `00 80 02` `01 80 03` = objects 0, 1 = sprites 2, 3.
-  In sprite types the resource index is a sprite index (0x8000 set), otherwise an index into the part list. In all files only
-  resource-flag values 0 and 0x8000 occur (additive is therefore only the `(add)` name prefix, not a flag here).
-- Change object id = the id given in the append (main timeline of 10Codex: append ids 0,2,6,0x53,0x54, changes use the same ids), not the
-  position. So the u16 in an append is an object id chosen by the file, the u8 is what it shows.
-- Change flags seen: 0x2000 and 0x4000, alone or together (counts over all files: none 64,370; colour 67,795; rotation 432,782;
-  both 44,384). Position always present. A colour alpha ramp 00,26,4d,74 (+0x27 per frame) in 10Codex proves RGBA order with alpha last;
-  rotation in `mmlex` sprite 0x32 is a steady ramp (-57,-105,-146...), consistent with an angle. Units of x/y/rot unknown: TODO(verify)
-  (header size 4500x6000 suggests twips /20 for x,y; rotation maybe /1000 rad).
-- Command names seen (examples; data, not dumped): PLAYSOUND (72), causeDamage (466), causeFlinch (132), head, monsterwidth/-height (31),
-  NOFLINCH, CUTSCENE, LEXHIDE. These are the hooks battle code reads (docs/engine_api.md / script side not yet matched).
-- Open: semantics (z-order = ?, additive from name, whether the remove id is the same id space, sprite frame loop/stop behaviour),
-  not just syntax. Syntax is verified by exact end-of-file on all 269 files, which is strong evidence for field sizes but not meaning.
+Findings (V = verified here on the files or the render, S = from PopStudio only, TODO(verify) against the engine):
+- **Units.** V: x, y, width, height of the header and every x/y in a change or part record are /20 = pixels (twips); header position
+  (0,0) and size 225x300 px for mmlex. V: rotation is /1000 radians (a steady +0.128 rad/frame ramp in `mmlex` sprite 0x32; assembled Lex
+  matches the screenshot). Matrix form (S, standard 2D, y down): a=cos, b=sin, c=-sin, d=cos; x' = a·x + c·y + tx, y' = b·x + d·y + ty.
+- **Frame rate.** V value (12 in mmlex). Version 1 has one rate for the whole file (PopStudio: sprites copy the header rate when version < 4).
+- **Ids are layers / z-order.** S: PopStudio's XFL writer makes one Flash layer per object id, sorted so that the higher id is on top. Draw
+  objects in ascending id; V: the ids are consistent with that in all files: no append over a live id, no remove of a dead id, no change
+  of a dead id. The resource `u8` in an append is the sprite index (0x8000) or part index. V: every append has a change record for the same id in the
+  same frame (28,798 of 28,798), so an object is positioned the frame it appears. S: an object keeps its last transform and colour until
+  changed; initial = identity, white.
+- **Remove.** V (consistency) / S: removes the object id from the display list; the id can be appended again later (mmlex main reuses ids).
+- **Sprites loop.** S: PopStudio draws a child sprite's frame as `(parent_frame - frame_when_appended) % child_frame_count`.
+- **Stop.** S: only the main timeline's stop means "stop here" (PopStudio imports `stop();`); V: it occurs 1,804 times in main timelines
+  (mmlex: after idle at 168, after each reaction) and 13 times in sub-sprites, whose meaning is unknown (TODO(verify)).
+- **Labels and commands.** V: labels exist only in main timelines (2,301; mmlex: idle, welcome, adventure, arena, minigames, options, halloffame, ...,
+  winter), commands only in main timelines (1,078; e.g. `PLAYSOUND SOUND_LEX_WARPOUT`, `causeDamage`). A label names where the engine jumps
+  (`GetPopAnimLabelFrame` is in docs/engine_api.md); a command is passed to the host when the frame is reached. TODO(verify): whether the
+  host reads them on every pass, and what the engine does with labels (jump then play to the next stop).
+- **Additive.** V: the append additive flag (0x4000) is never set in any file, so additive blending comes from the `(add)` part-name prefix.
+- **Not in version 1.** Image size, sprite names/rates/work areas, `main_sprite` flag exist only in versions 4+ (PopStudio). Our files are all version 1.
+
+## Checkpoint 3: mmlex against the native screen (`tools/pam.py` + a scratch compositor, not in git)
+Drew mmlex's main timeline (frames 0..160 of `idle`) with the rules above (parts via their JPG + `_` mask, ascending id, no scaling):
+- The result is Lex, assembled correctly (head, glasses, bow tie, tail), upright, at **1:1 scale**.
+- Fit against `reference/native/menu.png` on the opaque green-body pixels above the book (5,504 px): **mean |diff| 2.4 summed over R,G,B**
+  at animation origin = screen **(290, 269)** (search window ±20 px, minimum interior). The measured Lex box 303..490 x 279..552 sits
+  inside the 225x300 animation rectangle at 290..515 x 269..569 (box starts 13 px right, 10 px down). The idle frames compare identically (the head
+  does not move in this region), so the frame is not pinned by this test. Not yet checked: eyes/blink frames, parts below the book (it covers them),
+  colour tint and the additive parts. Lex's shadow edge and the book overlap were excluded.
+- Placement TODO(verify): (290, 269) is a fit, not a rule from the files; the header position is 0,0. The menu code may centre or offset the
+  animation (the original calls with some origin).
