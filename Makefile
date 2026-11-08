@@ -47,3 +47,49 @@ test-gc: | $(B)
 
 clean:
 	rm -rf $(B)
+
+# ---------------------------------------------------------------------------------------------------------------
+# PS Vita build (VitaSDK, no extra vdpm packages needed yet). Output: build/vita/bookworm-test.vpk
+# The VPK holds only our code. Game data is read from ux0:data/bookworm/ (copy build/extracted/* there).
+VITASDK  ?= $(HOME)/vitasdk
+VBIN     := $(VITASDK)/bin
+VCC      := $(VBIN)/arm-vita-eabi-gcc
+VB       := $(B)/vita
+VITA_TITLEID := BKWM00001
+VITA_NAME    := Bookworm Vita Test
+VITA_VER     := 01.00
+VFONT_DIR    := $(VITASDK)/share/gcc-arm-vita-eabi/samples/common
+BUILD_ID     := $(shell git describe --always --dirty 2>/dev/null || echo nogit)
+VCFLAGS  := -O2 -Wall -Wextra -std=gnu99 -D_DEFAULT_SOURCE -DBUILD_ID='"$(BUILD_ID)"' \
+            -Isrc/vm -Isrc/res -Isrc/vita -Ithird_party/stb -I$(VFONT_DIR)
+VITA_SRC := $(VMSRC) $(RESSRC) src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/main.c tests/vmtest.c
+VITA_OBJ := $(patsubst %.c,$(VB)/obj/%.o,$(VITA_SRC))
+VITA_LIBS := -lSceDisplay_stub -lSceCtrl_stub -lSceSysmem_stub -lSceLibKernel_stub -lm
+
+.PHONY: vita vita-preview
+vita: $(VB)/bookworm-test.vpk
+
+$(VB)/obj/%.o: %.c $(wildcard src/*/*.h) | $(B)
+	@mkdir -p $(dir $@)
+	@test -x $(VCC) || { echo "arm-vita-eabi-gcc not found; set VITASDK (now $(VITASDK))"; exit 1; }
+	$(VCC) $(VCFLAGS) -c $< -o $@
+# vmtest.c becomes a function the Vita app calls (Triangle on the test screen)
+$(VB)/obj/tests/vmtest.o: VCFLAGS += -Dmain=vmtest_main
+
+$(VB)/bookworm.elf: $(VITA_OBJ)
+	$(VCC) -Wl,-q $(VITA_OBJ) -o $@ $(VITA_LIBS)
+$(VB)/eboot.bin: $(VB)/bookworm.elf
+	$(VBIN)/vita-elf-create $< $(VB)/bookworm.velf
+	$(VBIN)/vita-make-fself -s $(VB)/bookworm.velf $@
+$(VB)/param.sfo:
+	@mkdir -p $(VB)
+	$(VBIN)/vita-mksfoex -s APP_VER=$(VITA_VER) -s TITLE_ID=$(VITA_TITLEID) "$(VITA_NAME)" $@
+$(VB)/bookworm-test.vpk: $(VB)/eboot.bin $(VB)/param.sfo
+	rm -f $@
+	$(VBIN)/vita-pack-vpk -s $(VB)/param.sfo -b $(VB)/eboot.bin $@
+
+# The same test screen rendered on PC to build/vita-preview.ppm (check layout without the device)
+vita-preview: $(RESSRC) src/vita/*.c src/vita/*.h | $(B)
+	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE -Isrc/res -Isrc/vita -Ithird_party/stb -I$(VFONT_DIR) \
+	  $(RESSRC) src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/preview_pc.c -o $(B)/vita-preview -lm
+	$(B)/vita-preview $(B)/extracted $(B)/vita-preview.ppm

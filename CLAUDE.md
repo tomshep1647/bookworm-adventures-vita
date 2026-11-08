@@ -33,6 +33,7 @@ src/vm/           lvm.c / lvm.h - interpreter for the game's Lua bytecode (porta
 src/res/          fs.c (case-insensitive game paths), resources.c (resources.xml), image.c (JPG/PNG/GIF + mask -> RGBA)
 src/gfx/          gfx.h drawing/input interface; gfx_sdl.c PC backend
 src/pc/           resview.c - SDL2 image viewer (`make resview`, needs libsdl2-dev)
+src/vita/         Vita test app: main.c (SceDisplay/SceCtrl), swfb.c + viewer.c (portable software screen), preview_pc.c
 third_party/stb/  stb_image.h (vendored decoder, public domain)
 tests/            vmtest.c (load all scripts + run main chunks against stubs), vmcall.c (call real script functions),
                   restest.c (manifest parse + decode every manifest image)
@@ -40,9 +41,11 @@ tools/            unpak.py (pak extractor), luac50.py (bytecode parser module), 
 docs/opcodes.md   bytecode format and full opcode table
 docs/natives.md   library semantics and the evidence for them (0-based dialect)
 docs/resources.md resources.xml, image/mask conventions, what is decoded and what is not
+docs/vita.md      Vita build, test screen, portability checks, vdpm packages
 scripts/          run_vmtest.sh
 ```
-Commands: `make extract` (needs `input/main.pak`), `make` (build), `make test`, `make test-gc` (GC stress + sanitizers).
+Commands: `make extract` (needs `input/main.pak`), `make` (build), `make test`, `make test-gc` (GC stress + sanitizers),
+`make vita` (VPK, VitaSDK in `~/vitasdk`), `make vita-preview` (render the Vita test screen on PC).
 Disassemble a script: `python3 tools/dis.py build/extracted/scripts/BattleEngine.luc` (`-f NAME` or `-f LINE` for one function).
 
 ## What the pak contains (5,157 files)
@@ -108,7 +111,7 @@ LuaPlus-style **Lua 5.0** dialect. Summary:
 
 ## Roadmap
 1. ~~**VM completion:** the missing natives, then a simple mark-and-sweep GC, with regression tests in `tests/`.~~ Done
-   (PC only; not yet compiled with VitaSDK). Open: the TODO(verify) items in docs/natives.md and docs/opcodes.md.
+   (compiles with VitaSDK, warning-free; runs on PC only so far). Open: the TODO(verify) items in docs/natives.md and docs/opcodes.md.
 2. **Resource layer** (in progress, PC only; see docs/resources.md). Done: `resources.xml` parser, JPG/PNG/GIF + mask to
    RGBA (test suite), `gfx_*` interface + SDL2 viewer (compiles; not yet run). Open: JPEG 2000 (19 manifest images),
    fonts, OGG audio. Keep all drawing behind `gfx_*` so PC (SDL2) and Vita backends can differ.
@@ -116,7 +119,7 @@ LuaPlus-style **Lua 5.0** dialect. Summary:
    screen is 960x544, so plan scaling. First visible goal: the main menu.
 4. **One battle:** Lex against one early enemy via `BattleEngine` (letter board, word entry, dictionary check, damage, enemy
    animation via `.pam`, UI, sounds).
-5. **Vita port:** VitaSDK build (`VITASDK=/usr/local/vitasdk`), VPK packaging, data under `ux0:data/`. Rendering via vitaGL or
+5. **Vita port:** (started: `make vita` builds a test VPK, see docs/vita.md; VitaSDK is in `~/vitasdk`) VPK packaging, data under `ux0:data/`. Rendering via vitaGL or
    SDL2-for-Vita (decide then; libshacccg is installed on the owner's Vita). Log to `ux0:data/<app>/log.txt` so the owner can
    send crashes back. Check memory early: texture budget and the GC.
 

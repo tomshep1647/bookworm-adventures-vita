@@ -32,7 +32,8 @@ int main(int argc, char **argv) {
     table_sets(L, L->registry, "stubmeta", vtab(stubmeta));   /* held from C: must be rooted for the GC */
     Table *gm = vm_newtable(); table_sets(L, gm, "__index", vcf(stub_index)); L->globals->meta = gm;
     vm_register(L, "RegisterLinkedClass", stub_noop);   /* real one comes from ClassLink.lua once loaded */
-    FILE *lf = fopen(argv[2], "r"); char line[1024]; int total = 0, loaded = 0, ran = 0, failed = 0;
+    FILE *lf = fopen(argv[2], "r"); char line[1024];
+    if (!lf) { printf("cannot open %s\n", argv[2]); vm_free(L); return 2; } int total = 0, loaded = 0, ran = 0, failed = 0;
     Err errs[200]; int nerr = 0;
     while (fgets(line, sizeof line, lf)) {
         line[strcspn(line, "\r\n")] = 0; if (!*line) continue; total++;
@@ -60,5 +61,5 @@ int main(int argc, char **argv) {
     printf("heap: %zu KB before final collect, %zu KB live after (all 621 scripts' globals kept); %lu automatic collections\n",
            before / 1024, vm_gc_bytes() / 1024, gs.collections);
     fclose(lf); vm_free(L);
-    return 0;
+    return (total > 0 && loaded == total && failed == 0) ? 0 : 1;
 }
