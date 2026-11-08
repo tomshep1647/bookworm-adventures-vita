@@ -30,6 +30,15 @@ static inline void gfxu_to_game_free(int sx, int sy, int cx, int cy, int cw, int
     *gy = (int)gfxu_floordiv((long)(sy - cy) * lh, ch);
 }
 
+/* a finger event (x,y = 0..1 over the whole screen, as SDL reports touch) -> screen pixel -> game pixel, unclamped. ow,oh = the SCREEN size
+ * (960x544 on the Vita), never the canvas: the canvas rectangle is derived here from the screen and the logical size. */
+static inline void gfxu_finger_to_game(float nx, float ny, int ow, int oh, int lw, int lh, int *sx, int *sy, int *gx, int *gy) {
+    int cx, cy, cw, ch;
+    gfxu_letterbox(ow, oh, lw, lh, &cx, &cy, &cw, &ch);
+    *sx = (int)(nx * (float)ow); *sy = (int)(ny * (float)oh);
+    gfxu_to_game_free(*sx, *sy, cx, cy, cw, ch, lw, lh, gx, gy);
+}
+
 #define GFXU_QN 64
 typedef struct { GfxEvent q[GFXU_QN]; int head, tail; } GfxuQueue;
 static inline void gfxu_push(GfxuQueue *q, int type, int key, int x, int y, int button) {

@@ -23,7 +23,14 @@ static GfxTouchInfo g_tinfo;
 void gfx_touch_info(GfxTouchInfo *out) { *out = g_tinfo; out->down = g_touch.down; }
 static char g_desc[300];
 
-static void out_size(int *w, int *h) { SDL_GetRendererOutputSize(g_ren, w, h); }
+/* The SCREEN size. SDL_GetRendererOutputSize answers with the render target's size while one is set (our 800x600 canvas is the target during
+ * a frame), which made every finger position come out scaled onto the canvas (Vita log, 75 of 75 touch lines). So look at the screen. */
+static void out_size(int *w, int *h) {
+    SDL_Texture *t = SDL_GetRenderTarget(g_ren);
+    if (t) SDL_SetRenderTarget(g_ren, NULL);
+    SDL_GetRendererOutputSize(g_ren, w, h);
+    if (t) SDL_SetRenderTarget(g_ren, t);
+}
 static void letterbox(int *x, int *y, int *w, int *h) { int ow, oh; out_size(&ow, &oh); gfxu_letterbox(ow, oh, g_lw, g_lh, x, y, w, h); }
 static void begin_canvas(void) {
     if (g_canvas) SDL_RenderSetViewport(g_ren, NULL), SDL_SetRenderTarget(g_ren, g_canvas);
@@ -157,8 +164,16 @@ static void to_game(float wx, float wy, int *gx, int *gy) {
 void gfx_post_key(int key) { gfxu_push(&g_q, GFX_EV_KEY, key, 0, 0, 0); }
 void gfx_post_quit(void) { gfxu_push(&g_q, GFX_EV_QUIT, 0, 0, 0, 0); }
 
+/* SDL's renderer watches input events and rewrites their positions (mouse and finger) into the render target's or viewport's coordinates while
+ * a target/viewport/scale is set: with our 800x600 canvas as the target, a finger at raw y 0.5 arrived as 0.5515 (PC selftest). We map positions
+ * ourselves from the real window, so events are pumped with the renderer in its neutral screen state and the frame state is put back after. */
 int gfx_poll(GfxEvent *ev) {
     SDL_Event e;
+    SDL_Texture *tgt = SDL_GetRenderTarget(g_ren);
+    if (tgt) SDL_SetRenderTarget(g_ren, NULL);
+    SDL_Rect vp; float scx, scy;
+    SDL_RenderGetViewport(g_ren, &vp); SDL_RenderGetScale(g_ren, &scx, &scy);
+    SDL_RenderSetViewport(g_ren, NULL); SDL_RenderSetScale(g_ren, 1.0f, 1.0f);
     while (SDL_PollEvent(&e)) {
         int gx, gy;
         switch (e.type) {
@@ -175,11 +190,9 @@ int gfx_poll(GfxEvent *ev) {
             static SDL_FingerID cur; static int have;
             if (e.type == SDL_FINGERDOWN && !have) { cur = e.tfinger.fingerId; have = 1; }
             if (!have || e.tfinger.fingerId != cur) break;
-            int ow, oh, lx, ly, lw, lh; out_size(&ow, &oh);
-            gfxu_letterbox(ow, oh, g_lw, g_lh, &lx, &ly, &lw, &lh);
+            int ow, oh; out_size(&ow, &oh);
             g_tinfo.nx = e.tfinger.x; g_tinfo.ny = e.tfinger.y;
-            g_tinfo.sx = (int)(e.tfinger.x * (float)ow); g_tinfo.sy = (int)(e.tfinger.y * (float)oh);
-            gfxu_to_game_free(g_tinfo.sx, g_tinfo.sy, lx, ly, lw, lh, g_lw, g_lh, &gx, &gy);
+            gfxu_finger_to_game(e.tfinger.x, e.tfinger.y, ow, oh, g_lw, g_lh, &g_tinfo.sx, &g_tinfo.sy, &gx, &gy);
             g_tinfo.gx = gx; g_tinfo.gy = gy;
             gfxu_touch(&g_q, &g_touch, e.type != SDL_FINGERUP, gx, gy);
             if (e.type == SDL_FINGERUP) have = 0;
@@ -203,5 +216,7 @@ int gfx_poll(GfxEvent *ev) {
         }
         if (g_q.head != g_q.tail) break;
     }
+    SDL_RenderSetViewport(g_ren, &vp); SDL_RenderSetScale(g_ren, scx, scy);
+    if (tgt) SDL_SetRenderTarget(g_ren, tgt);
     return gfxu_pop(&g_q, ev);
 }

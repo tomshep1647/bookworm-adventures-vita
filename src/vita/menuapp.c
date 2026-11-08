@@ -34,7 +34,7 @@ static int g_debug, g_have_touch, g_tx, g_ty;
 void menuapp_toggle_debug(void) { g_debug = !g_debug; log_line("touch debug mode %s", g_debug ? "ON (crosshair + hit boxes)" : "off"); }
 int menuapp_debug_on(void) { return g_debug; }
 
-/* one log line per finger event (moves only in debug mode, and only when the target changes) */
+/* debug mode only: one log line per finger event (moves only when the target changes) */
 static int g_last_target = -2;
 static void log_touch(const MainMenu *m, const GfxEvent *ev) {
     const char *what = ev->type == GFX_EV_MOUSE_DOWN ? "down" : ev->type == GFX_EV_MOUSE_UP ? "up" : "move";
@@ -56,7 +56,7 @@ static void log_touch(const MainMenu *m, const GfxEvent *ev) {
 static int handle(MainMenu *m, const GfxEvent *ev) {
     if (ev->touch) {
         if (ev->x != GFX_TOUCH_NONE) { g_have_touch = 1; g_tx = ev->x; g_ty = ev->y; }   /* the crosshair stays at the last position after a lift */
-        log_touch(m, ev);
+        if (g_debug) log_touch(m, ev);       /* touch lines only in debug mode (Select): frames with logging took 29-52 ms on the device */
         switch (ev->type) {
         case GFX_EV_MOUSE_MOVE: return mm_touch_move(m, ev->x, ev->y);
         case GFX_EV_MOUSE_DOWN: return mm_touch_down(m, ev->x, ev->y);

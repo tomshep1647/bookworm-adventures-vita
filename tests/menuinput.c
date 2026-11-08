@@ -9,6 +9,7 @@
 #include "fs.h"
 #include "mainmenu.h"
 #include "gfx.h"
+#include "gfx_util.h"
 #include "padrep.h"
 #include "applog.h"
 
@@ -23,6 +24,23 @@ static void check(int ok, const char *what) { if (ok) g_pass++; else { g_fail++;
 static uint32_t g_px[960 * 544];
 
 static int drain(GfxEvent *out, int max) { int n = 0; GfxEvent e; while (gfx_poll(&e) != GFX_EV_NONE) if (n < max) out[n++] = e; return n; }
+
+/* the SDL backend's finger mapping (gfxu_finger_to_game), derived from the screen size and the logical size, not hard-coded */
+static void part_finger(void) {
+    int sx, sy, gx, gy, cx, cy, cw, ch;
+    gfxu_letterbox(960, 544, 800, 600, &cx, &cy, &cw, &ch);
+    check(cx == 117 && cy == 0 && cw == 725 && ch == 544, "canvas rectangle 725x544 at x 117");
+    gfxu_finger_to_game(0.5f, 0.5f, 960, 544, 800, 600, &sx, &sy, &gx, &gy);
+    check(sx == 480 && sy == 272 && abs(gx - 400) <= 1 && abs(gy - 300) <= 1, "raw (0.5, 0.5) -> screen 480,272, game about 400,300");
+    gfxu_finger_to_game((float)cx / 960, 0, 960, 544, 800, 600, &sx, &sy, &gx, &gy);
+    check(gx == 0, "raw x 117/960 -> game x 0");
+    gfxu_finger_to_game((float)(cx + cw) / 960, 1, 960, 544, 800, 600, &sx, &sy, &gx, &gy);
+    check(gx == 800 && gy == 600, "raw x (117+725)/960 -> game x 800, raw y 1 -> 600");
+    gfxu_finger_to_game(0.0f, 0.5f, 960, 544, 800, 600, &sx, &sy, &gx, &gy);
+    check(gx < 0, "left bar -> game x < 0");
+    gfxu_finger_to_game(0.8390f, 0.9844f, 960, 544, 800, 600, &sx, &sy, &gx, &gy);
+    check(sx == 805 && sy == 535 && gx == 759 && gy == 590, "raw (0.8390, 0.9844) -> screen 805,535 -> game 759,590 (the old code gave 671,590)");
+}
 
 static void part_mapping(void) {
     gfxsw_set_output(g_px, 960, 544, 960);
@@ -170,6 +188,7 @@ static void part_data(const char *data) {
 }
 
 int main(int argc, char **argv) {
+    part_finger();
     part_mapping();
     part_repeat();
     part_nav_pure();

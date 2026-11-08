@@ -10,6 +10,7 @@
 #include "engine.h"
 #include "fs.h"
 #include "gfx.h"
+#include "gfx_util.h"
 #include "mainmenu.h"
 #include "painter.h"
 #include <SDL.h>
@@ -55,24 +56,31 @@ static int handle(MainMenu *m, const GfxEvent *ev) {
 }
 
 /* scripted input for --selftest: SDL events as a real window would deliver them */
+/* SDL_PeepEvents(ADDEVENT) queues an event exactly as given. SDL_PushEvent would run SDL's renderer watcher, which rewrites positions into the render
+ * target's coordinates; a real device's events are pumped inside gfx_poll, where gfx_sdl.c puts the renderer in its neutral state first. */
+static void post(SDL_Event *e) { SDL_PeepEvents(e, 1, SDL_ADDEVENT, 0, 0); }
+/* the selftest window has the Vita's shape (960x544): the canvas is letterboxed, so positions are given in game pixels and converted */
+static int win_x(int gx) { int cx, cy, cw, ch; gfxu_letterbox(960, 544, W, H, &cx, &cy, &cw, &ch); return cx + gx * cw / W; }
+static int win_y(int gy) { int cx, cy, cw, ch; gfxu_letterbox(960, 544, W, H, &cx, &cy, &cw, &ch); return cy + gy * ch / H; }
 static void push_mouse(int type, int x, int y) {
     SDL_Event e;
+    x = win_x(x); y = win_y(y);
     memset(&e, 0, sizeof e);
     if (type == SDL_MOUSEMOTION) { e.type = type; e.motion.x = x; e.motion.y = y; }
     else { e.type = type; e.button.button = SDL_BUTTON_LEFT; e.button.x = x; e.button.y = y; e.button.state = type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED; }
-    SDL_PushEvent(&e);
+    post(&e);
 }
 static void push_finger(int type, float x, float y) {   /* normalized 0..1 over the window, as SDL reports touch */
     SDL_Event e;
     memset(&e, 0, sizeof e);
     e.type = type; e.tfinger.fingerId = 1; e.tfinger.x = x; e.tfinger.y = y;
-    SDL_PushEvent(&e);
+    post(&e);
 }
 static void push_key(SDL_Keycode k) {
     SDL_Event e;
     memset(&e, 0, sizeof e);
     e.type = SDL_KEYDOWN; e.key.keysym.sym = k; e.key.state = SDL_PRESSED;
-    SDL_PushEvent(&e);
+    post(&e);
 }
 static int drain(MainMenu *m, int *activated) {
     GfxEvent ev; int n = 0;
@@ -102,12 +110,40 @@ static int selftest(MainMenu *m, Canvas *c, GfxTexture *screen) {
     check(m->focus == MM_CHANGE_USER, "Right, Right from nothing: the first selects Adventure, the second moves spatially to the link");
     push_key(SDLK_RETURN); drain(m, &act);
     check(act == MM_CHANGE_USER, "Enter activates the selection");
-    /* touch: the window is 800x600 here, so normalized (230/800, 300/600) is the library */
+    /* touch: raw finger x,y are 0..1 over the 960x544 screen; the canvas sits at x 117..842. The render target (the canvas) is active here as in a
+     * real frame, which is exactly when the Vita mapped fingers onto 800x600 instead of the screen. */
     act = -1;
-    push_finger(SDL_FINGERDOWN, 230.f / 800, 300.f / 600); drain(m, &act);
+    float lx = (float)win_x(230) / 960, ly = (float)win_y(300) / 544;
+    push_finger(SDL_FINGERDOWN, lx, ly); drain(m, &act);
     check(m->hover == MM_ADVENTURE, "finger down on the library hovers Adventure");
-    push_finger(SDL_FINGERUP, 230.f / 800, 300.f / 600); drain(m, &act);
+    push_finger(SDL_FINGERUP, lx, ly); drain(m, &act);
     check(act == MM_ADVENTURE && m->hover == -1, "lifting the finger activates it and clears the hover");
+    {
+        GfxTouchInfo ti;
+        int cx, cy, cw, ch; gfxu_letterbox(960, 544, W, H, &cx, &cy, &cw, &ch);
+        struct { float nx, ny; int ex, ey, tol; const char *what; } t[] = {
+            {0.5f, 0.5f, 400, 300, 2, "raw (0.5, 0.5) -> about (400, 300)"},
+            {(float)cx / 960, 0.5f, 0, 300, 1, "raw x of 117/960 -> game x 0"},
+            {(float)(cx + cw) / 960, 0.5f, 800, 300, 1, "raw x of (117+725)/960 -> game x 800"},
+            {0.8390f, 0.9844f, (int)((0.8390 * 960 - cx) * 800.0 / cw), (int)(0.9844 * 544 * 600.0 / 544), 2, "raw (0.8390, 0.9844) -> sx = raw*960, gx = (sx-117)*800/725"},
+        };
+        for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
+            push_finger(SDL_FINGERDOWN, t[i].nx, t[i].ny); drain(m, &act); gfx_touch_info(&ti);
+            check(abs(ti.gx - t[i].ex) <= t[i].tol && abs(ti.gy - t[i].ey) <= t[i].tol && ti.sx == (int)(t[i].nx * 960) && ti.sy == (int)(t[i].ny * 544),
+                  t[i].what);
+            if (abs(ti.gx - t[i].ex) > t[i].tol) printf("  got game %d,%d screen %d,%d, want %d,%d\n", ti.gx, ti.gy, ti.sx, ti.sy, t[i].ex, t[i].ey);
+            push_finger(SDL_FINGERUP, t[i].nx, t[i].ny); drain(m, &act);
+        }
+        /* a tap in a black bar hits nothing: no hover, no activation, game x outside 0..799 */
+        float bars[2] = {0.05f, 0.97f};
+        for (int i = 0; i < 2; i++) {
+            act = -1;
+            push_finger(SDL_FINGERDOWN, bars[i], 0.55f); drain(m, &act); gfx_touch_info(&ti);
+            check(m->hover == -1 && (ti.gx < 0 || ti.gx >= 800), "a tap in a black bar hovers nothing");
+            push_finger(SDL_FINGERUP, bars[i], 0.55f); drain(m, &act);
+            check(act == -1, "a tap in a black bar activates nothing");
+        }
+    }
     push_mouse(SDL_MOUSEMOTION, 700, 530); drain(m, &act);
     check(m->hover == MM_QUIT, "mouse over the boot hovers Quit");
     mm_draw(m, c);
@@ -163,7 +199,7 @@ int main(int argc, char **argv) {
     Canvas c;
     canvas_init(&c, W, H);
     if (self) SDL_setenv("SDL_VIDEODRIVER", "dummy", 0);
-    if (gfx_init("Bookworm Adventures (rebuild)", W, H, W, H) != 0) { eng_shutdown(); return 1; }
+    if (gfx_init("Bookworm Adventures (rebuild)", W, H, self ? 960 : W, self ? 544 : H) != 0) { eng_shutdown(); return 1; }
     GfxTexture *screen = gfx_texture_create(W, H, c.px);
     int rc = 0;
     if (self) rc = selftest(&m, &c, screen);

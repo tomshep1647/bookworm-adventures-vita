@@ -213,3 +213,17 @@ Owner report on b7bf3b2: taps only register near the middle of a sprite. Diagnos
   `SDL mouse events seen while a finger was down so far: n` (must be 0). At start: `front touch panel ...: active area ... display area ...`.
 - Tests: `tests/menuinput.c` (`make test`): letterbox/touch mapping incl. bars, key repeat and stick, a grid and the real item layout
   (centres, 8/12/30/41 px edge taps, locked tome, mouse pixel-exact vs touch generous, a start-item x direction table, reachability).
+
+## Step 7b: touch mapping fix (owner's log of 6e1ba62-dirty: 75 of 75 touch lines had screen = raw x 800, raw y 600, game = screen)
+- **Cause (found, reproduced on PC):** `SDL_GetRendererOutputSize` returns the render target's size while a target is set, and the 800x600 canvas is the target during a
+  frame, so `sx = raw * 800`, `sy = raw * 600` and the letterbox maths became the identity. The same state also makes SDL's renderer event watcher rewrite
+  event positions into target coordinates when events are pushed with a target active.
+- **Fix (`src/gfx/gfx_sdl.c`, `gfx_util.h`):** the screen size is read with the target unset; `gfx_poll` pumps events with the renderer in its neutral screen state
+  (target, viewport, scale) and restores it; the mapping is `gfxu_finger_to_game`: `sx = raw x * screen w` (960), `sy = raw y * screen h` (544), then through the
+  letterbox rectangle derived from screen and logical size (725x544 at x 117): `gx = (sx - 117) * 800 / 725`, `gy = sy * 600 / 544`. Nothing is hard-coded.
+- **Tests:** `game --selftest` runs in a 960x544 window with the canvas target active: raw (0.5, 0.5) -> about (400, 300), raw 117/960 -> 0, raw (117+725)/960 -> 800,
+  taps in both bars hit nothing, and the mouse path too (the old backend fails 11 of these 23 checks, the log's symptom exactly: raw 0.12 -> screen 97). `menuinput`
+  checks `gfxu_finger_to_game`. Raw (0.8390, 0.9844) maps to game x 759, y 590 by the formula (the task text said "near 744"; 744 does not follow from the formula).
+  The selftest posts events with `SDL_PeepEvents`, i.e. exact raw values; the neutral-state pumping in `gfx_poll` itself is only verifiable on the device.
+- **Logging:** touch lines are written only in debug mode (Select); frames containing touch logging took 29-52 ms.
+- Not yet run on the device.
