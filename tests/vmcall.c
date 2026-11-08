@@ -304,6 +304,24 @@ int main(int argc, char **argv) {
                    "\"scripts\\treasures\\AegisOfAthena.lua\"");
     }
 
+    puts("-- setprot 'i': case-insensitive reads (the scripts read gTileOverlayPAMS for gTileOverlayPAMs)");
+    {   Table *t = vm_newtable();
+        table_sets(L, L->globals, "icaseT", vtab(t));
+        table_sets(L, t, "gFooBar", vnum(42));
+        table_sets(L, t, "gfoobar2", vnum(7));
+        expect_src(L, "return icaseT.GFOOBAR", "nil");                 /* no flag: plain Lua */
+        expect_src(L, "setprot(icaseT, \"lid\")", "");
+        expect_src(L, "return icaseT.GFOOBAR, icaseT.gfoobar, icaseT.gFooBar", "42,42,42");
+        expect_src(L, "return icaseT.gFOOBAR2, icaseT.nothere", "7,nil");
+        table_sets(L, t, "gfoobar", vnum(1));                          /* the exact key wins over a case match */
+        expect_src(L, "return icaseT.gfoobar, icaseT.gFooBar", "1,42");
+        table_sets(L, t, "LateKey", vnum(5));                          /* added after the index was built */
+        expect_src(L, "return icaseT.latekey", "5");
+        expect_src(L, "setprot(icaseT, \"\")", "");                    /* "" does not switch it off (unprotect/restore) */
+        expect_src(L, "return icaseT.LATEKEY", "5");
+        table_sets(L, L->globals, "icaseT", NILV);
+    }
+
     puts("-- garbage collector");
     {   Value big = vtab(vm_newtable());
         for (int i = 0; i < 2000; i++) { char k[32]; snprintf(k, sizeof k, "key%d", i); table_set(L, big.v.h, vnum(i), vstr(vm_cstr(k))); }

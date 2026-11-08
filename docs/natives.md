@@ -58,9 +58,19 @@ The C++ engine side must follow the same convention when it hands tables to Lua 
   `X.base = getclass("Base"); setmetatable(X, X.base.mt)`; all 11 requested bases are script globals). If it is missing,
   `name.lua` is loaded through the search path first, because main.lua loads scripts in directory order and a subclass can
   sort before its base. TODO(verify) whether the engine loads on demand or relies on order.
-- `setprot(t [, flags])`: no-op. Flags seen: `"li"`, `"lid"`, `"lidw"`, `""`, none. `main.lua` starts with
-  `setprot(_G, "li")` and then creates new globals; `setprot(DRAWMODE)` is followed by `DRAWMODE.NORMAL = 0`; nothing
-  depends on an error from it. Looks like a strict-mode development aid. TODO(verify)
+- `setprot(t [, flags])`: flags seen `"li"` (_G, main.lua), `"lid"`, `"lidw"`, `"l"`, `""`, none.
+  - **'i' = case-insensitive reads.** The shipped scripts read globals under a spelling that is never written:
+    - `gTileOverlayPAMS` (written `gTileOverlayPAMs`) in the `LoadResources` of DestroyedTile, LockTile, PoisonTile
+      and VowelToConsonant effects. `main.LoadInitialResources` runs these at every start, so the original must have
+      resolved them;
+    - `gEffectPAMS` (BattleEngine, FreezeEffect, HopeOfQua), `gTIleWidth` (WordMaster), `gUpdatecnt`
+      (DamageMultiplierEffect).
+  - Implemented: a read that misses the exact key falls back to a case-insensitive match on tables flagged with 'i'.
+    The exact key wins. No global is written under two spellings, so writes are unchanged.
+    `setprot(_G, "")` + `setprot(_G)` in LoadInitialResources reads as unprotect/restore, so 'i' stays on.
+    Tests: tests/vmcall.c. TODO(verify) the exact original rule.
+  - 'l', 'd', 'w': no effect here. `main.lua` creates globals after `"li"`, and `setprot(DRAWMODE)` is followed by
+    `DRAWMODE.NORMAL = 0`, so they cannot forbid inserts. Nothing depends on an error from them. TODO(verify)
 - `collectgarbage([opt [, n]])`: `collectgarbage()` (full collection, used between screens) and
   `collectgarbage("setstepmul", 50)` (a 5.1-style option, from main.lua) are used. Also supports `"count"` (KB) and
   `"setpause"` (an automatic collection starts when the heap reaches pause% of what survived the last one; default 200).

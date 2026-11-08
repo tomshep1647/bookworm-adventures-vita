@@ -1,0 +1,648 @@
+/* engine.c - see engine.h. Evidence for each native: docs/engine_api.md (names) and the call sites (tools/pseudo.py).
+ * Every behaviour inferred from call sites is marked TODO(verify). */
+#include "engine.h"
+#include "fs.h"
+#include "resources.h"
+#include <ctype.h>
+#include <setjmp.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* ------------------------------------------------------------------ log */
+static void log_stdout(const char *line) { printf("%s\n", line); fflush(stdout); }
+static EngLogFn g_log = log_stdout;
+void eng_set_log(EngLogFn fn) { g_log = fn ? fn : log_stdout; }
+void eng_log(const char *fmt, ...) {
+    char buf[1200];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    g_log(buf);
+}
+
+/* ------------------------------------------------------------------ state */
+typedef struct {
+    char key[128];          /* resource id or GetImage name */
+    int res;                /* manifest index, -1 for runtime images */
+    int state;              /* 0 not loaded, 1 loaded, -1 failed */
+    Image img;              /* for runtime images: a view of cv */
+    Canvas cv; int is_canvas;
+    int cols, rows;
+} EImg;
+typedef struct { int res; int state; Font font; } EFont;
+
+static VM *L;
+static ResManifest g_man;
+static EImg *g_img; static int g_nimg, g_capimg;
+static EFont *g_font; static int g_nfont;
+static int g_missing;
+static unsigned long g_rand = 0x2545F491;
+
+VM *eng_vm(void) { return L; }
+int eng_missing_count(void) { return g_missing; }
+
+static Table *reg(const char *name) {     /* a table kept in the registry (rooted for the GC) */
+    Value v = table_gets(L->registry, name);
+    if (v.t == T_TABLE) return v.v.h;
+    Table *t = vm_newtable();
+    table_sets(L, L->registry, name, vtab(t));
+    return t;
+}
+static const char *str_arg(Value *a, int n, int i) { return i < n && a[i].t == T_STR ? a[i].v.s->s : NULL; }
+static double num_arg(Value *a, int n, int i, double def) { return i < n && a[i].t == T_NUM ? a[i].v.n : def; }
+static int hidden_id(Value obj, const char *field) {
+    if (obj.t != T_TABLE) return -1;
+    Value v = table_gets(obj.v.h, field);
+    return v.t == T_NUM ? (int)v.v.n : -1;
+}
+
+/* ---- missing natives: logged once per Class:Name, return nil ---- */
+static int missing_fn(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return 0; }
+static void note_missing(const char *cls, const char *name, const char *kind) {
+    char key[200];
+    snprintf(key, sizeof key, "%s:%s", cls, name);
+    Table *seen = reg("eng_missing");
+    if (table_gets(seen, key).t != T_NIL) return;
+    table_sets(L, seen, key, vbool(1));
+    if (kind[0] == 'M') g_missing++;
+    eng_log("%s native %s", kind, key);
+}
+
+/* A class = methods table + metatable whose __index finds the method or reports it missing.
+ * The metatable stores its class name and methods under fixed keys. */
+static int class_index(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    if (n < 2 || a[0].t != T_TABLE || !a[0].v.h->meta) return 0;
+    Table *mt = a[0].v.h->meta;
+    Value methods = table_gets(mt, "__methods");
+    if (methods.t == T_TABLE) {
+        Value f = table_get(methods.v.h, a[1]);
+        if (f.t != T_NIL) return vm_ret(L, f);
+    }
+    if (a[1].t == T_STR && a[1].v.s->s[0] != '_' && strncmp(a[1].v.s->s, "m", 1) != 0) {
+        Value cls = table_gets(mt, "__class");
+        Value stubs = table_gets(mt, "__stubs");
+        int stub = stubs.t == T_TABLE && table_get(stubs.v.h, a[1]).t != T_NIL;
+        note_missing(cls.t == T_STR ? cls.v.s->s : "?", a[1].v.s->s, stub ? "stub (silent)" : "MISSING");
+        return vm_ret(L, vcf(missing_fn));
+    }
+    return 0;
+}
+typedef struct { const char *name; CFn fn; } Reg;
+static Table *new_class(const char *name, const Reg *methods, const char *const *stubs) {
+    Table *mt = reg(name);
+    Table *m = vm_newtable();
+    table_sets(L, mt, "__methods", vtab(m));
+    table_sets(L, mt, "__class", vstr(vm_cstr(name)));
+    table_sets(L, mt, "__index", vcf(class_index));
+    for (const Reg *r = methods; r && r->name; r++) table_sets(L, m, r->name, vcf(r->fn));
+    if (stubs) {
+        Table *s = vm_newtable();
+        for (const char *const *p = stubs; *p; p++) table_sets(L, s, *p, vbool(1));
+        table_sets(L, mt, "__stubs", vtab(s));
+    }
+    return mt;
+}
+static Value new_object(Table *mt, const char *field, int id) {
+    Table *t = vm_newtable();
+    t->meta = mt;
+    table_sets(L, t, field, vnum(id));
+    return vtab(t);
+}
+
+/* ------------------------------------------------------------------ images */
+static int img_slot(const char *key, int res) {
+    for (int i = 0; i < g_nimg; i++) if (strcmp(g_img[i].key, key) == 0) return i;
+    if (g_nimg == g_capimg) {
+        int nc = g_capimg ? g_capimg * 2 : 512;
+        EImg *ni = (EImg *)realloc(g_img, sizeof *ni * (size_t)nc);
+        if (!ni) return -1;
+        g_img = ni; g_capimg = nc;
+    }
+    EImg *e = &g_img[g_nimg];
+    memset(e, 0, sizeof *e);
+    snprintf(e->key, sizeof e->key, "%s", key);
+    e->res = res; e->cols = e->rows = 1;
+    if (strncmp(key, "!__", 3) == 0) e->is_canvas = 1;   /* scratch image: empty until Create(w, h) */
+    return g_nimg++;
+}
+/* load on first use. Manifest images use their path, rows/cols; GetImage paths are loaded as given. */
+static EImg *img_get(int id) {
+    if (id < 0 || id >= g_nimg) return NULL;
+    EImg *e = &g_img[id];
+    if (e->state == 0 && !e->is_canvas) {
+        const char *path = e->res >= 0 ? g_man.res[e->res].path : e->key;
+        char err[512];
+        if (e->res >= 0) { e->cols = g_man.res[e->res].cols; e->rows = g_man.res[e->res].rows; }
+        if (img_load(&e->img, path, err, sizeof err, NULL, 0) == 0) e->state = 1;
+        else { e->state = -1; eng_log("image %s: %s", e->key, err); }
+    }
+    return e;
+}
+static int img_w(EImg *e) { return e && e->state == 1 ? e->img.w : 0; }
+static int img_h(EImg *e) { return e && e->state == 1 ? e->img.h : 0; }
+static EImg *self_img(Value *a, int n) { return n > 0 ? img_get(hidden_id(a[0], "__img")) : NULL; }
+
+static int i_GetWidth(VM *Lx, Value *a, int n) { (void)Lx; return vm_ret(L, vnum(img_w(self_img(a, n)))); }
+static int i_GetHeight(VM *Lx, Value *a, int n) { (void)Lx; return vm_ret(L, vnum(img_h(self_img(a, n)))); }
+static int i_GetCelWidth(VM *Lx, Value *a, int n) {
+    (void)Lx; EImg *e = self_img(a, n);
+    return vm_ret(L, vnum(e && e->cols ? img_w(e) / e->cols : 0));
+}
+static int i_GetCelHeight(VM *Lx, Value *a, int n) {
+    (void)Lx; EImg *e = self_img(a, n);
+    return vm_ret(L, vnum(e && e->rows ? img_h(e) / e->rows : 0));
+}
+static int i_GetNumCels(VM *Lx, Value *a, int n) { (void)Lx; EImg *e = self_img(a, n); return vm_ret(L, vnum(e ? e->cols * e->rows : 0)); }
+static int i_GetNumCols(VM *Lx, Value *a, int n) { (void)Lx; EImg *e = self_img(a, n); return vm_ret(L, vnum(e ? e->cols : 0)); }
+static int i_GetNumRows(VM *Lx, Value *a, int n) { (void)Lx; EImg *e = self_img(a, n); return vm_ret(L, vnum(e ? e->rows : 0)); }
+/* Create(w, h) on a "!__" scratch image: a transparent canvas of that size */
+static int i_Create(VM *Lx, Value *a, int n) {
+    (void)Lx; EImg *e = self_img(a, n);
+    int w = (int)num_arg(a, n, 1, 0), h = (int)num_arg(a, n, 2, 0);
+    if (!e || w <= 0 || h <= 0) return 0;
+    if (e->is_canvas) canvas_free(&e->cv);
+    else img_free(&e->img);
+    if (canvas_init(&e->cv, w, h) != 0) { e->state = -1; return 0; }
+    e->is_canvas = 1; e->state = 1;
+    e->img.w = w; e->img.h = h; e->img.rgba = e->cv.px;
+    return 0;
+}
+static int i_Clear(VM *Lx, Value *a, int n) {
+    (void)Lx; EImg *e = self_img(a, n);
+    if (e && e->is_canvas) canvas_clear(&e->cv, (Rgba){0, 0, 0, 0});
+    return 0;
+}
+/* Palletize: SexyApp converts the image to 8-bit palette to save memory. A no-op for us. */
+static int i_Palletize(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(1)); }
+static Value new_graphics(int target);
+static int i_GetGraphics(VM *Lx, Value *a, int n) {
+    (void)Lx; int id = n > 0 ? hidden_id(a[0], "__img") : -1;
+    EImg *e = img_get(id);
+    if (!e || !e->is_canvas) { eng_log("GetGraphics on %s, which is not a created image", e ? e->key : "?"); return 0; }
+    return vm_ret(L, new_graphics(id));
+}
+
+/* ------------------------------------------------------------------ fonts */
+static EFont *font_get(int id) {
+    if (id < 0 || id >= g_nfont) return NULL;
+    EFont *f = &g_font[id];
+    if (f->state == 0) {
+        if (font_load(&f->font, g_man.res[f->res].path) == 0) f->state = 1;
+        else { f->state = -1; eng_log("font %s: %s", g_man.res[f->res].id, f->font.err); }
+    }
+    return f->state == 1 ? f : NULL;
+}
+static EFont *self_font(Value *a, int n) { return n > 0 ? font_get(hidden_id(a[0], "__font")) : NULL; }
+static int f_StringWidth(VM *Lx, Value *a, int n) {
+    (void)Lx; EFont *f = self_font(a, n);
+    const char *s = str_arg(a, n, 1);
+    char buf[64];
+    if (!s && n > 1 && a[1].t == T_NUM) s = vm_tostr(L, a[1], buf, sizeof buf);
+    return vm_ret(L, vnum(f && s ? font_string_width(&f->font, s) : 0));
+}
+static int f_GetAscent(VM *Lx, Value *a, int n) { (void)Lx; EFont *f = self_font(a, n); return vm_ret(L, vnum(f ? font_ascent(&f->font) : 0)); }
+static int f_GetHeight(VM *Lx, Value *a, int n) { (void)Lx; EFont *f = self_font(a, n); return vm_ret(L, vnum(f ? font_height(&f->font) : 0)); }
+static int f_GetLineSpacing(VM *Lx, Value *a, int n) { (void)Lx; EFont *f = self_font(a, n); return vm_ret(L, vnum(f ? font_line_spacing(&f->font) : 0)); }
+static int f_GetLineSpacingOffset(VM *Lx, Value *a, int n) {
+    (void)Lx; EFont *f = self_font(a, n); return vm_ret(L, vnum(f ? f->font.line_spacing_offset : 0));
+}
+
+/* ------------------------------------------------------------------ graphics */
+/* One graphics state per object; PushState/PopState keep a small stack. Target: a created image's canvas. */
+typedef struct { Rgba color; int colorize, mode, font, tx, ty, clip, cx, cy, cw, ch; } GState;
+typedef struct { int target; GState st[16]; int depth; } EGfx;
+static EGfx *g_gfx; static int g_ngfx;
+static Value new_graphics(int target) {
+    EGfx *ng = (EGfx *)realloc(g_gfx, sizeof *ng * (size_t)(g_ngfx + 1));
+    if (!ng) return NILV;
+    g_gfx = ng;
+    EGfx *gx = &g_gfx[g_ngfx];
+    memset(gx, 0, sizeof *gx);
+    gx->target = target;
+    gx->st[0].color = (Rgba){255, 255, 255, 255};
+    gx->st[0].font = -1;
+    return new_object(reg("Graphics"), "__gfx", g_ngfx++);
+}
+static EGfx *self_gfx(Value *a, int n) {
+    int id = n > 0 ? hidden_id(a[0], "__gfx") : -1;
+    return id >= 0 && id < g_ngfx ? &g_gfx[id] : NULL;
+}
+static Canvas *gfx_canvas(EGfx *gx) {
+    EImg *e = img_get(gx->target);
+    if (!e || !e->is_canvas) return NULL;
+    GState *s = &gx->st[gx->depth];
+    if (s->clip) canvas_set_clip(&e->cv, s->cx + s->tx, s->cy + s->ty, s->cw, s->ch);
+    else canvas_clear_clip(&e->cv);
+    return &e->cv;
+}
+static int g_SetColor(VM *Lx, Value *a, int n) {
+    (void)Lx; EGfx *gx = self_gfx(a, n);
+    if (!gx) return 0;
+    GState *s = &gx->st[gx->depth];
+    s->color.r = (unsigned char)num_arg(a, n, 1, 0); s->color.g = (unsigned char)num_arg(a, n, 2, 0);
+    s->color.b = (unsigned char)num_arg(a, n, 3, 0); s->color.a = (unsigned char)num_arg(a, n, 4, 255);
+    return 0;
+}
+static int g_FillRect(VM *Lx, Value *a, int n) {
+    (void)Lx; EGfx *gx = self_gfx(a, n);
+    Canvas *c = gx ? gfx_canvas(gx) : NULL;
+    if (!c) return 0;
+    GState *s = &gx->st[gx->depth];
+    canvas_fill_rect(c, (int)num_arg(a, n, 1, 0) + s->tx, (int)num_arg(a, n, 2, 0) + s->ty, (int)num_arg(a, n, 3, 0),
+                     (int)num_arg(a, n, 4, 0), s->color, s->mode);
+    return 0;
+}
+static int g_SetColorizeImages(VM *Lx, Value *a, int n) {
+    (void)Lx; EGfx *gx = self_gfx(a, n);
+    if (gx) gx->st[gx->depth].colorize = n > 1 && a[1].t == T_BOOL ? a[1].v.b : 0;
+    return 0;
+}
+static int g_SetDrawMode(VM *Lx, Value *a, int n) {
+    (void)Lx; EGfx *gx = self_gfx(a, n);
+    if (gx) gx->st[gx->depth].mode = (int)num_arg(a, n, 1, 0) ? CANVAS_ADDITIVE : CANVAS_NORMAL;   /* TODO(verify) 1 = additive */
+    return 0;
+}
+static int g_PushState(VM *Lx, Value *a, int n) {
+    (void)Lx; EGfx *gx = self_gfx(a, n);
+    if (gx && gx->depth < 15) { gx->st[gx->depth + 1] = gx->st[gx->depth]; gx->depth++; }
+    return 0;
+}
+static int g_PopState(VM *Lx, Value *a, int n) { (void)Lx; EGfx *gx = self_gfx(a, n); if (gx && gx->depth > 0) gx->depth--; return 0; }
+static int g_Translate(VM *Lx, Value *a, int n) {
+    (void)Lx; EGfx *gx = self_gfx(a, n);
+    if (gx) { gx->st[gx->depth].tx += (int)num_arg(a, n, 1, 0); gx->st[gx->depth].ty += (int)num_arg(a, n, 2, 0); }
+    return 0;
+}
+static int g_SetClipRect(VM *Lx, Value *a, int n) {
+    (void)Lx; EGfx *gx = self_gfx(a, n);
+    if (!gx) return 0;
+    GState *s = &gx->st[gx->depth];
+    s->clip = 1; s->cx = (int)num_arg(a, n, 1, 0); s->cy = (int)num_arg(a, n, 2, 0);
+    s->cw = (int)num_arg(a, n, 3, 0); s->ch = (int)num_arg(a, n, 4, 0);
+    return 0;
+}
+static int g_ClearClipRect(VM *Lx, Value *a, int n) { (void)Lx; EGfx *gx = self_gfx(a, n); if (gx) gx->st[gx->depth].clip = 0; return 0; }
+static int g_SetFont(VM *Lx, Value *a, int n) { (void)Lx; EGfx *gx = self_gfx(a, n); if (gx) gx->st[gx->depth].font = n > 1 ? hidden_id(a[1], "__font") : -1; return 0; }
+static void draw_img(EGfx *gx, EImg *e, int sx, int sy, int sw, int sh, int dx, int dy) {
+    Canvas *c = gfx_canvas(gx);
+    if (!c || !e || e->state != 1) return;
+    GState *s = &gx->st[gx->depth];
+    canvas_blit(c, &e->img, sx, sy, sw, sh, dx + s->tx, dy + s->ty, s->colorize ? &s->color : NULL, s->mode);
+}
+static int g_DrawImage(VM *Lx, Value *a, int n) {
+    (void)Lx; EGfx *gx = self_gfx(a, n);
+    EImg *e = n > 1 ? img_get(hidden_id(a[1], "__img")) : NULL;
+    if (gx && e) draw_img(gx, e, 0, 0, img_w(e), img_h(e), (int)num_arg(a, n, 2, 0), (int)num_arg(a, n, 3, 0));
+    return 0;
+}
+/* DrawImageCel(img, x, y, cel) - TODO(verify): cel numbering row-major over cols x rows (SexyApp) */
+static int g_DrawImageCel(VM *Lx, Value *a, int n) {
+    (void)Lx; EGfx *gx = self_gfx(a, n);
+    EImg *e = n > 1 ? img_get(hidden_id(a[1], "__img")) : NULL;
+    if (!gx || !e || e->state != 1) return 0;
+    int cel = (int)num_arg(a, n, 4, 0), cw = img_w(e) / (e->cols ? e->cols : 1), ch = img_h(e) / (e->rows ? e->rows : 1);
+    int cx = e->cols ? cel % e->cols : 0, cy = e->cols ? cel / e->cols : 0;
+    draw_img(gx, e, cx * cw, cy * ch, cw, ch, (int)num_arg(a, n, 2, 0), (int)num_arg(a, n, 3, 0));
+    return 0;
+}
+typedef struct { Canvas *c; const Rgba *tint; int mode; } TextCtx;
+static void text_blit(void *ctx, const Image *img, int sx, int sy, int sw, int sh, int dx, int dy) {
+    TextCtx *t = (TextCtx *)ctx;
+    canvas_blit(t->c, img, sx, sy, sw, sh, dx, dy, t->tint, t->mode);
+}
+/* DrawString(s, x, y): y is the baseline (SexyApp) */
+static int g_DrawString(VM *Lx, Value *a, int n) {
+    (void)Lx; EGfx *gx = self_gfx(a, n);
+    const char *s = str_arg(a, n, 1);
+    Canvas *c = gx ? gfx_canvas(gx) : NULL;
+    if (!c || !s) return 0;
+    GState *st = &gx->st[gx->depth];
+    EFont *f = font_get(st->font);
+    if (!f) return 0;
+    TextCtx t = {c, &st->color, st->mode};
+    font_draw(&f->font, s, (int)num_arg(a, n, 2, 0) + st->tx, (int)num_arg(a, n, 3, 0) + st->ty, text_blit, &t);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ app object (the C++ app behind gCApp) */
+/* GetImage(name [, "sepia"|"grayscale"]): "!__NAME" is a named scratch image (Create/GetGraphics); anything else is
+ * an image path. Returns the image object. TODO(verify): a second result exists at one call site (R10, R11 =);
+ * the sepia/grayscale variants are not applied yet (logged). */
+static int a_GetImage(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    const char *name = str_arg(a, n, 1);
+    if (!name) return 0;
+    if (str_arg(a, n, 2)) note_missing("App", "GetImage variant (sepia/grayscale)", "MISSING");
+    Table *cache = reg("eng_getimage");
+    Value v = table_gets(cache, name);
+    if (v.t == T_TABLE) return vm_ret(L, v);
+    int id = img_slot(name, -1);
+    if (id < 0) return 0;
+    if (strncmp(name, "!__", 3) != 0 && img_get(id)->state != 1) return 0;   /* missing file: nil (logged) */
+    v = new_object(reg("Image"), "__img", id);
+    table_sets(L, cache, name, v);
+    return vm_ret(L, v);
+}
+
+/* ------------------------------------------------------------------ profile */
+/* Values live in a Lua table (profile_store). Saving to disk comes later (users/data/<name>.dat in the original).
+ * Get(key [, default [, copy]]): TODO(verify) arg 2 is the value for a missing key (70 sites pass false), arg 3 = true
+ * only for table values ("Treasures"), read as "return a copy". */
+static Table *store(void) { return reg("profile_store"); }
+static Value copy_table(Value v) {
+    if (v.t != T_TABLE) return v;
+    Table *t = vm_newtable();
+    Value k = NILV, ok, ov;
+    while (table_next(v.v.h, k, &ok, &ov)) { table_set(L, t, ok, copy_table(ov)); k = ok; }
+    return vtab(t);
+}
+static int p_Get(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    if (n < 1) return 0;
+    Value v = table_get(store(), a[0]);
+    if (v.t == T_NIL) return n > 1 ? vm_ret(L, a[1]) : 0;
+    return vm_ret(L, n > 2 && a[2].t == T_BOOL && a[2].v.b ? copy_table(v) : v);
+}
+static int p_Set(VM *Lx, Value *a, int n) { (void)Lx; if (n >= 2) table_set(L, store(), a[0], a[1]); return 0; }
+static int p_KeyExists(VM *Lx, Value *a, int n) { (void)Lx; return vm_ret(L, vbool(n >= 1 && table_get(store(), a[0]).t != T_NIL)); }
+static int p_Delete(VM *Lx, Value *a, int n) { (void)Lx; if (n >= 1) table_set(L, store(), a[0], NILV); return 0; }
+static int p_Save(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; note_missing("profile", "Save (kept in memory only)", "stub (silent)"); return 0; }
+static int p_GetTableSize(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    Value v = n >= 1 ? table_get(store(), a[0]) : NILV;
+    return vm_ret(L, vnum(v.t == T_TABLE ? table_len(v.v.h) : 0));
+}
+static int p_GetName(VM *Lx, Value *a, int n) {
+    (void)Lx; (void)a; (void)n;
+    Value v = table_gets(L->registry, "profile_name");
+    return v.t == T_STR ? vm_ret(L, v) : 0;
+}
+
+/* ------------------------------------------------------------------ sexy */
+/* NextRand(): an integer the scripts reduce with %. TODO(verify): SexyApp uses a Mersenne twister (MTRand); any
+ * uniform 31-bit generator gives the same distribution. Deterministic seed for reproducible tests. */
+static int s_NextRand(VM *Lx, Value *a, int n) {
+    (void)Lx; (void)a; (void)n;
+    g_rand = g_rand * 1103515245u + 12345u;
+    unsigned long r = (g_rand >> 1) & 0x7FFFFFFFUL;
+    return vm_ret(L, vnum((double)r));
+}
+/* glob with '*' and '?', case-insensitive */
+static int glob_ci(const char *p, const char *s) {
+    for (; *p; p++, s++) {
+        if (*p == '*') { for (const char *q = s;; q++) { if (glob_ci(p + 1, q)) return 1; if (!*q) return 0; } }
+        if (!*s || (*p != '?' && tolower((unsigned char)*p) != tolower((unsigned char)*s))) return 0;
+    }
+    return !*s;
+}
+/* GetFilesInDirectory("scripts/packs/" "*.luc"): bare file names (main.lua upper-cases and compares them with
+ * "DEFAULT.LUC"), as multiple results (spread into a table constructor). Lists the pak; TODO(verify) the original's
+ * order (main.lua sorts the list itself). */
+static int s_GetFilesInDirectory(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    const char *pat = str_arg(a, n, 0);
+    if (!pat) return 0;
+    char norm[512];
+    if (!fs_normpath(norm, sizeof norm, pat)) return 0;
+    const char *slash = strrchr(norm, '/');
+    size_t dl = slash ? (size_t)(slash - norm) : 0;
+    const char *fpat = slash ? slash + 1 : norm;
+    int cnt = 0;
+    for (int i = 0; i < fs_pak_files() && cnt < RBUF; i++) {
+        const char *name = fs_pak_name(i);
+        const char *ns = strrchr(name, '/');
+        size_t nl = ns ? (size_t)(ns - name) : 0;
+        if (nl != dl || (dl && strncasecmp(name, norm, dl) != 0)) continue;
+        if (glob_ci(fpat, ns ? ns + 1 : name)) L->rbuf[cnt++] = vstr(vm_cstr(ns ? ns + 1 : name));
+    }
+    return cnt;
+}
+static int s_PrintWarning(VM *Lx, Value *a, int n) { (void)Lx; char b[512]; eng_log("script warning: %s", n ? vm_tostr(L, a[0], b, sizeof b) : ""); return 0; }
+static int s_DebugMsgBox(VM *Lx, Value *a, int n) { (void)Lx; char b[512]; eng_log("script DebugMsgBox: %s", n ? vm_tostr(L, a[0], b, sizeof b) : ""); return 0; }
+static int s_noop(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return 0; }
+/* NumToCommaStr(1234567) -> "1,234,567" */
+static int s_NumToCommaStr(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    char d[64], out[96];
+    long v = (long)num_arg(a, n, 0, 0);
+    snprintf(d, sizeof d, "%ld", v < 0 ? -v : v);
+    size_t len = strlen(d), o = 0;
+    if (v < 0) out[o++] = '-';
+    for (size_t i = 0; i < len; i++) { if (i && (len - i) % 3 == 0) out[o++] = ','; out[o++] = d[i]; }
+    out[o] = 0;
+    return vm_ret(L, vstr(vm_cstr(out)));
+}
+/* StrLess(a, b): TODO(verify) case-insensitive a < b (used as a sort comparator) */
+static int s_StrLess(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    const char *x = str_arg(a, n, 0), *y = str_arg(a, n, 1);
+    return vm_ret(L, vbool(x && y && strcasecmp(x, y) < 0));
+}
+
+/* ------------------------------------------------------------------ registration */
+static void register_all(void) {
+    static const Reg image_m[] = {
+        {"GetWidth", i_GetWidth}, {"GetHeight", i_GetHeight}, {"GetCelWidth", i_GetCelWidth},
+        {"GetCelHeight", i_GetCelHeight}, {"GetNumCels", i_GetNumCels}, {"GetNumCols", i_GetNumCols},
+        {"GetNumRows", i_GetNumRows}, {"Create", i_Create}, {"Clear", i_Clear}, {"Palletize", i_Palletize},
+        {"GetGraphics", i_GetGraphics}, {NULL, NULL}};
+    static const Reg font_m[] = {
+        {"StringWidth", f_StringWidth}, {"GetAscent", f_GetAscent}, {"GetHeight", f_GetHeight},
+        {"GetLineSpacing", f_GetLineSpacing}, {"GetLineSpacingOffset", f_GetLineSpacingOffset}, {NULL, NULL}};
+    static const Reg gfx_m[] = {
+        {"SetColor", g_SetColor}, {"FillRect", g_FillRect}, {"SetColorizeImages", g_SetColorizeImages},
+        {"SetDrawMode", g_SetDrawMode}, {"PushState", g_PushState}, {"PopState", g_PopState},
+        {"Translate", g_Translate}, {"SetClipRect", g_SetClipRect}, {"ClearClipRect", g_ClearClipRect},
+        {"SetFont", g_SetFont}, {"DrawImage", g_DrawImage}, {"DrawImageCel", g_DrawImageCel},
+        {"DrawString", g_DrawString}, {NULL, NULL}};
+    static const Reg app_m[] = {{"GetImage", a_GetImage}, {NULL, NULL}};
+    /* audio: silent until there is a sound layer (logged once each) */
+    static const char *const app_stubs[] = {"PlaySample", "PlaySong", "PlayPitchShiftedSample", "PlayDelayedSample",
+        "PlaySampleMinTime", "StopSample", "FadeOutSample", "LoopSample", "SetSampleVolume", "PlaySongWhenDone",
+        "PlayCachedSample", "ReleaseCachedSample", "PlayChainedSample", NULL};
+    new_class("Image", image_m, NULL);
+    new_class("Font", font_m, NULL);
+    new_class("Graphics", gfx_m, NULL);
+    new_class("Sound", NULL, NULL);
+    new_class("App", app_m, app_stubs);
+
+    static const Reg profile_f[] = {
+        {"Get", p_Get}, {"Set", p_Set}, {"KeyExists", p_KeyExists}, {"Delete", p_Delete}, {"Save", p_Save},
+        {"GetTableSize", p_GetTableSize}, {"GetName", p_GetName},
+        /* lowercase aliases: called by cheat.lua and BattleEngine:AddSpelledWord (Arena). TODO(verify) */
+        {"get", p_Get}, {"set", p_Set}, {"save", p_Save}, {NULL, NULL}};
+    static const Reg sexy_f[] = {
+        {"NextRand", s_NextRand}, {"GetFilesInDirectory", s_GetFilesInDirectory}, {"PrintWarning", s_PrintWarning},
+        {"PrintError", s_PrintWarning}, {"PrintConsole", s_PrintWarning}, {"DebugMsgBox", s_DebugMsgBox},
+        {"NumToCommaStr", s_NumToCommaStr}, {"StrLess", s_StrLess},
+        {"DoHandCursor", s_noop}, {"DoPointerCursor", s_noop}, {NULL, NULL}};
+    /* profile and sexy are plain tables with a class metatable, so unknown names are reported too */
+    Table *pmt = new_class("profile", NULL, NULL), *smt = new_class("sexy", NULL, NULL);
+    Table *pt = vm_newtable(), *st = vm_newtable();
+    for (const Reg *r = profile_f; r->name; r++) table_sets(L, pt, r->name, vcf(r->fn));
+    for (const Reg *r = sexy_f; r->name; r++) table_sets(L, st, r->name, vcf(r->fn));
+    pt->meta = pmt; st->meta = smt;
+    table_sets(L, L->globals, "profile", vtab(pt));
+    table_sets(L, L->globals, "sexy", vtab(st));
+
+    /* resource globals */
+    Table *imt = reg("Image"), *fmt = reg("Font"), *smt2 = reg("Sound");
+    g_font = (EFont *)calloc((size_t)(g_man.count + 1), sizeof *g_font);
+    int ni = 0, nf = 0, ns = 0;
+    for (int i = 0; i < g_man.count; i++) {
+        const Resource *r = &g_man.res[i];
+        Value v = NILV;
+        if (r->type == RES_IMAGE) { int id = img_slot(r->id, i); if (id >= 0) { v = new_object(imt, "__img", id); ni++; } }
+        else if (r->type == RES_FONT) { g_font[g_nfont].res = i; v = new_object(fmt, "__font", g_nfont++); nf++; }
+        else if (r->type == RES_SOUND) { v = new_object(smt2, "__snd", i); ns++; }
+        if (v.t != T_NIL) table_sets(L, L->globals, r->id, v);
+    }
+    eng_log("resources: %d IMAGE_, %d FONT_, %d SOUND_ globals from resources.xml", ni, nf, ns);
+}
+
+/* the C++ app object passed to GameApp:new (theCObj); becomes gCApp */
+static Value app_object(void) {
+    Value v = table_gets(L->registry, "eng_app");
+    if (v.t == T_TABLE) return v;
+    v = new_object(reg("App"), "__app", 1);
+    table_sets(L, L->registry, "eng_app", v);
+    return v;
+}
+
+static unsigned char *read_hook(const char *rel, size_t *len) { return fs_read(rel, len); }
+
+int eng_init(const char *data, char *err, int errsz) {
+    if (fs_mount(data, err, errsz) != 0) return -1;
+    if (res_load(&g_man, "properties/resources.xml") != 0) { snprintf(err, (size_t)errsz, "%s", g_man.err); return -1; }
+    static const char *sp[] = {"", "scripts/", "scripts/common/", "scripts/effects/", "scripts/treasures/",
+        "scripts/creatures/", "scripts/MiniGames/", "scripts/attacks/", "scripts/defenses/", "scripts/items/",
+        "scripts/tiles/", "scripts/arenas/", "scripts/books/", "scripts/packs/", NULL};
+    for (int i = 0; sp[i] || (vm_searchpath[i] = NULL, 0); i++) vm_searchpath[i] = sp[i];
+    vm_read_hook = read_hook;
+    vm_script_root = fs_root();
+    L = vm_new();
+    vm_openlibs(L);
+    register_all();
+    return 0;
+}
+
+/* run a compiled script file's main chunk */
+static int run_file(const char *rel) {
+    size_t len = 0;
+    unsigned char *buf = vm_readfile(rel, &len);
+    if (!buf) { eng_log("FAIL %s: not found", rel); return -1; }
+    jmp_buf jb; L->errjmp = &jb;
+    Proto *p = NULL;
+    if (setjmp(jb) == 0) p = vm_load(L, buf, len);
+    L->errjmp = NULL;
+    free(buf);
+    if (!p) { eng_log("FAIL loading %s: %s", rel, L->errmsg); return -1; }
+    L->top = L->stack + 1; L->depth = 0;
+    Value *f = L->top; f->t = T_LFUNC; f->v.c = vm_closure(p); L->top = f + 1;
+    if (vm_pcall(L, f, 0) < 0) { eng_log("FAIL running %s: %s", rel, L->errmsg); return -1; }
+    return 0;
+}
+
+static Value lookup(const char *path) {
+    char buf[200]; snprintf(buf, sizeof buf, "%s", path);
+    Value cur = vtab(L->globals);
+    for (char *tok = strtok(buf, "."); tok; tok = strtok(NULL, ".")) {
+        if (cur.t != T_TABLE) return NILV;
+        cur = table_gets(cur.v.h, tok);
+    }
+    return cur;
+}
+
+/* call with args; results at base[0..], count returned (-1 on error) */
+static int call_with(const char *what, Value fn, const Value *args, int nargs, Value **res) {
+    if (fn.t != T_LFUNC && fn.t != T_CFUNC) { eng_log("FAIL %s: not a function (%s)", what, vm_typename(fn.t)); return -1; }
+    Value *base = L->stack + 1; L->depth = 0;
+    base[0] = fn;
+    for (int i = 0; i < nargs; i++) base[1 + i] = args[i];
+    L->top = base + 1 + nargs;
+    int r = vm_pcall(L, base, nargs);
+    if (r < 0) { eng_log("FAIL %s: %s", what, L->errmsg); return -1; }
+    if (res) *res = base;
+    return r;
+}
+
+int eng_call(const char *path, Value *out) {
+    Value *res;
+    int r = call_with(path, lookup(path), NULL, 0, &res);
+    if (r < 0) return -1;
+    if (out) *out = r > 0 ? res[0] : NILV;
+    return 0;
+}
+
+int eng_boot(void) {
+    int failed = 0;
+    char b[256];
+    eng_log("boot 1/5: run scripts/main.lua");
+    if (run_file("scripts/main.luc") != 0) return 5;
+
+    eng_log("boot 2/5: main.LoadRequiredScripts()");
+    Value *res;
+    int r = call_with("main.LoadRequiredScripts", lookup("main.LoadRequiredScripts"), NULL, 0, &res);
+    if (r < 0) failed++;
+    else {
+        eng_log("  returned %d values: script count %s, highest book %s", r, r > 0 ? vm_tostr(L, res[0], b, sizeof b) : "-",
+                r > 1 ? vm_tostr(L, res[1], b + 128, 128) : "-");
+        /* the rest are the resource groups to load (lazy for us: images load on first use) */
+        char groups[600] = ""; size_t o = 0;
+        for (int i = 2; i < r && o < sizeof groups - 64; i++) o += (size_t)snprintf(groups + o, sizeof groups - o, "%s%s", i > 2 ? ", " : "", vm_tostr(L, res[i], b, sizeof b));
+        eng_log("  resource groups requested: %s", r > 2 ? groups : "(none)");
+    }
+
+    eng_log("boot 3/5: CreateLinkedObject(\"GameApp\", app)");
+    Value args[2] = {vstr(vm_cstr("GameApp")), app_object()};
+    if (call_with("CreateLinkedObject", lookup("CreateLinkedObject"), args, 2, NULL) < 0) failed++;
+    Value gc = lookup("gCApp"), ga = lookup("gApp");
+    eng_log("  gApp is %s, gCApp is %s", vm_typename(ga.t), gc.t == T_TABLE && hidden_id(gc, "__app") == 1 ? "the app object" : vm_typename(gc.t));
+    if (gc.t != T_TABLE) failed++;
+
+    eng_log("boot 4/5: main.LoadInitialResources()");
+    if (eng_call("main.LoadInitialResources", NULL) != 0) failed++;
+
+    eng_log("boot 5/5: main.NeedsIntroCutscene() (the main menu asks this)");
+    Value v;
+    if (eng_call("main.NeedsIntroCutscene", &v) != 0) failed++;
+    else eng_log("  -> %s", vm_tostr(L, v, b, sizeof b));
+    eng_log("boot done: %d failed step(s), %d missing native(s) reached", failed, g_missing);
+    return failed;
+}
+
+const Image *eng_image(const char *id, int *cols, int *rows) {
+    for (int i = 0; i < g_nimg; i++)
+        if (strcmp(g_img[i].key, id) == 0) {
+            EImg *e = img_get(i);
+            if (!e || e->state != 1) return NULL;
+            if (cols) *cols = e->cols;
+            if (rows) *rows = e->rows;
+            return &e->img;
+        }
+    eng_log("no image resource %s", id);
+    return NULL;
+}
+const Font *eng_font(const char *id) {
+    for (int i = 0; i < g_nfont; i++)
+        if (strcmp(g_man.res[g_font[i].res].id, id) == 0) { EFont *f = font_get(i); return f ? &f->font : NULL; }
+    eng_log("no font resource %s", id);
+    return NULL;
+}
+
+void eng_shutdown(void) {
+    for (int i = 0; i < g_nimg; i++) { if (g_img[i].is_canvas) canvas_free(&g_img[i].cv); else img_free(&g_img[i].img); }
+    free(g_img); g_img = NULL; g_nimg = g_capimg = 0;
+    for (int i = 0; i < g_nfont; i++) if (g_font[i].state == 1) font_free(&g_font[i].font);
+    free(g_font); g_font = NULL; g_nfont = 0;
+    free(g_gfx); g_gfx = NULL; g_ngfx = 0;
+    if (L) vm_free(L);
+    L = NULL;
+    res_free(&g_man);
+    fs_shutdown();
+    g_missing = 0;
+}

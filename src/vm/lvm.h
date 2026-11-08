@@ -31,7 +31,8 @@ typedef struct GCHdr { struct GCHdr *gcnext; uint8_t gctype, marked; } GCHdr;
 struct Str { Str *next; uint32_t hash; int len; uint8_t marked; char s[1]; };
 
 typedef struct { Value k, v; } Node;
-struct Table { GCHdr gc; Value *arr; int asize; Node *node; int cap, used; Table *meta; };   /* arr: keys 0..asize-1 */
+struct Table { GCHdr gc; Value *arr; int asize; Node *node; int cap, used; Table *meta;   /* arr: keys 0..asize-1 */
+               unsigned char icase, icase_dirty; };   /* setprot 'i': case-insensitive string-key reads (lvm.c icase_get) */
 
 struct Proto {
     GCHdr gc;

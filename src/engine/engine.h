@@ -1,0 +1,47 @@
+/* engine.h - the C side of the game: what WinBAD.exe gave the Lua scripts, rebuilt from the call sites and the exe's
+ * string table (docs/engine_api.md). Portable C99; drawing goes to canvases (src/gfx/canvas.h), so it runs headless.
+ *
+ * Lua sees:
+ *   - IMAGE_* / FONT_* / SOUND_* globals for every resources.xml entry (tables with methods; loaded on first use);
+ *   - profile.*, sexy.* (the exe's names; lowercase profile.get/set/save as aliases, TODO(verify));
+ *   - the app object (gCApp after GameApp is created) with GetImage/GetFont and friends;
+ *   - image objects (GetWidth/GetCelWidth/..., Create/GetGraphics/Clear for "!__" scratch images) and graphics
+ *     objects (SetColor, FillRect, DrawImage, DrawString, ...).
+ * A method we do not have yet logs "MISSING native Class:Name" once and returns nil, so boot logs list the gaps
+ * instead of stopping at the first one. Natives we deliberately leave silent (audio for now) log "stub" once.
+ */
+#ifndef ENGINE_H
+#define ENGINE_H
+#include "canvas.h"
+#include "font.h"
+#include "image.h"
+#include "lvm.h"
+
+typedef void (*EngLogFn)(const char *line);
+void eng_set_log(EngLogFn fn);              /* default: stdout */
+void eng_log(const char *fmt, ...)
+#ifdef __GNUC__
+    __attribute__((format(printf, 1, 2)))
+#endif
+    ;
+
+/* mount the data, read resources.xml, create the VM and register every native. 0 or -1 with err. */
+int eng_init(const char *data, char *err, int errsz);
+/* the original's start-up, as far as it can be inferred (docs/mainmenu.md step 1). Returns the number of failed steps. */
+int eng_boot(void);
+void eng_shutdown(void);
+VM *eng_vm(void);
+
+/* for C screens (the main menu): resources by id ("IMAGE_MM_BG", "FONT_LARGE"), loaded on first use; NULL if the
+ * id is unknown or fails to load (the reason is logged once) */
+const Image *eng_image(const char *id, int *cols, int *rows);
+const Font *eng_font(const char *id);
+
+/* call a global Lua function by dotted path ("main.NeedsIntroCutscene") with no arguments; 0 = ok. The first result
+ * is copied to *out (may be NULL). Errors are logged with the script's file:line. */
+int eng_call(const char *path, Value *out);
+
+/* counts for reports */
+int eng_missing_count(void);
+
+#endif

@@ -306,6 +306,7 @@ static void agrow(Table *t, int need) {
 }
 void table_set(VM *L, Table *t, Value k, Value v) {
     if (k.t == T_NIL) vm_error(L, "table index is nil");
+    if (t->icase && k.t == T_STR) t->icase_dirty = 1;       /* key set may have changed: rebuild the lowercase index */
     if (k.t == T_NUM && k.v.n != k.v.n) vm_error(L, "table index is NaN");
     int i = intkey(k);
     if (i >= 0) {
@@ -461,12 +462,46 @@ static Value *scratch(VM *L) {
     return f;
 }
 
+/* setprot(t, "...i..."): string keys of t are found case-insensitively when the exact key is missing.
+ * Flags with 'i': "li" (_G, main.lua), "lid" and "lidw" (constant tables such as ORIGINAL_LETTER_BONUSES).
+ * Evidence (docs/natives.md): the shipped scripts read gTileOverlayPAMS, gEffectPAMS, gTIleWidth and gUpdatecnt,
+ * which are only ever written as gTileOverlayPAMs, gEffectPAMs, gTileWidth, gUpdateCnt; four effects do it in
+ * LoadResources, which runs at every start, so the original must have resolved them. Only _G gets "i"
+ * Reads only: no global is written under two spellings.
+ * The lowercase index is rebuilt after any string-key write to the table (table_set sets icase_dirty).
+ * TODO(verify) the exact rule. */
+static Value icase_get(VM *L, Table *t, Str *key) {
+    Value maps = table_gets(L->registry, "__icase_maps");      /* table -> its lowercase index (a few tables only) */
+    if (maps.t != T_TABLE) { maps = vtab(vm_newtable()); table_sets(L, L->registry, "__icase_maps", maps); }
+    Value mv = table_get(maps.v.h, vtab(t));
+    Table *map;
+    if (mv.t != T_TABLE || t->icase_dirty) {
+        map = vm_newtable();
+        table_set(L, maps.v.h, vtab(t), vtab(map));
+        Value k = NILV, ok, ov;
+        char low[256];
+        while (table_next(t, k, &ok, &ov)) {
+            k = ok;
+            if (ok.t != T_STR || ok.v.s->len >= (int)sizeof low) continue;
+            for (int i = 0; i <= ok.v.s->len; i++) low[i] = (char)tolower((unsigned char)ok.v.s->s[i]);
+            if (table_gets(map, low).t == T_NIL) table_sets(L, map, low, ok);
+        }
+        t->icase_dirty = 0;
+    } else map = mv.v.h;
+    char low[256];
+    if (key->len >= (int)sizeof low) return NILV;
+    for (int i = 0; i <= key->len; i++) low[i] = (char)tolower((unsigned char)key->s[i]);
+    Value real = table_gets(map, low);
+    return real.t == T_STR ? table_get(t, real) : NILV;
+}
+
 static Value vm_index(VM *L, Value obj, Value key) {
     for (int loop = 0; loop < 100; loop++) {
         Value h;
         if (obj.t == T_TABLE) {
             Value v = table_get(obj.v.h, key);
             if (v.t != T_NIL) return v;
+            if (obj.v.h->icase && key.t == T_STR) { v = icase_get(L, obj.v.h, key.v.s); if (v.t != T_NIL) return v; }
             h = gettm(obj.v.h->meta, "__index");
             if (h.t == T_NIL) return NILV;
         } else if (obj.t == T_STR) {
@@ -1003,9 +1038,16 @@ static int b_getclass(VM *L, Value *a, int n) {
 /* setprot(t [, flags]): PopCap table-protection switch. Flags seen: "li", "lid", "lidw", "" and none.
  * main.lua starts with setprot(_G, "li") and then creates new globals, and setprot(DRAWMODE) is followed
  * by DRAWMODE.NORMAL = 0, so it cannot forbid inserts; nothing in the scripts depends on it raising an
- * error. It looks like a development aid (strict-mode checks) and is a no-op here. TODO(verify) */
+ * error. 'i' makes reads case-insensitive (see icase_get, evidence there); l, d, w are not implemented (no script
+ * depends on them raising errors). TODO(verify) */
 static int b_setprot(VM *L, Value *a, int n) {
     if (n < 1 || a[0].t != T_TABLE) vm_error(L, "bad argument #1 to `setprot' (table expected)");
+    if (n > 1 && a[1].t == T_STR) {
+        /* main.LoadInitialResources does setprot(_G, ""), deletes a global, then setprot(_G): an unprotect/restore
+         * pair. 'i' therefore stays on once set; battle code (LockTileEffect, FreezeEffect) still needs it later.
+         * The icase index maps are kept in the registry, so a flagged table lives as long as the VM. */
+        if (strchr(a[1].v.s->s, 'i')) { a[0].v.h->icase = 1; a[0].v.h->icase_dirty = 1; }
+    }
     return 0;
 }
 /* collectgarbage([opt [, arg]]): main.lua calls collectgarbage("setstepmul", 50) (a 5.1-style option),

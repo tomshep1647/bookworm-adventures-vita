@@ -37,3 +37,24 @@
 - images: GetCelHeight 112, GetCelWidth 108, GetHeight 9, GetWidth 7, GetNumCels 3.
 - fonts: StringWidth, GetAscent, GetHeight (docs/fonts.md).
 - `profile.Set/Get/KeyExists/Save/Delete`, `sexy.NextRand` 126, `sexy.NumToCommaStr`, `sexy.PlaySample`, PopAnim calls.
+
+## Boot (src/engine, `make boot`; step 1 of docs/mainmenu.md)
+Order, inferred from the exe strings (`scripts\main.lua`, `main.LoadRequiredScripts`, `main.LoadInitialResources`) and
+`ClassLink.lua` (`CreateLinkedObject(className, cobj)`), TODO(verify):
+1. Run `scripts/main.lua`.
+2. Call `main.LoadRequiredScripts()`. It returns a count, the highest book number (3), and 8 (manifest, group) pairs
+   to load: `properties/DefaultTreasures.xml`, `tiles.xml`, `Book1..3.xml`, `InitialMiniGames.xml`,
+   `Book2/3Treasures.xml`. These manifests hold the IMAGE_* ids that resources.xml lacks (tiles, book maps, treasure
+   titles, mini-game art); loading them is still to do.
+3. `CreateLinkedObject("GameApp", app)`: GameApp:new -> LuaApp.Init sets `gApp` and `gCApp` (SETMEMBER).
+4. Call `main.LoadInitialResources()`: scratch images via `gCApp:GetImage("!__...")`, then every startup script's
+   `LoadResources`.
+
+Status:
+- All four steps run: 0 failed steps.
+- The only native reached that we lack is `sexy.LoadPAMFile` (PAM animations, no reader yet). It returns nil, and the
+  scripts do not check the result at boot.
+- Two script-level findings, both resolved by the engine rather than patched:
+  - the case-insensitive global reads (`setprot` 'i', docs/natives.md);
+  - `main.LoadResources`, named in the exe, which no script defines. The engine must have checked before calling it;
+    we do not call it.

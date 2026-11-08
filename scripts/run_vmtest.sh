@@ -35,6 +35,10 @@ echo "font checks:"
 FONTDATA=build/extracted; [ -f input/main.pak ] && FONTDATA=input/main.pak
 ${FONTTEST:-./build/fonttest} "$FONTDATA" build/fonttest.tmp > build/fonttest.out || { grep -E '^FAIL' build/fonttest.out; tail -1 build/fonttest.out; exit 1; }
 tail -1 build/fonttest.out
+echo "boot (main.lua, LoadRequiredScripts, GameApp, LoadInitialResources):"
+BOOTDATA=build/extracted; [ -f input/main.pak ] && BOOTDATA=input/main.pak
+if ! ${BOOT:-./build/boot} "$BOOTDATA" > build/boot.out 2>&1; then grep -E "FAIL|MISSING" build/boot.out; tail -1 build/boot.out; exit 1; fi
+grep -E "^(MISSING|boot done)" build/boot.out
 echo "log checks:"
 LOGTMP=build/logtest.tmp; rm -rf "$LOGTMP"
 ${LOGTEST:-./build/logtest} "$LOGTMP" > build/logtest.out || { grep -E '^FAIL' build/logtest.out; tail -1 build/logtest.out; exit 1; }
