@@ -131,3 +131,13 @@ Pixels never seen in a screenshot are guesses. Hit areas use the hover images' a
   click, press-and-slide-off, locked buttons, keyboard selection, Enter and Esc (10 checks), and runs in `make test`.
 - Verified here: the self-test, and that the window opens on WSLg (ran until a timeout, no errors). How it looks and
   feels in the window is for the owner to confirm.
+
+## Lex layering and the comparison outside his box
+- **Draw order in the original (owner's observation of the native screen):** background, then the buildings, then Lex,
+  then the tome (book). Lex is above the background and buildings but below the book. When the PAM reader exists, draw
+  `mmlex.pam` between the buildings and the book (the book and its padlock stay on top).
+- **Comparison excluding Lex** (`make menushot`, `build/mainmenu_diff_nolex.png`, not in git): Lex's box is the differing
+  group at screen point (400,400): x 303..490, y 279..552. Outside it **94.20%** of pixels are within 12 levels
+  (24,844 of 428,488 differ). The other differing regions are the painted-in bubble text and ornaments, building and
+  tree edges, and a strip along the bottom edge (y 532..599); likely JPEG 2000 decoder differences, TODO(verify).
+  The box is measured from the diff, not from Lex's art.
