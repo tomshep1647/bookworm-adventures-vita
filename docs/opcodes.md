@@ -37,7 +37,7 @@ LuaPlus/PopCap additions (found by context and data-flow checks):
 - 45 TAILCALL_S: tail-call form of 44 (`return self:Method(x)`)
 - 46 INTCAST: R[A] = int(R[B])  (follows DIV/MUL)
 - 48 CLOSURE (Bx = prototype index)
-Also specialised forms of existing ops: 37 = GETGLOBAL (ALLCAPS constants), 38 = SETTABLE with constant key AND constant value (`KEYCODE.X = 8`), 47 never used.
+Also specialised forms of existing ops: 37 = SETGLOBAL for ALLCAPS names (`WORD_MASTER_TT = 0`; all 127 uses in the scripts follow a LOADK, and TooltipText's `*_TT` names are read as nil otherwise; it was mistaken for GETGLOBAL until the battle start-up needed those constants), 38 = SETTABLE with constant key AND constant value (`KEYCODE.X = 8`), 47 never used.
 All opcodes that occur in the 621 scripts are now identified.
 
 ## Semantic differences from stock 5.0 in ordinary opcodes

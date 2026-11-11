@@ -90,19 +90,27 @@ Numbering from here on (supersedes sections 3 and 5 where they differ): **M0** A
 display; **M4** dictionary validation, shine and attack. The old M5-M8 (damage detail, enemy turn, victory) follow after M4.
 
 **The original's mouse input (owner):** left-click a tile adds it to the word builder; right-click a tile removes it; right-click on empty space
-clears the whole word; a valid word shines; clicking the word, shown in the middle of the screen, is believed to be the attack submit.
+clears the whole word; a valid word shines; submit is the Attack button (owner, confirmed from the frames), not a click on the word.
 
 What the frames and scripts say about it (no native screenshots needed; the reference frames are the ground truth):
 - **Word display (M3).** `reference/04_battle_ch1_trojan_warrior.png` (the file name is wrong: it shows the Trojan Spearman, Chapter 1) has the selected tiles P, L, A
   **out of the grid** (empty cells at their places), in a row in the arena at about x 305-450, y 130-175, on a blue glow, plus a tile Y in motion. So selecting a
   tile moves it up into the word row. The scripts never do this for the battle (the C++ board did); only the mini-games do it themselves with
   `gTileEngine.mCObj:SlideTile(ptr, x, targetY, 0.05, true)` and `ptr:Select(false)` to put it back, which is the same motion, TODO(verify) as evidence.
-- **What shines (M4).** The word-power images the pak has for it: `IMAGE_WORDPOWER_GLOW_LEFT/MIDDLE/RIGHT` (+ `_SMALL`, `_INNER_LEFT/MID/RIGHT`), chosen in `Tile.lua`
-  for the first, middle and last tile of the word, drawn additively; the pulse is `TileEngine.mWPBrightness` (30 up to `mWPMaxBrightness`, driven by `TileEngine:Update`).
-  That is the blue block behind PLA in frame 04. The **Attack button** also changes when the word is valid (green and bright in frame 04, grey in `native/battle.png`;
-  scripts: `gBoard:ChangeAttackBtnImage`, `EnableAttackBtnPAM`, `SetAttackDisabled`). Which of the two (tile glow, button) is "the shine" the owner means: question in docs/battle_questions.md.
-- **Submit.** The scripts only show `TileEngine:SubmitPressed(word)` (called by the C++) and the Attack button; frame 04's hint text says to click the **Attack button** once the
-  word is valid. Clicking the word itself is not confirmed by any script or frame: question.
+- **Submit and the shine (M4), confirmed by the owner:** submit is the **Attack button**. It is green and glowing when the word is valid and dim otherwise
+  (frame 04: green + halo, with the hint text "click it now"; `native/battle.png`, `06_*` and the bursts: dim grey). In the pak
+  `IMAGE_BUTTON_ATTACK` (`images/board/button_attack.jpg`, 1220x60, `cols="5"`) is a strip of **5 cels of 244x60**: 0 green "Attack", 1 a lighter green, 2 a yellow-green,
+  3 grey/dim "Attack", 4 red "Immune". The scripts never pick a cel (the C++ Board draws the button); they only call `gBoard:SetAttackDisabled(true,false)` (stun, enemy's
+  turn), `ChangeAttackBtnImage(img)` / `ChangeAttackBtnImage()` (Arena only: `IMAGE_TMA_ENEMY_ATTACKING` and back), `EnableAttackBtnPAM(bool)` (the glow: `images/pam/fx_attackbutton.pam`)
+  and, for the red cel, `BattleEngine:ClickedImmuneButton` (the C++ calls it when the immune button is clicked; `GetEnemyWordLengthImmunity` says when). So: valid and enabled -> cel 0 plus the fx pam
+  glow; invalid or disabled -> cel 3; cels 1 and 2 are most likely hover and pressed (PopCap's usual strip order), TODO(verify, docs/battle_questions.md); cel 4 = immune.
+- **The tiles' own glow** is separate: `IMAGE_WORDPOWER_GLOW_LEFT/MIDDLE/RIGHT` (+ `_SMALL`, `_INNER_*`), picked in `Tile.lua` for the first, middle and last tile of the chain,
+  drawn additively and pulsing with `TileEngine.mWPBrightness` (30 up to `mWPMaxBrightness`, driven by `TileEngine:Update`): the blue block behind PLA in frame 04.
+- **Word in the middle (M3 vs M4).** What the frames show: in frame 04 and in the last burst frame (`attack_quarter_20`: a `Qu` tile has left the grid and floats up into the arena)
+  the selected tiles are **out of the grid and in a row in the middle of the arena while the word is being built**, before any submit. The owner's correction says the word appears in the
+  middle as the attack animation plays; **no frame in `reference/` shows the attack animation** (`06_attack_word_quarter.png` and the bursts show a dim Attack button and no word
+  row; the index text for 06 does not match the image). Until a native screenshot of the attack exists, M3 builds the row from frames 04 / burst 20 and M4's attack animation is
+  built from the scripts only; question 5 in docs/battle_questions.md.
 
 **Vita mapping, proposed (for the owner to adjust before M3's Vita build):**
 
@@ -111,8 +119,9 @@ What the frames and scripts say about it (no native screenshots needed; the refe
 | add a tile | tap it | D-pad moves a cursor over the grid, **✕** adds the tile under it |
 | remove a tile | tap a tile that is in the word | **○** removes the last tile (or the one under the cursor if it is in the word) |
 | clear the word | **△** only; a touch on empty space does **not** clear (too easy to hit by accident) | **△** |
-| submit (attack) | tap the word row or the Attack button | **□** |
+| submit (attack) | tap the **Attack button**; ignored unless the word is valid | **□**, only when the word is valid |
 | scramble | tap the Scramble button | **L** |
 
 Tile hit areas follow the menu's finger rule (docs/mainmenu.md step 7: tight box plus a pad, nearest within a snap limit), re-checked on the device because the tiles are close together.
-M3 needs the mapping (add/remove/clear); M4 adds submit and scramble.
+M3 (selection and word display) needs add/remove/clear and the middle word row; M4 (dictionary validation, the Attack button state and glow, the attack) adds submit and scramble.
+Order inside M4: dictionary -> `ValidWordSpelled` -> Attack button cel 0 / 3 and fx pam -> tile glow -> submit -> attack animation (scripts only, see above).
