@@ -83,3 +83,36 @@ intros, the map screen, treasure room, Arena, mini-games, sound.
 - **Milestone 2:** tap or Cross to dismiss a speech bubble (`BattleEngine:MouseDown` already skips intros on any click). Trivial.
 - **Milestone 6-8:** the Menu/pause button and "continue" buttons reuse the menu's touch snap and D-pad `mm_nav`; nothing new.
 - **Milestones 0, 1, 3:** no input.
+
+## 6. Revised ladder and the original's input (owner's description, after the first build round)
+Numbering from here on (supersedes sections 3 and 5 where they differ): **M0** Adventure click starts the battle (map and loading screen skipped);
+**M1** background, Lex and the Spearman idling (real PAM natives); **M2** the 4x4 board drawn with the real tile images; **M3** selection and word
+display; **M4** dictionary validation, shine and attack. The old M5-M8 (damage detail, enemy turn, victory) follow after M4.
+
+**The original's mouse input (owner):** left-click a tile adds it to the word builder; right-click a tile removes it; right-click on empty space
+clears the whole word; a valid word shines; clicking the word, shown in the middle of the screen, is believed to be the attack submit.
+
+What the frames and scripts say about it (no native screenshots needed; the reference frames are the ground truth):
+- **Word display (M3).** `reference/04_battle_ch1_trojan_warrior.png` (the file name is wrong: it shows the Trojan Spearman, Chapter 1) has the selected tiles P, L, A
+  **out of the grid** (empty cells at their places), in a row in the arena at about x 305-450, y 130-175, on a blue glow, plus a tile Y in motion. So selecting a
+  tile moves it up into the word row. The scripts never do this for the battle (the C++ board did); only the mini-games do it themselves with
+  `gTileEngine.mCObj:SlideTile(ptr, x, targetY, 0.05, true)` and `ptr:Select(false)` to put it back, which is the same motion, TODO(verify) as evidence.
+- **What shines (M4).** The word-power images the pak has for it: `IMAGE_WORDPOWER_GLOW_LEFT/MIDDLE/RIGHT` (+ `_SMALL`, `_INNER_LEFT/MID/RIGHT`), chosen in `Tile.lua`
+  for the first, middle and last tile of the word, drawn additively; the pulse is `TileEngine.mWPBrightness` (30 up to `mWPMaxBrightness`, driven by `TileEngine:Update`).
+  That is the blue block behind PLA in frame 04. The **Attack button** also changes when the word is valid (green and bright in frame 04, grey in `native/battle.png`;
+  scripts: `gBoard:ChangeAttackBtnImage`, `EnableAttackBtnPAM`, `SetAttackDisabled`). Which of the two (tile glow, button) is "the shine" the owner means: question in docs/battle_questions.md.
+- **Submit.** The scripts only show `TileEngine:SubmitPressed(word)` (called by the C++) and the Attack button; frame 04's hint text says to click the **Attack button** once the
+  word is valid. Clicking the word itself is not confirmed by any script or frame: question.
+
+**Vita mapping, proposed (for the owner to adjust before M3's Vita build):**
+
+| action | touch | pad |
+|---|---|---|
+| add a tile | tap it | D-pad moves a cursor over the grid, **✕** adds the tile under it |
+| remove a tile | tap a tile that is in the word | **○** removes the last tile (or the one under the cursor if it is in the word) |
+| clear the word | **△** only; a touch on empty space does **not** clear (too easy to hit by accident) | **△** |
+| submit (attack) | tap the word row or the Attack button | **□** |
+| scramble | tap the Scramble button | **L** |
+
+Tile hit areas follow the menu's finger rule (docs/mainmenu.md step 7: tight box plus a pad, nearest within a snap limit), re-checked on the device because the tiles are close together.
+M3 needs the mapping (add/remove/clear); M4 adds submit and scramble.
