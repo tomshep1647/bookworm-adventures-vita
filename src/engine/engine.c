@@ -30,7 +30,7 @@ typedef struct {
     int res;                /* manifest index, -1 for runtime images */
     int state;              /* 0 not loaded, 1 loaded, -1 failed */
     Image img;              /* for runtime images: a view of cv */
-    Canvas cv; int is_canvas;
+    Canvas cv; int is_canvas; unsigned version;     /* version: bumped on every write to a created image (GPU painter cache key) */
     int cols, rows;
 } EImg;
 typedef struct { int res; int state; Font font; } EFont;
@@ -214,7 +214,7 @@ static int f_GetLineSpacingOffset(VM *Lx, Value *a, int n) {
 
 /* ------------------------------------------------------------------ graphics */
 /* One graphics state per object; PushState/PopState keep a small stack. Target: a created image's canvas. */
-typedef struct { Rgba color; int colorize, mode, font, tx, ty, clip, cx, cy, cw, ch; } GState;
+typedef struct { Rgba color; int colorize, mode, font, tx, ty, clip, cx, cy, cw, ch; int scaled; double scx, scy, pvx, pvy; } GState;   /* scaled: SetScale(sx, sy, pivot x, pivot y) */
 typedef struct { int target; GState st[16]; int depth; } EGfx;
 static EGfx *g_gfx; static int g_ngfx;
 static Painter *g_pt;                       /* the screen painter (eng_set_painter); Graphics with target -1 draw through it */
@@ -239,6 +239,7 @@ static Canvas *gfx_canvas(EGfx *gx) {
     if (gx_screen(gx)) return NULL;
     EImg *e = img_get(gx->target);
     if (!e || !e->is_canvas) return NULL;
+    e->version++;
     GState *s = &gx->st[gx->depth];
     if (s->clip) canvas_set_clip(&e->cv, s->cx + s->tx, s->cy + s->ty, s->cw, s->ch);
     else canvas_clear_clip(&e->cv);
@@ -301,12 +302,18 @@ static void draw_img(EGfx *gx, EImg *e, int sx, int sy, int sw, int sh, int dx, 
     if (gx_screen(gx)) {
         if (!g_pt || !e || e->state != 1) return;
         GState *s = &gx->st[gx->depth];
-        if (e->is_canvas) { note_missing("Graphics", "DrawImage of a created image onto the screen", "MISSING"); return; }
-        if (s->mode == CANVAS_ADDITIVE) {
-            GfxQuad q = {sx, sy, sw, sh, (float)(dx + s->tx), (float)(dy + s->ty), (float)sw, (float)sh, 0, 0, 0,
-                         s->colorize ? s->color.r : 255, s->colorize ? s->color.g : 255, s->colorize ? s->color.b : 255, s->colorize ? s->color.a : 255, GFX_BLEND_ADD};
-            g_pt->draw_quad(g_pt, e->key, &e->img, &q);
-        } else g_pt->blit(g_pt, e->key, &e->img, sx, sy, sw, sh, dx + s->tx, dy + s->ty, s->colorize ? &s->color : NULL);
+        char ckey[160];
+        const char *key = e->key;
+        if (e->is_canvas) { snprintf(ckey, sizeof ckey, "%s#%u", e->key, e->version); key = ckey; }   /* a created image changes: its version is part of the cache key */
+        if (s->mode == CANVAS_ADDITIVE || s->scaled) {
+            double ssx = s->scaled ? s->scx : 1, ssy = s->scaled ? s->scy : 1;
+            float ox = (float)(dx + s->tx), oy = (float)(dy + s->ty);
+            if (s->scaled) { ox = (float)(s->pvx + s->tx + (ox - s->tx - s->pvx) * ssx); oy = (float)(s->pvy + s->ty + (oy - s->ty - s->pvy) * ssy); }   /* about the pivot, which is in the caller's coordinates */
+            GfxQuad q = {sx, sy, sw, sh, ox, oy, (float)(sw * ssx), (float)(sh * ssy), 0, 0, 0,
+                         s->colorize ? s->color.r : 255, s->colorize ? s->color.g : 255, s->colorize ? s->color.b : 255, s->colorize ? s->color.a : 255,
+                         s->mode == CANVAS_ADDITIVE ? GFX_BLEND_ADD : GFX_BLEND_ALPHA};
+            g_pt->draw_quad(g_pt, key, &e->img, &q);
+        } else g_pt->blit(g_pt, key, &e->img, sx, sy, sw, sh, dx + s->tx, dy + s->ty, s->colorize ? &s->color : NULL);
         return;
     }
     Canvas *c = gfx_canvas(gx);
@@ -314,10 +321,58 @@ static void draw_img(EGfx *gx, EImg *e, int sx, int sy, int sw, int sh, int dx, 
     GState *s = &gx->st[gx->depth];
     canvas_blit(c, &e->img, sx, sy, sw, sh, dx + s->tx, dy + s->ty, s->colorize ? &s->color : NULL, s->mode);
 }
+/* the source part sx,sy,sw,sh drawn into dx,dy,dw,dh (stretched when the sizes differ) */
+static void draw_img_scaled(EGfx *gx, EImg *e, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh) {
+    if (dw == sw && dh == sh) { draw_img(gx, e, sx, sy, sw, sh, dx, dy); return; }
+    GState *s = &gx->st[gx->depth];
+    if (gx_screen(gx)) {
+        if (!g_pt || !e || e->state != 1) return;
+        char ckey[160];
+        const char *key = e->key;
+        if (e->is_canvas) { snprintf(ckey, sizeof ckey, "%s#%u", e->key, e->version); key = ckey; }
+        GfxQuad q = {sx, sy, sw, sh, (float)(dx + s->tx), (float)(dy + s->ty), (float)dw, (float)dh, 0, 0, 0,
+                     s->colorize ? s->color.r : 255, s->colorize ? s->color.g : 255, s->colorize ? s->color.b : 255, s->colorize ? s->color.a : 255,
+                     s->mode == CANVAS_ADDITIVE ? GFX_BLEND_ADD : GFX_BLEND_ALPHA};
+        g_pt->draw_quad(g_pt, key, &e->img, &q);
+        return;
+    }
+    Canvas *c = gfx_canvas(gx);
+    if (!c || !e || e->state != 1) return;
+    canvas_blit_scaled(c, &e->img, sx, sy, sw, sh, dx + s->tx, dy + s->ty, dw, dh, s->colorize ? &s->color : NULL, s->mode);
+}
+/* a Rect from common/Common.lua: a table {mX, mY, mWidth, mHeight} */
+static int rect_of(Value v, int *x, int *y, int *w, int *h) {
+    if (v.t != T_TABLE) return 0;
+    Value vx = table_gets(v.v.h, "mX"), vy = table_gets(v.v.h, "mY"), vw = table_gets(v.v.h, "mWidth"), vh = table_gets(v.v.h, "mHeight");
+    if (vx.t != T_NUM || vy.t != T_NUM || vw.t != T_NUM || vh.t != T_NUM) return 0;
+    *x = (int)vx.v.n; *y = (int)vy.v.n; *w = (int)vw.v.n; *h = (int)vh.v.n;
+    return 1;
+}
+/* DrawImage(img, x, y) | (img, x, y, srcRect) | (img, destRect, srcRect): the Rects are Lua tables (Rect() in Common.lua), as the call sites show
+ * (HealthBar draws its cached heart row with two of them, the progress bar and the timer fill draw part of an image with one). */
 static int g_DrawImage(VM *Lx, Value *a, int n) {
     (void)Lx; EGfx *gx = self_gfx(a, n);
     EImg *e = n > 1 ? img_get(hidden_id(a[1], "__img")) : NULL;
-    if (gx && e) draw_img(gx, e, 0, 0, img_w(e), img_h(e), (int)num_arg(a, n, 2, 0), (int)num_arg(a, n, 3, 0));
+    if (!gx || !e || e->state != 1) return 0;
+    int dx, dy, dw, dh, sx, sy, sw, sh;
+    if (n > 3 && rect_of(a[2], &dx, &dy, &dw, &dh) && rect_of(a[3], &sx, &sy, &sw, &sh)) {
+        if (sx < 0) sx = 0;
+        if (sy < 0) sy = 0;
+        if (sx + sw > img_w(e)) sw = img_w(e) - sx;
+        if (sy + sh > img_h(e)) sh = img_h(e) - sy;
+        if (sw > 0 && sh > 0) draw_img_scaled(gx, e, sx, sy, sw, sh, dx, dy, dw, dh);
+        return 0;
+    }
+    dx = (int)num_arg(a, n, 2, 0); dy = (int)num_arg(a, n, 3, 0);
+    if (n > 4 && rect_of(a[4], &sx, &sy, &sw, &sh)) {
+        if (sx < 0) sx = 0;
+        if (sy < 0) sy = 0;
+        if (sx + sw > img_w(e)) sw = img_w(e) - sx;
+        if (sy + sh > img_h(e)) sh = img_h(e) - sy;
+        if (sw > 0 && sh > 0) draw_img(gx, e, sx, sy, sw, sh, dx, dy);
+        return 0;
+    }
+    draw_img(gx, e, 0, 0, img_w(e), img_h(e), dx, dy);
     return 0;
 }
 /* DrawImageCel(img, x, y, cel) - TODO(verify): cel numbering row-major over cols x rows (SexyApp) */
@@ -642,6 +697,10 @@ static int c_GetState(VM *Lx, Value *a, int n);
 static int c_GetWidget(VM *Lx, Value *a, int n);
 static int c_noop(VM *Lx, Value *a, int n);
 static void battle_register(void);
+static int g_SetScale(VM *Lx, Value *a, int n);
+static int g_DrawImageTiled(VM *Lx, Value *a, int n);
+static int g_DrawImageBox(VM *Lx, Value *a, int n);
+static int g_WriteWordWrapped(VM *Lx, Value *a, int n);
 static int a_StartLoadChapterResources(VM *Lx, Value *a, int n);
 /* ------------------------------------------------------------------ registration */
 static void register_all(void) {
@@ -659,7 +718,8 @@ static void register_all(void) {
         {"SetDrawMode", g_SetDrawMode}, {"PushState", g_PushState}, {"PopState", g_PopState},
         {"Translate", g_Translate}, {"SetClipRect", g_SetClipRect}, {"ClearClipRect", g_ClearClipRect},
         {"SetFont", g_SetFont}, {"DrawImage", g_DrawImage}, {"DrawImageCel", g_DrawImageCel},
-        {"DrawString", g_DrawString}, {NULL, NULL}};
+        {"DrawString", g_DrawString}, {"SetScale", g_SetScale}, {"DrawImageTiled", g_DrawImageTiled}, {"DrawImageBox", g_DrawImageBox},
+        {"WriteWordWrapped", g_WriteWordWrapped}, {NULL, NULL}};
     static const Reg cobj_m[] = {{"SetState", c_SetState}, {"GetState", c_GetState}, {"GetWidget", c_GetWidget}, {"RegisterObject", c_noop}, {NULL, NULL}};
     static const Reg app_m[] = {{"GetImage", a_GetImage}, {"StartLoadChapterResources", a_StartLoadChapterResources}, {NULL, NULL}};
     /* audio: silent until there is a sound layer (logged once each) */

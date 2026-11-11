@@ -160,7 +160,7 @@ int main(int argc, char **argv) {
     /* comparison picture: background plus every image placed so far (layer order = argument order) */
     Canvas comp;
     canvas_init(&comp, W, H);
-    canvas_blit(&comp, &bg, 0, 0, W, H, 0, 0, NULL, 0);
+    canvas_blit(&comp, getenv("FINDPOS_SHOT") ? &shot : &bg, 0, 0, W, H, 0, 0, NULL, 0);   /* FINDPOS_SHOT=1: compare against the screenshot itself (battle screens) */
     Image compimg = {W, H, comp.px};
     Canvas c;
     canvas_init(&c, W, H);

@@ -47,6 +47,9 @@ void eng_set_painter(struct Painter *p);
 
 /* the battle (docs/battle_plan.md): Adventure click -> BookManager -> StartGame, map and loading screen skipped. 0 = ok */
 int eng_battle_start(void);
+int eng_eval(const char *code, char *out, int outsz);   /* debugging: run a Lua chunk, first result as text */
+void eng_battle_update(double dt);          /* game time passes (100 updates/s inside) */
+void eng_battle_draw(struct Painter *pt);   /* one frame through the painter */
 
 /* counts for reports */
 int eng_missing_count(void);

@@ -124,6 +124,9 @@ static int a_StartLoadChapterResources(VM *Lx, Value *a, int n) {
 static Value new_tooltip(void) { return new_object(reg("Tooltip"), "__tip", ++g_cobj_n); }
 static int a_MakeTooltip(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, new_tooltip()); }
 static int a_RegistryRead(VM *Lx, Value *a, int n) { (void)Lx; return n > 1 ? vm_ret(L, a[1]) : 0; }   /* TODO(verify): second arg = default; nothing is stored yet */
+/* Board methods whose answer matters for the flow and whose "off" value is known: not zooming, not paused, no overlays, the cursor is not over the grid. Logged once. */
+static int c_false(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(0)); }
+static int c_stub_logged(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return 0; }
 static int a_instant(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; eng_log("app: transition/dialog call finishes at once (stub)"); return 0; }
 static int a_false(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(0)); }
 static int a_closecutscene(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return 0; }
@@ -186,6 +189,96 @@ static int a_GetWordWrappedHeight(VM *Lx, Value *a, int n) {   /* (self, text, w
     if (sp < 0) sp = font_line_spacing(&f->font);
     return vm_ret(L, vnum(wrap_lines(&f->font, s, (int)num_arg(a, n, 2, 0)) * sp));
 }
+/* ---- more graphics calls the battle uses ---- */
+/* SetScale(sx, sy, pivotX, pivotY): the following draws are scaled about the pivot (tiles pop up when hovered). Part of the state stack. */
+static int g_SetScale(VM *Lx, Value *a, int n) {
+    (void)Lx; EGfx *gx = self_gfx(a, n);
+    if (!gx) return 0;
+    GState *s = &gx->st[gx->depth];
+    s->scx = num_arg(a, n, 1, 1); s->scy = num_arg(a, n, 2, 1); s->pvx = num_arg(a, n, 3, 0); s->pvy = num_arg(a, n, 4, 0);
+    s->scaled = !(s->scx == 1 && s->scy == 1);
+    return 0;
+}
+/* DrawImageTiled(img, x, y, w, h): the image repeated over the rectangle, clipped by partial source rectangles at the right and bottom edges */
+static void tile_rect(EGfx *gx, EImg *e, int sx, int sy, int sw, int sh, int x, int y, int w, int h) {
+    if (sw <= 0 || sh <= 0) return;
+    for (int yy = 0; yy < h; yy += sh)
+        for (int xx = 0; xx < w; xx += sw)
+            draw_img(gx, e, sx, sy, sw < w - xx ? sw : w - xx, sh < h - yy ? sh : h - yy, x + xx, y + yy);
+}
+static int g_DrawImageTiled(VM *Lx, Value *a, int n) {
+    (void)Lx; EGfx *gx = self_gfx(a, n);
+    EImg *e = n > 1 ? img_get(hidden_id(a[1], "__img")) : NULL;
+    if (gx && e && e->state == 1) tile_rect(gx, e, 0, 0, img_w(e), img_h(e), (int)num_arg(a, n, 2, 0), (int)num_arg(a, n, 3, 0), (int)num_arg(a, n, 4, 0), (int)num_arg(a, n, 5, 0));
+    return 0;
+}
+/* DrawImageBox(x, y, w, h, img): SexyApp's box drawing: the image is a 3x3 grid of equal parts; corners as they are, edges and middle tiled over the
+ * rectangle. TODO(verify): tiled rather than stretched (the lore plate "tilable" image suggests tiling). */
+static int g_DrawImageBox(VM *Lx, Value *a, int n) {
+    (void)Lx; EGfx *gx = self_gfx(a, n);
+    EImg *e = n > 5 ? img_get(hidden_id(a[5], "__img")) : NULL;
+    if (!gx || !e || e->state != 1) return 0;
+    int x = (int)num_arg(a, n, 1, 0), y = (int)num_arg(a, n, 2, 0), w = (int)num_arg(a, n, 3, 0), h = (int)num_arg(a, n, 4, 0);
+    int cw = img_w(e) / 3, ch = img_h(e) / 3;
+    if (cw <= 0 || ch <= 0) return 0;
+    if (w < 2 * cw) w = 2 * cw;
+    if (h < 2 * ch) h = 2 * ch;
+    tile_rect(gx, e, cw, ch, cw, ch, x + cw, y + ch, w - 2 * cw, h - 2 * ch);                       /* middle */
+    tile_rect(gx, e, cw, 0, cw, ch, x + cw, y, w - 2 * cw, ch);                                     /* top, bottom */
+    tile_rect(gx, e, cw, 2 * ch, cw, ch, x + cw, y + h - ch, w - 2 * cw, ch);
+    tile_rect(gx, e, 0, ch, cw, ch, x, y + ch, cw, h - 2 * ch);                                     /* left, right */
+    tile_rect(gx, e, 2 * cw, ch, cw, ch, x + w - cw, y + ch, cw, h - 2 * ch);
+    draw_img(gx, e, 0, 0, cw, ch, x, y); draw_img(gx, e, 2 * cw, 0, cw, ch, x + w - cw, y);          /* corners */
+    draw_img(gx, e, 0, 2 * ch, cw, ch, x, y + h - ch); draw_img(gx, e, 2 * cw, 2 * ch, cw, ch, x + w - cw, y + h - ch);
+    return 0;
+}
+/* WriteWordWrapped(text, x, y, width, height, lineSpacing, justification [, measureOnly]) with the current font and colour. Justification: the call sites that
+ * must be centred (chapter title in a 272 px box, "You have completed Book n!" over the full width) pass 0, so 0 = centred, -1 = left, 1 = right (SexyApp's
+ * convention); TODO(verify) full justification (2). The first baseline is y + ascent. Numbers are formatted like tostring. Returns the height used. */
+typedef struct { EGfx *gx; GState *st; const Font *f; const char *fid; } WWCtx;
+static void ww_line(WWCtx *c, const char *s, int len, int x, int y, int width, int just) {
+    char buf[300];
+    if (len > (int)sizeof buf - 1) len = (int)sizeof buf - 1;
+    memcpy(buf, s, (size_t)len); buf[len] = 0;
+    int w = font_string_width(c->f, buf), px = just < 0 ? x : just == 0 ? x + (width - w) / 2 : x + width - w;
+    if (gx_screen(c->gx) && g_pt) {
+        PTextCtx t = {g_pt, c->st->color, c->fid, c->f};
+        font_draw(c->f, buf, px + c->st->tx, y + c->st->ty, ptext_blit, &t);
+    } else {
+        Canvas *cv = gfx_canvas(c->gx);
+        if (!cv) return;
+        TextCtx t = {cv, &c->st->color, c->st->mode};
+        font_draw(c->f, buf, px + c->st->tx, y + c->st->ty, text_blit, &t);
+    }
+}
+static int g_WriteWordWrapped(VM *Lx, Value *a, int n) {
+    (void)Lx; EGfx *gx = self_gfx(a, n);
+    char nb[64];
+    const char *s = n > 1 ? (a[1].t == T_STR ? a[1].v.s->s : vm_tostr(L, a[1], nb, sizeof nb)) : NULL;
+    if (!gx || !s) return 0;
+    GState *st = &gx->st[gx->depth];
+    EFont *f = font_get(st->font);
+    if (!f) return 0;
+    int x = (int)num_arg(a, n, 2, 0), y = (int)num_arg(a, n, 3, 0), width = (int)num_arg(a, n, 4, 0), sp = (int)num_arg(a, n, 6, -1), just = (int)num_arg(a, n, 7, -1);
+    int measure = n > 8 && a[8].t == T_BOOL && a[8].v.b;
+    if (sp < 0) sp = font_line_spacing(&f->font);
+    WWCtx c = {gx, st, &f->font, g_man.res[f->res].id};
+    int base = y + font_ascent(&f->font), lines = 0, spw = font_string_width(&f->font, " ");
+    const char *p = s, *ls = s; int lw = 0, ll = 0;                /* current line: start, width so far, length */
+    while (1) {
+        const char *e = p; int ww;
+        while (*e && *e != ' ' && *e != '\n') e++;
+        { char w[256]; int k = (int)(e - p); if (k > 255) k = 255; memcpy(w, p, (size_t)k); w[k] = 0; ww = font_string_width(&f->font, w); }
+        if (ll > 0 && lw + spw + ww > width) { if (!measure) ww_line(&c, ls, ll, x, base + lines * sp, width, just); lines++; ls = p; lw = ww; ll = (int)(e - p); }
+        else { lw += (ll > 0 ? spw : 0) + ww; ll = (int)(e - ls); }
+        p = e;
+        if (*p == '\n') { if (!measure) ww_line(&c, ls, ll, x, base + lines * sp, width, just); lines++; p++; ls = p; lw = 0; ll = 0; if (!*p) break; continue; }
+        if (!*p) { if (!measure) ww_line(&c, ls, ll, x, base + lines * sp, width, just); lines++; break; }
+        p++;                                                   /* the space */
+        if (ll == 0) ls = p;
+    }
+    return vm_ret(L, vnum(lines * sp));
+}
 /* sexy.GetOffsetRectFromImage(image) -> x, y, w, h: the bounding box of the image's visible pixels (Book:LoadChapterSelScreenResources gives a chapter its
  * map hit area from IMAGE_Bn_ICONMASKm). Visible = alpha > 0 and not black (a mask is white where it counts). TODO(verify): the original's rule. */
 static int s_GetOffsetRectFromImage(VM *Lx, Value *a, int n) {
@@ -213,10 +306,84 @@ static void battle_register(void) {
         {"CanShowTilePips", a_true}, {"SmoothScrolling", a_true}, {"Is3DAccelerated", a_true}, {"DoingCurtainTransition", a_false},
         {"ShowingConversationPanel", a_false}, {"ShowingStatsBook", a_false}, {"RegistryRead", a_RegistryRead}, {"RegistryWrite", c_noop}, {NULL, NULL}};
     add_methods("App", app_b);
+    {   /* convpanel.*: the conversation panel (speech boxes with portraits) is C++ in the exe (27 names in its strings, 25 called by the scripts). Not built yet:
+         * every call is a logged no-op, Active() says false. Callbacks the scripts register (completion, finished) therefore never fire: dialogs are skipped
+         * and anything that waits for one stays waiting (docs/battle_questions.md, "dialogs"). */
+        static const char *const cp[] = {"Activate", "SetInactiveCallback", "AddTextPage", "SetGenericCompletionCallback", "AlignAnim", "SetContinueTextColor",
+            "SetTextRect", "SetInnerColor", "SetAnim", "AddNewPanel", "SetUpdateCallback", "SetFinishedCallback", "SlidePortrait", "SetScreenColor", "SetDrawPriority",
+            "SetDefaults", "OffsetPanelY", "New", "DontSlidePortrait", "SetDrawCallback", "SetStartedCallback", "SetDisappearingCallback", "SetAnimXY", "SetDimensions",
+            "SetBeamColor", "SetOuterColor", NULL};
+        Table *ct = vm_newtable(), *cmt = new_class("convpanel", NULL, cp);
+        for (int i = 0; cp[i]; i++) table_sets(L, ct, cp[i], vcf(c_stub_logged));
+        table_sets(L, ct, "Active", vcf(c_false));
+        ct->meta = cmt;
+        table_sets(L, L->globals, "convpanel", vtab(ct));
+    }
+    static const Reg cobj_b[] = {{"Update", c_noop}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_false}, {"CursorIsOverGrid", c_false}, {NULL, NULL}};
+    add_methods("CObj", cobj_b);
     Value sx = table_gets(L->globals, "sexy");
     if (sx.t == T_TABLE) table_sets(L, sx.v.h, "GetOffsetRectFromImage", vcf(s_GetOffsetRectFromImage));
     /* the tooltip object: every method is a silent no-op until tooltips are drawn (not needed for the first battle) */
     static const char *const tip_stubs[] = {"SetDisplayDelay", "ClearText", "AddText", "SetXY", "SetActivationRegion", "SetShortText", "SetText", "SetArrowDir",
         "SetEnabled", "SetVisible", "Show", "Hide", "SetBounds", "SetActive", NULL};
     new_class("Tooltip", NULL, tip_stubs);
+}
+
+/* ---- the frame loop ---- */
+/* 100 updates per second (docs/pam_natives.md). Each update: gBattleEngine:Update (the Lua side advances its own pams through PAMAnimator:Update),
+ * gBoard/gTileEngine:Update; UpdateF(frac) once per call with frac = dt / 0.01 (SexyApp's UpdateF convention, TODO(verify)). */
+static const char *const g_upd_objs[] = {"gBattleEngine", "gLuaBoard", "gTileEngine", NULL};
+void eng_battle_update(double dt) {
+    if (global_v("gBattleEngine").t != T_TABLE) return;
+    if (dt > 0.25) dt = 0.25;                      /* after a stall: do not run 25 seconds of game at once */
+    g_tick_acc += dt;
+    while (g_tick_acc >= 0.01) {
+        g_tick_acc -= 0.01;
+        for (int i = 0; g_upd_objs[i]; i++) call_global_m(g_upd_objs[i], "Update", NULL, 0, NULL);
+    }
+    Value fr = vnum(dt / 0.01);
+    call_global_m("gBattleEngine", "UpdateF", &fr, 1, NULL);
+}
+/* the bottom panel (ui_bottom1/2) was drawn by the C++ board; positions measured on reference/native/battle.png with `make findpos` (FINDPOS_SHOT=1):
+ * ui_bottom1 at y 267 (69.6% of its pixels within 12 levels), ui_bottom2 at y 310 (41.9%, the rest is covered by the grid, items and text); it ends at the screen's
+ * bottom edge, so y = 309 is used. TODO(verify) the 1 px. */
+void eng_battle_draw(Painter *pt) {
+    if (global_v("gBattleEngine").t != T_TABLE || !pt) return;
+    g_pt = pt;
+    if (g_screen_g.t != T_TABLE) { g_screen_g = new_graphics(-1); table_sets(L, L->registry, "eng_screen_g", g_screen_g); }
+    EGfx *gx = &g_gfx[hidden_id(g_screen_g, "__gfx")];
+    gx->depth = 0; memset(&gx->st[0], 0, sizeof gx->st[0]);
+    gx->st[0].color = (Rgba){255, 255, 255, 255}; gx->st[0].font = -1;
+    Value g = g_screen_g;
+    call_global_m("gBattleEngine", "DrawBottomLayer", &g, 1, NULL);
+    call_global_m("gBattleEngine", "DrawCreatures", &g, 1, NULL);
+    gx->depth = 0;
+    {   /* the hearts: no script calls HealthBar:Draw (grep), so the C++ battle widget did, over the top panel; both creatures' bars. TODO(verify) the order. */
+        Value be = global_v("gBattleEngine");
+        const char *who[2] = {"mPlayerPtr", "mEnemyPtr"};
+        for (int i = 0; i < 2; i++) {
+            Value c = idx_get(be, who[i]), hb = c.t == T_TABLE ? idx_get(c, "mHealthBar") : NILV;
+            if (hb.t == T_TABLE) call_m(hb, "Draw", &g, 1, NULL);
+        }
+        gx->depth = 0;
+    }
+    {
+        const Image *b1 = eng_image("IMAGE_COMBAT_UI_BOTTOM1", NULL, NULL), *b2 = eng_image("IMAGE_COMBAT_UI_BOTTOM2", NULL, NULL);
+        if (b1) pt->blit(pt, "IMAGE_COMBAT_UI_BOTTOM1", b1, 0, 0, b1->w, b1->h, 0, 267, NULL);
+        if (b2) pt->blit(pt, "IMAGE_COMBAT_UI_BOTTOM2", b2, 0, 0, b2->w, b2->h, 0, 309, NULL);
+    }
+    call_global_m("gBattleEngine", "Draw", &g, 1, NULL);
+    call_global_m("gBattleEngine", "DrawTopmostLayer", &g, 1, NULL);
+    call_global_m("gBattleEngine", "DrawOverlay", &g, 1, NULL);
+}
+
+/* debugging aid for the PC driver: run a Lua chunk (loadstring subset) and print its first result; `build/battle --eval "return gBattleEngine.mStageNum"` */
+int eng_eval(const char *code, char *out, int outsz) {
+    Value src = vstr(vm_cstr(code)), fn, res;
+    out[0] = 0;
+    if (call_fn("loadstring", lookup("loadstring"), &src, 1, &fn) < 0 || (fn.t != T_LFUNC && fn.t != T_CFUNC)) { snprintf(out, (size_t)outsz, "(compile error)"); return -1; }
+    int r = call_fn("eval", fn, NULL, 0, &res);
+    if (r < 0) { snprintf(out, (size_t)outsz, "(error: %s)", L->errmsg); return -1; }
+    if (r > 0) vm_tostr(L, res, out, (size_t)outsz);
+    return 0;
 }
