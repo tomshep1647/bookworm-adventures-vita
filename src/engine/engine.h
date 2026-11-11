@@ -41,6 +41,13 @@ const Font *eng_font(const char *id);
  * is copied to *out (may be NULL). Errors are logged with the script's file:line. */
 int eng_call(const char *path, Value *out);
 
+/* the screen painter: Graphics objects handed to the battle's Draw functions (eng_screen_graphics) draw through it */
+struct Painter;
+void eng_set_painter(struct Painter *p);
+
+/* the battle (docs/battle_plan.md): Adventure click -> BookManager -> StartGame, map and loading screen skipped. 0 = ok */
+int eng_battle_start(void);
+
 /* counts for reports */
 int eng_missing_count(void);
 

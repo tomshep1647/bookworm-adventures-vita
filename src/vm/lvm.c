@@ -393,6 +393,7 @@ static int rb(Rd *r) { need(r, 1); return r->d[r->p++]; }
 static int32_t ri(Rd *r) { need(r, 4); int32_t v; memcpy(&v, r->d + r->p, 4); r->p += 4; return v; }
 static uint32_t ru(Rd *r) { return (uint32_t)ri(r); }
 static double rn(Rd *r) { need(r, 8); double v; memcpy(&v, r->d + r->p, 8); r->p += 8; return v; }
+static void spell_note(const char *s, size_t len);
 static Str *rs(Rd *r) {
     uint32_t n = ru(r); if (n == 0) return NULL; need(r, n);
     Str *s = vm_str((const char *)r->d + r->p, n - 1); r->p += n; return s;
@@ -413,7 +414,7 @@ static Proto *rfunc(Rd *r, Str *parent) {
         case 1: p->k[i] = vbool(rb(r)); break;
         case 3: p->k[i] = vnum(rn(r)); break;
         case 4: p->k[i] = vnum((double)ri(r)); break;
-        case 5: { Str *s = rs(r); p->k[i] = vstr(s ? s : vm_cstr("")); break; }
+        case 5: { Str *s = rs(r); p->k[i] = vstr(s ? s : vm_cstr("")); if (s) spell_note(s->s, (size_t)s->len); break; }
         default: vm_error(r->L, "bad constant tag %d", t);
         }
     }
@@ -470,7 +471,62 @@ static Value *scratch(VM *L) {
  * Reads only: no global is written under two spellings.
  * The lowercase index is rebuilt after any string-key write to the table (table_set sets icase_dirty).
  * TODO(verify) the exact rule. */
+/* Names the shipped scripts spell two ways (mAltarPAMs / mAltarPAMS, mAnimId / mAnimID, mStageNum / mStagenum, ...): collected from the string
+ * constants of every loaded chunk. A read of such a name that finds nothing retries ignoring case (icase_get), on any table. Evidence: Book:Init
+ * creates self.mAltarPAMs but reads and fills self.mAltarPAMS on every start, and the book's altar fire works in the shipped game, so the original
+ * resolved it; the same for the mAnimID read in PAMAnimator:Clone (docs/pam_natives.md). Only names that occur in two spellings are affected, only
+ * on a miss. setprot(t, "...i...") tables (the globals) keep their wider rule. TODO(verify) the original's exact rule (whole-table case-insensitivity?). */
+typedef struct { char *low, *first; int collide, mixed; } Spell;
+static Spell *spell_tab; static int spell_cap, spell_n;
+static uint32_t spell_hash(const char *s) { uint32_t h = 2166136261u; for (; *s; s++) { h ^= (uint8_t)tolower((unsigned char)*s); h *= 16777619u; } return h; }
+static char *spell_dup(const char *s) { size_t n = strlen(s) + 1; char *d = (char *)malloc(n); if (d) memcpy(d, s, n); return d; }
+static Spell *spell_find(const char *low) {
+    if (!spell_cap) return NULL;
+    uint32_t m = (uint32_t)spell_cap - 1, i = spell_hash(low) & m;
+    while (spell_tab[i].low) { if (strcmp(spell_tab[i].low, low) == 0) return &spell_tab[i]; i = (i + 1) & m; }
+    return NULL;
+}
+static void spell_note(const char *s, size_t len) {
+    if (len < 4 || len > 60 || !(isalpha((unsigned char)s[0]) || s[0] == '_')) return;
+    char low[64]; int upper = 0, lower = 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (!(isalnum(c) || c == '_')) return;                 /* identifier-like only (no text, no words with spaces) */
+        if (isupper(c)) upper = 1; else if (islower(c)) lower = 1;
+        low[i] = (char)tolower(c);
+    }
+    low[len] = 0;
+    int mixed = upper && lower;                                /* two spellings count as a collision only if one of them has mixed case (words like "awful"/"AWFUL" are not names) */
+    Spell *e = spell_find(low);
+    if (e) { if (mixed) e->mixed = 1; if (e->mixed && strcmp(e->first, s) != 0) e->collide = 1; return; }
+    if ((spell_n + 1) * 2 > spell_cap) {
+        int nc = spell_cap ? spell_cap * 2 : 1024; Spell *nt = (Spell *)calloc((size_t)nc, sizeof *nt);
+        for (int i = 0; i < spell_cap; i++) if (spell_tab[i].low) {
+            uint32_t m = (uint32_t)nc - 1, j = spell_hash(spell_tab[i].low) & m;
+            while (nt[j].low) j = (j + 1) & m;
+            nt[j] = spell_tab[i];
+        }
+        free(spell_tab); spell_tab = nt; spell_cap = nc;
+    }
+    uint32_t m = (uint32_t)spell_cap - 1, j = spell_hash(low) & m;
+    while (spell_tab[j].low) j = (j + 1) & m;
+    spell_tab[j].low = spell_dup(low); spell_tab[j].first = spell_dup(s); spell_tab[j].collide = 0; spell_tab[j].mixed = mixed; spell_n++;
+}
+static int spell_collides(const Str *k) {
+    if (!spell_n || k->len < 4 || k->len > 60) return 0;
+    char low[64];
+    for (int i = 0; i <= k->len; i++) low[i] = (char)tolower((unsigned char)k->s[i]);
+    Spell *e = spell_find(low);
+    return e && e->collide;
+}
 static Value icase_get(VM *L, Table *t, Str *key) {
+    if (t->cap <= 256) {      /* object-sized table (setprot(obj) objects): a scan is cheaper than keeping a lowercase index */
+        for (int i = 0; i < t->cap; i++) {
+            Node *n = &t->node[i];
+            if (n->k.t == T_STR && n->k.v.s->len == key->len && n->v.t != T_NIL && strcasecmp(n->k.v.s->s, key->s) == 0) return n->v;
+        }
+        return NILV;
+    }
     Value maps = table_gets(L->registry, "__icase_maps");      /* table -> its lowercase index (a few tables only) */
     if (maps.t != T_TABLE) { maps = vtab(vm_newtable()); table_sets(L, L->registry, "__icase_maps", maps); }
     Value mv = table_get(maps.v.h, vtab(t));
@@ -501,7 +557,7 @@ static Value vm_index(VM *L, Value obj, Value key) {
         if (obj.t == T_TABLE) {
             Value v = table_get(obj.v.h, key);
             if (v.t != T_NIL) return v;
-            if (obj.v.h->icase && key.t == T_STR) { v = icase_get(L, obj.v.h, key.v.s); if (v.t != T_NIL) return v; }
+            if (key.t == T_STR && (obj.v.h->icase || spell_collides(key.v.s))) { v = icase_get(L, obj.v.h, key.v.s); if (v.t != T_NIL) return v; }
             h = gettm(obj.v.h->meta, "__index");
             if (h.t == T_NIL) return NILV;
         } else if (obj.t == T_STR) {
@@ -640,7 +696,7 @@ static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
         case 2: *ra = vbool(GB(ins)); if (GC(ins)) pc++; break;              /* LOADBOOL */
         case 3: { int b = GB(ins); for (Value *q = ra; q <= base + b; q++) *q = NILV; break; } /* LOADNIL */
         case 4: *ra = *cl->up[GB(ins)]->v; break;                            /* GETUPVAL */
-        case 5: case 37: *ra = vm_index(L, vtab(L->globals), k[GBX(ins)]); break;    /* GETGLOBAL */
+        case 5: *ra = vm_index(L, vtab(L->globals), k[GBX(ins)]); break;    /* GETGLOBAL */
         case 6: { Value key = *RKC(ins); *ra = vm_index(L, base[GB(ins)], key); break; } /* GETTABLE */
         case 36: {                                                            /* GETTABLE_K / static call */
             /* Always emitted just before a call to R(A), right after a MOVE that staged the first argument.
@@ -654,7 +710,7 @@ static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
             if (pre != -1 && (pre & 63) == 0 && GA((uint32_t)pre) == GA(ins) + 2) ra[1] = ra[2];
             break;
         }
-        case 7: case 39: vm_setindex(L, vtab(L->globals), k[GBX(ins)], *ra); break;  /* SETGLOBAL */
+        case 7: case 37: case 39: vm_setindex(L, vtab(L->globals), k[GBX(ins)], *ra); break;  /* SETGLOBAL; 37 = the second form for ALLCAPS names (WORD_MASTER_TT = 0) */
         case 8: *cl->up[GB(ins)]->v = *ra; break;                            /* SETUPVAL */
         case 9: case 38: case 40: { Value key = *RKB(ins), val = *RKC(ins); vm_setindex(L, *ra, key, val); break; } /* SETTABLE */
         case 10: *ra = vtab(vm_newtable()); GC_STEP(L); break;   /* NEWTABLE (safepoint) */

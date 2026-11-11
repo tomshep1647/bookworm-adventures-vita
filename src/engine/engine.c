@@ -2,6 +2,7 @@
  * Every behaviour inferred from call sites is marked TODO(verify). */
 #include "engine.h"
 #include "fs.h"
+#include "painter.h"
 #include "resources.h"
 #include <ctype.h>
 #include <setjmp.h>
@@ -216,6 +217,8 @@ static int f_GetLineSpacingOffset(VM *Lx, Value *a, int n) {
 typedef struct { Rgba color; int colorize, mode, font, tx, ty, clip, cx, cy, cw, ch; } GState;
 typedef struct { int target; GState st[16]; int depth; } EGfx;
 static EGfx *g_gfx; static int g_ngfx;
+static Painter *g_pt;                       /* the screen painter (eng_set_painter); Graphics with target -1 draw through it */
+void eng_set_painter(Painter *p) { g_pt = p; }
 static Value new_graphics(int target) {
     EGfx *ng = (EGfx *)realloc(g_gfx, sizeof *ng * (size_t)(g_ngfx + 1));
     if (!ng) return NILV;
@@ -231,7 +234,9 @@ static EGfx *self_gfx(Value *a, int n) {
     int id = n > 0 ? hidden_id(a[0], "__gfx") : -1;
     return id >= 0 && id < g_ngfx ? &g_gfx[id] : NULL;
 }
+static int gx_screen(const EGfx *gx) { return gx->target < 0; }
 static Canvas *gfx_canvas(EGfx *gx) {
+    if (gx_screen(gx)) return NULL;
     EImg *e = img_get(gx->target);
     if (!e || !e->is_canvas) return NULL;
     GState *s = &gx->st[gx->depth];
@@ -249,6 +254,11 @@ static int g_SetColor(VM *Lx, Value *a, int n) {
 }
 static int g_FillRect(VM *Lx, Value *a, int n) {
     (void)Lx; EGfx *gx = self_gfx(a, n);
+    if (gx && gx_screen(gx) && g_pt) {
+        GState *s = &gx->st[gx->depth];
+        g_pt->fill(g_pt, (int)num_arg(a, n, 1, 0) + s->tx, (int)num_arg(a, n, 2, 0) + s->ty, (int)num_arg(a, n, 3, 0), (int)num_arg(a, n, 4, 0), s->color);
+        return 0;
+    }
     Canvas *c = gx ? gfx_canvas(gx) : NULL;
     if (!c) return 0;
     GState *s = &gx->st[gx->depth];
@@ -288,6 +298,17 @@ static int g_SetClipRect(VM *Lx, Value *a, int n) {
 static int g_ClearClipRect(VM *Lx, Value *a, int n) { (void)Lx; EGfx *gx = self_gfx(a, n); if (gx) gx->st[gx->depth].clip = 0; return 0; }
 static int g_SetFont(VM *Lx, Value *a, int n) { (void)Lx; EGfx *gx = self_gfx(a, n); if (gx) gx->st[gx->depth].font = n > 1 ? hidden_id(a[1], "__font") : -1; return 0; }
 static void draw_img(EGfx *gx, EImg *e, int sx, int sy, int sw, int sh, int dx, int dy) {
+    if (gx_screen(gx)) {
+        if (!g_pt || !e || e->state != 1) return;
+        GState *s = &gx->st[gx->depth];
+        if (e->is_canvas) { note_missing("Graphics", "DrawImage of a created image onto the screen", "MISSING"); return; }
+        if (s->mode == CANVAS_ADDITIVE) {
+            GfxQuad q = {sx, sy, sw, sh, (float)(dx + s->tx), (float)(dy + s->ty), (float)sw, (float)sh, 0, 0, 0,
+                         s->colorize ? s->color.r : 255, s->colorize ? s->color.g : 255, s->colorize ? s->color.b : 255, s->colorize ? s->color.a : 255, GFX_BLEND_ADD};
+            g_pt->draw_quad(g_pt, e->key, &e->img, &q);
+        } else g_pt->blit(g_pt, e->key, &e->img, sx, sy, sw, sh, dx + s->tx, dy + s->ty, s->colorize ? &s->color : NULL);
+        return;
+    }
     Canvas *c = gfx_canvas(gx);
     if (!c || !e || e->state != 1) return;
     GState *s = &gx->st[gx->depth];
@@ -314,10 +335,26 @@ static void text_blit(void *ctx, const Image *img, int sx, int sy, int sw, int s
     TextCtx *t = (TextCtx *)ctx;
     canvas_blit(t->c, img, sx, sy, sw, sh, dx, dy, t->tint, t->mode);
 }
+typedef struct { Painter *p; Rgba col; const char *font; const Font *f; } PTextCtx;
+static void ptext_blit(void *ctx, const Image *img, int sx, int sy, int sw, int sh, int dx, int dy) {
+    PTextCtx *t = (PTextCtx *)ctx;
+    char key[64] = "font";
+    for (int i = 0; i < t->f->nlayers; i++)
+        if (&t->f->layer[i].img == img) { snprintf(key, sizeof key, "font:%s:%d", t->font, i); break; }
+    t->p->blit(t->p, key, img, sx, sy, sw, sh, dx, dy, &t->col);
+}
 /* DrawString(s, x, y): y is the baseline (SexyApp) */
 static int g_DrawString(VM *Lx, Value *a, int n) {
     (void)Lx; EGfx *gx = self_gfx(a, n);
     const char *s = str_arg(a, n, 1);
+    if (gx && gx_screen(gx) && s && g_pt) {
+        GState *st = &gx->st[gx->depth];
+        EFont *f = font_get(st->font);
+        if (!f) return 0;
+        PTextCtx t = {g_pt, st->color, g_man.res[f->res].id, &f->font};
+        font_draw(&f->font, s, (int)num_arg(a, n, 2, 0) + st->tx, (int)num_arg(a, n, 3, 0) + st->ty, ptext_blit, &t);
+        return 0;
+    }
     Canvas *c = gx ? gfx_canvas(gx) : NULL;
     if (!c || !s) return 0;
     GState *st = &gx->st[gx->depth];
@@ -350,7 +387,7 @@ static int a_GetImage(VM *Lx, Value *a, int n) {
 
 /* ------------------------------------------------------------------ profile */
 /* Values live in a Lua table (profile_store). Saving to disk comes later (users/data/<name>.dat in the original).
- * Get(key [, default [, copy]]): TODO(verify) arg 2 is the value for a missing key (70 sites pass false), arg 3 = true
+ * Get(key [, flag [, copy]]): arg 2 is NOT a default (a missing key reads as nil: see p_Get; 90 sites pass false, 3 pass true), TODO(verify) its meaning; arg 3 = true
  * only for table values ("Treasures"), read as "return a copy". */
 static Table *store(void) { return reg("profile_store"); }
 static Value copy_table(Value v) {
@@ -364,7 +401,13 @@ static int p_Get(VM *Lx, Value *a, int n) {
     (void)Lx;
     if (n < 1) return 0;
     Value v = table_get(store(), a[0]);
-    if (v.t == T_NIL) return n > 1 ? vm_ret(L, a[1]) : 0;
+    if (v.t == T_NIL) {
+        if (a[0].t == T_STR) {                    /* visibility: which keys the scripts read that no one has set (a new profile's defaults came from the C++) */
+            Table *seen = reg("eng_profile_miss");
+            if (table_get(seen, a[0]).t == T_NIL) { table_set(L, seen, a[0], vbool(1)); eng_log("profile: key %s is not set (read as nil)", a[0].v.s->s); }
+        }
+        return vm_ret(L, NILV);   /* a missing key is nil whatever arg 2 says: Book:LoadChapterSelScreenResources does `t = Get("EnabledMiniGames", false); if t ~= nil then #t` */
+    }
     return vm_ret(L, n > 2 && a[2].t == T_BOOL && a[2].v.b ? copy_table(v) : v);
 }
 static int p_Set(VM *Lx, Value *a, int n) { (void)Lx; if (n >= 2) table_set(L, store(), a[0], a[1]); return 0; }
@@ -507,8 +550,13 @@ static int s_DrawPopAnim(VM *Lx, Value *a, int n) {
     NAnim *na = pa_arg(a, n, 1, "DrawPopAnim");
     EGfx *gx = self_gfx(a, n);
     if (!na || !gx) return 0;
+    if (gx_screen(gx) && g_pt) {
+        GState *st = &gx->st[gx->depth];
+        pam_anim_draw(na->a, g_pt, (float)(num_arg(a, n, 2, 0) + st->tx), (float)(num_arg(a, n, 3, 0) + st->ty), NULL);
+        return 0;
+    }
     Canvas *c = gfx_canvas(gx);
-    if (!c) { eng_log("pam: DrawPopAnim: the Graphics object is not a created image's canvas (screen drawing is not built yet)"); return 0; }
+    if (!c) { eng_log("pam: DrawPopAnim: no painter set and the Graphics object is not a created image's canvas"); return 0; }
     GState *st = &gx->st[gx->depth];
     CanvasPainter cp;
     canvas_painter_init(&cp, c);
@@ -589,6 +637,12 @@ static int s_StrLess(VM *Lx, Value *a, int n) {
     return vm_ret(L, vbool(x && y && strcasecmp(x, y) < 0));
 }
 
+static int c_SetState(VM *Lx, Value *a, int n);
+static int c_GetState(VM *Lx, Value *a, int n);
+static int c_GetWidget(VM *Lx, Value *a, int n);
+static int c_noop(VM *Lx, Value *a, int n);
+static void battle_register(void);
+static int a_StartLoadChapterResources(VM *Lx, Value *a, int n);
 /* ------------------------------------------------------------------ registration */
 static void register_all(void) {
     pam_set_log(pa_log);
@@ -606,7 +660,8 @@ static void register_all(void) {
         {"Translate", g_Translate}, {"SetClipRect", g_SetClipRect}, {"ClearClipRect", g_ClearClipRect},
         {"SetFont", g_SetFont}, {"DrawImage", g_DrawImage}, {"DrawImageCel", g_DrawImageCel},
         {"DrawString", g_DrawString}, {NULL, NULL}};
-    static const Reg app_m[] = {{"GetImage", a_GetImage}, {NULL, NULL}};
+    static const Reg cobj_m[] = {{"SetState", c_SetState}, {"GetState", c_GetState}, {"GetWidget", c_GetWidget}, {"RegisterObject", c_noop}, {NULL, NULL}};
+    static const Reg app_m[] = {{"GetImage", a_GetImage}, {"StartLoadChapterResources", a_StartLoadChapterResources}, {NULL, NULL}};
     /* audio: silent until there is a sound layer (logged once each) */
     static const char *const app_stubs[] = {"PlaySample", "PlaySong", "PlayPitchShiftedSample", "PlayDelayedSample",
         "PlaySampleMinTime", "StopSample", "FadeOutSample", "LoopSample", "SetSampleVolume", "PlaySongWhenDone",
@@ -616,6 +671,7 @@ static void register_all(void) {
     new_class("Graphics", gfx_m, NULL);
     new_class("Sound", NULL, NULL);
     new_class("App", app_m, app_stubs);
+    new_class("CObj", cobj_m, NULL);
 
     static const Reg profile_f[] = {
         {"Get", p_Get}, {"Set", p_Set}, {"KeyExists", p_KeyExists}, {"Delete", p_Delete}, {"Save", p_Save},
@@ -651,6 +707,7 @@ static void register_all(void) {
         else if (r->type == RES_SOUND) { v = new_object(smt2, "__snd", i); ns++; }
         if (v.t != T_NIL) table_sets(L, L->globals, r->id, v);
     }
+    battle_register();
     eng_log("resources: %d IMAGE_, %d FONT_, %d SOUND_ globals from resources.xml", ni, nf, ns);
 }
 
@@ -668,6 +725,24 @@ static unsigned char *read_hook(const char *rel, size_t *len) { return fs_read(r
 int eng_init(const char *data, char *err, int errsz) {
     if (fs_mount(data, err, errsz) != 0) return -1;
     if (res_load(&g_man, "properties/resources.xml") != 0) { snprintf(err, (size_t)errsz, "%s", g_man.err); return -1; }
+    {   /* the other manifests main.LoadRequiredScripts names (book maps, tiles, treasures, creatures' groups): same format, appended; images stay lazy */
+        static const char *const more[] = {"DefaultTreasures", "tiles", "Book1", "InitialMiniGames", "Book2", "Book2Treasures", "Book3", "Book3Treasures", "TimedMode", NULL};
+        for (int i = 0; more[i]; i++) {
+            char path[96];
+            snprintf(path, sizeof path, "properties/%s.xml", more[i]);
+            ResManifest tmp;
+            if (res_load(&tmp, path) != 0) { snprintf(err, (size_t)errsz, "%s: %s", path, tmp.err); return -1; }
+            if (g_man.count + tmp.count > g_man.cap) {          /* res_parse starts a fresh manifest, so merge: the entries (and their strings) move over */
+                int nc = g_man.count + tmp.count + 64;
+                Resource *nr = (Resource *)realloc(g_man.res, sizeof *nr * (size_t)nc);
+                if (!nr) { snprintf(err, (size_t)errsz, "out of memory"); return -1; }
+                g_man.res = nr; g_man.cap = nc;
+            }
+            memcpy(g_man.res + g_man.count, tmp.res, sizeof *tmp.res * (size_t)tmp.count);
+            g_man.count += tmp.count;
+            free(tmp.res);
+        }
+    }
     static const char *sp[] = {"", "scripts/", "scripts/common/", "scripts/effects/", "scripts/treasures/",
         "scripts/creatures/", "scripts/MiniGames/", "scripts/attacks/", "scripts/defenses/", "scripts/items/",
         "scripts/tiles/", "scripts/arenas/", "scripts/books/", "scripts/packs/", NULL};
@@ -727,6 +802,8 @@ int eng_call(const char *path, Value *out) {
     if (out) *out = r > 0 ? res[0] : NILV;
     return 0;
 }
+
+#include "battle.inc"
 
 int eng_boot(void) {
     int failed = 0;
