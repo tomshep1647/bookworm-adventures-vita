@@ -20,11 +20,23 @@
 
 typedef struct { int x, y; long score; } Cand;
 
-static int load_id(const ResManifest *m, const char *id, Image *img) {
+static int load_id(const ResManifest *m, const char *idc, Image *img) {
+    /* "ID@cel": one cel of a strip/grid image (row-major), for buttons */
+    char id[128]; int cel = -1;
+    snprintf(id, sizeof id, "%s", idc);
+    char *at = strchr(id, '@');
+    if (at) { cel = atoi(at + 1); *at = 0; }
     const Resource *r = res_find(m, id);
     char err[512];
     if (!r) { printf("%-24s not in resources.xml\n", id); return -1; }
     if (img_load(img, r->path, err, sizeof err, NULL, 0) != 0) { printf("%-24s %s\n", id, err); return -1; }
+    if (cel >= 0) {
+        int cols = r->cols ? r->cols : 1, rows = r->rows ? r->rows : 1, cw = img->w / cols, ch = img->h / rows;
+        unsigned char *px = (unsigned char *)malloc((size_t)cw * (size_t)ch * 4);
+        int cx = (cel % cols) * cw, cy = (cel / cols) * ch;
+        for (int y = 0; y < ch; y++) memcpy(px + (size_t)y * cw * 4, img->rgba + ((size_t)(cy + y) * img->w + cx) * 4, (size_t)cw * 4);
+        free(img->rgba); img->rgba = px; img->w = cw; img->h = ch;
+    }
     return 0;
 }
 

@@ -115,8 +115,6 @@ static int a_StartLoadChapterResources(VM *Lx, Value *a, int n) {
         table_sets(L, L->registry, "eng_be_c", g_be_c);
         create_linked("BattleEngine", g_be_c);
         set_global_from_linked("gBattleEngine", g_be_c);
-        table_sets(L, L->globals, "gTilesWide", vnum(4));            /* TODO(verify) who sets these; docs/battle_questions.md */
-        table_sets(L, L->globals, "gTilesHigh", vnum(4));
     }
     return vm_ret(L, vbool(1));
 }
@@ -127,6 +125,59 @@ static int a_RegistryRead(VM *Lx, Value *a, int n) { (void)Lx; return n > 1 ? vm
 /* Board methods whose answer matters for the flow and whose "off" value is known: not zooming, not paused, no overlays, the cursor is not over the grid. Logged once. */
 static int c_false(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(0)); }
 static int c_stub_logged(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return 0; }
+/* ---- the board (C++ in the original): the grid, its tiles, the three buttons. Only what M2 draws; every other gBoard method is a logged stub. ---- */
+#define GRID_X 301      /* DEFAULT_GRID_X / DEFAULT_GRID_Y in main.lua */
+#define GRID_Y 309
+#define GRID_N 4        /* gTilesWide / gTilesHigh in common.lua */
+static Value g_grid[GRID_N * GRID_N];
+static int g_attack_disabled = 1, g_scramble_visible = 1, g_scramble_disabled = 0;
+static int c_GridGetTile(VM *Lx, Value *a, int n) {      /* (col, row) -> the tile object, nil outside */
+    (void)Lx;
+    int col = (int)num_arg(a, n, 1, -1), row = (int)num_arg(a, n, 2, -1);
+    if (col < 0 || col >= GRID_N || row < 0 || row >= GRID_N || g_grid[row * GRID_N + col].t != T_TABLE) return vm_ret(L, NILV);
+    return vm_ret(L, g_grid[row * GRID_N + col]);
+}
+static int c_SetScrambleVisible(VM *Lx, Value *a, int n) { (void)Lx; g_scramble_visible = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
+static int c_SetScrambleDisabled(VM *Lx, Value *a, int n) { (void)Lx; g_scramble_disabled = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
+static int c_SetAttackDisabled(VM *Lx, Value *a, int n) { (void)Lx; g_attack_disabled = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
+/* a tile object per cell, registered with the tile engine as the C++ did (TileEngine:RegisterTile(tile, letter) sets the letter and the base animation) */
+static int board_setup(const char *letters) {
+    Table *keep = reg("eng_tiles");
+    for (int i = 0; i < GRID_N * GRID_N; i++) {
+        Value cobj = new_cobj("Tile"), args[2];
+        if (create_linked("Tile", cobj) < 0) return -1;
+        char ch[2] = {letters[i], 0};
+        args[0] = cobj; args[1] = vstr(vm_cstr(ch));
+        if (call_global_m("gTileEngine", "RegisterTile", args, 2, NULL) < 0) return -1;
+        g_grid[i] = cobj;
+        table_set(L, keep, vnum(i), cobj);
+    }
+    return 0;
+}
+/* Button positions: findpos on reference/native/battle.png, FINDPOS_SHOT=1 (docs/battle_plan.md). Cels: 0 normal, 1 hover, 2 pressed, 3 disabled
+ * (read off the strips; Attack also has 4 = "Immune"). Attack at 279,541 (60% of pixels within 12 levels, the rest is the state difference), Scramble 64,564
+ * (66%), Menu 571,564 (58%). In frames 04 and 06 (chapters 1 and 2) Scramble is the grey cel: BattleEngine calls gBoard:SetScrambleVisible(false) there,
+ * which we draw as the disabled cel. TODO(verify). */
+static void draw_cel(Painter *pt, const char *id, int cel, int x, int y) {
+    int cols = 1, rows = 1;
+    const Image *im = eng_image(id, &cols, &rows);
+    if (!im || cols < 1) return;
+    int cw = im->w / cols, ch = im->h / rows;
+    pt->blit(pt, id, im, (cel % cols) * cw, (cel / cols) * ch, cw, ch, x, y, NULL);
+}
+static void board_draw_buttons(Painter *pt) {
+    draw_cel(pt, "IMAGE_BUTTON_ATTACK", g_attack_disabled ? 3 : 0, 279, 541);       /* valid word -> cel 0 comes with M4 */
+    draw_cel(pt, "IMAGE_BUTTON_SCRAMBLE", !g_scramble_visible || g_scramble_disabled ? 3 : 0, 64, 564);
+    draw_cel(pt, "IMAGE_BUTTON_MENU", 0, 571, 564);
+}
+static void board_draw_tiles(Value g) {
+    Value args[3 + GRID_N * GRID_N * 3];
+    int k = 0;
+    args[k++] = g; args[k++] = vbool(0);
+    for (int r = 0; r < GRID_N; r++)
+        for (int c = 0; c < GRID_N; c++) { args[k++] = g_grid[r * GRID_N + c]; args[k++] = vnum(GRID_X + c * 50); args[k++] = vnum(GRID_Y + r * 50); }
+    call_global_m("gTileEngine", "Draw", args, k, NULL);
+}
 static int a_instant(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; eng_log("app: transition/dialog call finishes at once (stub)"); return 0; }
 static int a_false(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(0)); }
 static int a_closecutscene(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return 0; }
@@ -157,7 +208,9 @@ int eng_battle_start(void) {
     }
     eng_log("battle 2/4: gBookManager:StartGame()");
     if (call_global_m("gBookManager", "StartGame", NULL, 0, &out) < 0) return -1;
-    eng_log("battle 3/4: ready (gBoard %s, gBattleEngine %s)", vm_typename(global_v("gBoard").t), vm_typename(global_v("gBattleEngine").t));
+    eng_log("battle 3/4: the 4x4 board (M2 test board: the letters of reference/native/battle.png; the original's letter choice is docs/battle_questions.md 8)");
+    if (board_setup("DSBTUBRRAOJUUTIA") < 0) return -1;
+    eng_log("battle 4/4: ready (gBoard %s, gBattleEngine %s)", vm_typename(global_v("gBoard").t), vm_typename(global_v("gBattleEngine").t));
     return 0;
 }
 
@@ -319,7 +372,7 @@ static void battle_register(void) {
         ct->meta = cmt;
         table_sets(L, L->globals, "convpanel", vtab(ct));
     }
-    static const Reg cobj_b[] = {{"Update", c_noop}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_false}, {"CursorIsOverGrid", c_false}, {NULL, NULL}};
+    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_false}, {"CursorIsOverGrid", c_false}, {NULL, NULL}};
     add_methods("CObj", cobj_b);
     Value sx = table_gets(L->globals, "sexy");
     if (sx.t == T_TABLE) table_sets(L, sx.v.h, "GetOffsetRectFromImage", vcf(s_GetOffsetRectFromImage));
@@ -333,6 +386,7 @@ static void battle_register(void) {
 /* 100 updates per second (docs/pam_natives.md). Each update: gBattleEngine:Update (the Lua side advances its own pams through PAMAnimator:Update),
  * gBoard/gTileEngine:Update; UpdateF(frac) once per call with frac = dt / 0.01 (SexyApp's UpdateF convention, TODO(verify)). */
 static const char *const g_upd_objs[] = {"gBattleEngine", "gLuaBoard", "gTileEngine", NULL};
+static void tiles_update(void) { for (int i = 0; i < GRID_N * GRID_N; i++) if (g_grid[i].t == T_TABLE) { Value t = table_get(table_gets(L->globals, "gLinkedObjectTable").v.h, g_grid[i]); if (t.t == T_TABLE) call_m(t, "Update", NULL, 0, NULL); } }
 void eng_battle_update(double dt) {
     if (global_v("gBattleEngine").t != T_TABLE) return;
     if (dt > 0.25) dt = 0.25;                      /* after a stall: do not run 25 seconds of game at once */
@@ -340,6 +394,7 @@ void eng_battle_update(double dt) {
     while (g_tick_acc >= 0.01) {
         g_tick_acc -= 0.01;
         for (int i = 0; g_upd_objs[i]; i++) call_global_m(g_upd_objs[i], "Update", NULL, 0, NULL);
+        tiles_update();
     }
     Value fr = vnum(dt / 0.01);
     call_global_m("gBattleEngine", "UpdateF", &fr, 1, NULL);
@@ -373,6 +428,10 @@ void eng_battle_draw(Painter *pt) {
         if (b2) pt->blit(pt, "IMAGE_COMBAT_UI_BOTTOM2", b2, 0, 0, b2->w, b2->h, 0, 309, NULL);
     }
     call_global_m("gBattleEngine", "Draw", &g, 1, NULL);
+    board_draw_buttons(pt);
+    gx->depth = 0;
+    board_draw_tiles(g);
+    gx->depth = 0;
     call_global_m("gBattleEngine", "DrawTopmostLayer", &g, 1, NULL);
     call_global_m("gBattleEngine", "DrawOverlay", &g, 1, NULL);
 }
