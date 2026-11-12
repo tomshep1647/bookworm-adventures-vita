@@ -149,3 +149,34 @@ The readme is the owner's own document; below are the rules in our words, with t
   Status: poison (constant per turn), bleed (doubles), burn (halves), power down. Purify removes all. All present as effect classes in the pak.
 - **Enemy turn.** Each turn the creature counts, chooses an attack by urgency (`docs/battle_data.md`, "Selection"). 155 creatures, 430 attacks, 164 defenses in the Adventure branch.
 - **Scoring** (adventure): `(100 x average word length) + level - (10 x deaths)`, letter grades from the readme's table; not needed for the first battle.
+
+## 8. Results: M0, M1, M2 (built together; PC tests green, **not yet run on the Vita**)
+Commit 5eab2c2, VPK `bookworm-m2.vpk`. Adventure on the main menu starts the first battle (Trojan Spearman, chapter 1 stage 1) with the map and loading screen skipped.
+- **M0, the start (`eng_battle_start`, `src/engine/battle.inc`):** `BookManager` object -> `LoadBookScripts` -> `SelectBookNumber(1, true, false)` -> chapter 1 marked selected ->
+  `StartGame`. `gCApp:StartLoadChapterResources` creates `gBoard`, `gTileEngine`, `gBattleEngine` and loads the pams of the list (9 for chapter 1). A fresh profile gets the
+  keys the battle reads (level 1, 3 hearts, XP 0; logged as `profile default:`). Skipped on purpose: `BookManager:Setup` and `Book:SelectChapter` (they move the map's buttons).
+- **M1, the picture:** `DrawBottomLayer`, `DrawCreatures`, the hearts (`HealthBar:Draw`, called by the C++ in the original: no script calls it), the bottom panel images
+  (positions measured with `make findpos` on `reference/native/battle.png`), `Draw`, the buttons, `DrawTopmostLayer`, `DrawOverlay`. Lex and the Spearman idle through the real
+  PAM natives. 100 updates/s: `Update` on `gBattleEngine`, `gLuaBoard`, `gTileEngine` and each tile; `UpdateF` once per frame.
+- **M2, the board:** 16 tile objects registered as the C++ did (`TileEngine:RegisterTile`), drawn with `TileEngine:Draw(g, false, tile, x, y, ...)` at 301,309 + 50 per cell.
+  The letters are a **fixed test board** copied from the reference frame (letter choice is a question), pips come from the letter values (readme).
+- **Engine and VM fixes the battle needed (each with its evidence in the code comment):**
+  - opcode 37 is a **SETGLOBAL** (`WORD_MASTER_TT = 0`), not a GETGLOBAL;
+  - names that the scripts spell two ways (mAltarPAMs/mAltarPAMS, mAnimId/mAnimID, ...) resolve ignoring case on a miss (fixes `Book:Init` and `PAMAnimator:Clone`);
+  - `profile.Get(key, flag)` returns nil for a missing key (arg 2 is not a default);
+  - `table.setn` no longer creates an `n` field when none exists (Lua 5.0 `luaL_setn`; `gTileTable` is walked with `pairs`);
+  - the other manifests (`Book1.xml`, `tiles.xml`, ...) are loaded with `resources.xml` (607 images instead of 370);
+  - `DrawImage` takes `Rect` tables (`Rect()` in Common.lua), plus `DrawImageTiled/Box`, `SetScale`, `WriteWordWrapped`, `GetWordWrappedHeight`, created images drawn on the screen;
+  - `convpanel.*` (the dialog panel, C++ in the original) is a table of no-ops: **intro dialogs never show and their callbacks never fire**.
+- **Still stubbed, logged:** `CObj:SetScrambleVisible/Disabled` and `SetAttackDisabled` are kept as button state; 3 `Tooltip` methods; audio (silent); everything else on the Board (`gBoard:*`)
+  logs `MISSING native` once when reached. At this point 2 missing natives are reached in 3 s of play (`App:BreakupString`, `App:GetImage variant (sepia/grayscale)`).
+- **Differences from the reference frames:** the lore panel and the empty treasure slots show (the original hides them in chapter 1 stage 1 through the tutorial flags, which we do not run);
+  frame 04 also has the tutorial's Hint box. The bottom panel y positions are measured (60-70% of pixels within 12 levels; the rest is covered by UI).
+
+### Native screenshots still needed (800x600 if possible; you can name any as "later")
+1. The first seconds after pressing Adventure on a **new profile**, one frame per second (map, Lex warp, curtain, loading, the battle's first frames, the engage animation, any intro dialog box).
+2. A battle with **a word in the middle row** that is valid (Attack lit) and one that is not: places the row, the glow and the lit Attack button.
+3. **Pressing Attack**: 4-6 frames 0.2 s apart (word flying, Lex attacking, damage text, the enemy flinching).
+4. Hover and pressed states of **Attack, Scramble, Menu** and a hovered tile (the tile pops up, tooltip).
+5. The **enemy's turn** (an attack on Lex, hearts going down) and the **enemy's death**.
+6. The top-left health plate close up (to settle the backdrop's size).
