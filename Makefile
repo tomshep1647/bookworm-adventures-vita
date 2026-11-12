@@ -27,7 +27,7 @@ pseudo:
 # exe names vs script calls (needs the owner's build/exe_strings_ascii.txt; never commit it)
 exe-api:
 	python3 tools/exe_api.py $(B)/exe_strings_ascii.txt $(B)/pseudo
-all: $(B)/pamscripts $(B)/pamnative $(B)/pamtest_c $(B)/pamdump $(B)/vitamenu $(B)/menuinput $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot $(B)/battle $(B)/soak $(if $(SDL_LIBS),$(B)/game)
+all: $(B)/pamscripts $(B)/pamnative $(B)/pamtest_c $(B)/pamdump $(B)/vitamenu $(B)/menuinput $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot $(B)/battle $(B)/soak $(B)/fxtest $(if $(SDL_LIBS),$(B)/game)
 
 $(B)/vmtest: $(VMSRC) src/vm/lvm.h tests/vmtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -Isrc/vm $(VMSRC) tests/vmtest.c -o $@ -lm
@@ -101,6 +101,8 @@ $(B)/vitamenu: $(ENGSRC) $(SCRSRC) src/gfx/painter_gfx.c src/vita/gfx_sw.c src/v
 	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) -Isrc/vita -I$(VFONT_DIR) $(ENGSRC) $(SCRSRC) src/gfx/painter_gfx.c src/vita/gfx_sw.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/applog.c tests/vitamenu.c -o $@ -lm
 
 # the Vita app's line logger, PC backend
+$(B)/fxtest: $(ENGSRC) $(SCRSRC) src/engine/battle.inc tests/fxtest.c | $(B)
+	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) tests/fxtest.c -o $@ -lm
 $(B)/soak: $(ENGSRC) $(SCRSRC) src/engine/battle.inc tests/soak.c | $(B)
 	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) tests/soak.c -o $@ -lm
 $(B)/logtest: src/vita/applog.c src/vita/applog.h tests/logtest.c | $(B)

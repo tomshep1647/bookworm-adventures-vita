@@ -685,7 +685,10 @@ void eng_battle_update(double dt) {
         for (int i = 0; g_upd_objs[i]; i++) call_global_m(g_upd_objs[i], "Update", NULL, 0, NULL);
         tiles_update();
         tiles_move_tick();
-        if (g_attack_fx && attack_lit()) pam_anim_tick(g_attack_fx);
+        if (g_attack_fx && attack_lit()) {
+            pam_anim_tick(g_attack_fx);
+            if (g_attack_fx->stopped) pam_anim_play(g_attack_fx, "effect");     /* the file is one 79-frame cycle (frame 0 and 78 match, no effectloop label): it repeats while the word is valid. TODO(verify) */
+        }
         double c = vm_gc_clock ? vm_gc_clock() - a : 0;
         g_bst.tick_s += c; if (c > g_bst.tick_worst_s) g_bst.tick_worst_s = c;
     }
@@ -1004,3 +1007,20 @@ int eng_gc_step(void) {
     return 1;
 }
 void eng_gc_step_stats(unsigned long *n, double *total_s, double *worst_s) { *n = g_gc_safe_n; *total_s = g_gc_safe_s; *worst_s = g_gc_safe_worst; }
+
+/* ---- test hooks (tests/ and build/battle --script): what the draw natives and the Attack glow are doing ---- */
+int eng_test_set_color_table(int r, int g, int b, int a, unsigned char out[4]) {     /* Graphics:SetColor(Color) on the screen Graphics, then read the state */
+    if (g_screen_g.t != T_TABLE) { g_screen_g = new_graphics(-1); table_sets(L, L->registry, "eng_screen_g", g_screen_g); }
+    EGfx *gx = &g_gfx[hidden_id(g_screen_g, "__gfx")];
+    Table *c = vm_newtable();
+    Value args[2] = {g_screen_g, vtab(c)};
+    table_sets(L, c, "r", vnum(r)); table_sets(L, c, "g", vnum(g)); table_sets(L, c, "b", vnum(b)); table_sets(L, c, "a", vnum(a));
+    g_SetColor(L, args, 2);
+    out[0] = gx->st[gx->depth].color.r; out[1] = gx->st[gx->depth].color.g; out[2] = gx->st[gx->depth].color.b; out[3] = gx->st[gx->depth].color.a;
+    return 0;
+}
+int eng_attack_fx_state(int *frame, int *stopped, int *nframes) {
+    if (!g_attack_fx) return 0;
+    *frame = g_attack_fx->frame; *stopped = g_attack_fx->stopped; *nframes = g_attack_fx->pam->main.nframes;
+    return 1;
+}

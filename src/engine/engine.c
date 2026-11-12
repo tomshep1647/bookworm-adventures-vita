@@ -245,12 +245,22 @@ static Canvas *gfx_canvas(EGfx *gx) {
     else canvas_clear_clip(&e->cv);
     return &e->cv;
 }
+static unsigned char clamp255(double v) { return v <= 0 ? 0 : v >= 255 ? 255 : (unsigned char)v; }   /* pulses and fades can overshoot; a plain cast would wrap */
+/* SetColor(r, g, b[, a]) or SetColor(Color) where Color is the table {r, g, b, a} from Common.lua: AnimationClass:Draw, DrawGlowOverlay and LevelupEffect pass the table
+ * (every fading particle does: its alpha lives in mColor.a). Reading numbers only turned those into opaque black, which an additive draw shows as nothing. */
 static int g_SetColor(VM *Lx, Value *a, int n) {
     (void)Lx; EGfx *gx = self_gfx(a, n);
     if (!gx) return 0;
     GState *s = &gx->st[gx->depth];
-    s->color.r = (unsigned char)num_arg(a, n, 1, 0); s->color.g = (unsigned char)num_arg(a, n, 2, 0);
-    s->color.b = (unsigned char)num_arg(a, n, 3, 0); s->color.a = (unsigned char)num_arg(a, n, 4, 255);
+    if (n > 1 && a[1].t == T_TABLE) {
+        Table *c = a[1].v.h;
+        Value r = table_gets(c, "r"), g = table_gets(c, "g"), b = table_gets(c, "b"), al = table_gets(c, "a");
+        s->color.r = clamp255(r.t == T_NUM ? r.v.n : 0); s->color.g = clamp255(g.t == T_NUM ? g.v.n : 0);
+        s->color.b = clamp255(b.t == T_NUM ? b.v.n : 0); s->color.a = clamp255(al.t == T_NUM ? al.v.n : 255);
+        return 0;
+    }
+    s->color.r = clamp255(num_arg(a, n, 1, 0)); s->color.g = clamp255(num_arg(a, n, 2, 0));
+    s->color.b = clamp255(num_arg(a, n, 3, 0)); s->color.a = clamp255(num_arg(a, n, 4, 255));
     return 0;
 }
 static int g_FillRect(VM *Lx, Value *a, int n) {

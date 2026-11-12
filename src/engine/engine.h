@@ -72,6 +72,8 @@ EngLive eng_live_counts(void);
 void eng_gc_set_freeze(int on);                    /* before eng_battle_preload; default on */
 int eng_gc_step(void);                              /* call between frames: collects if the soft limit is due; returns 1 if it did */
 void eng_gc_step_stats(unsigned long *n, double *total_s, double *worst_s);
+int eng_test_set_color_table(int r, int g, int b, int a, unsigned char out[4]);   /* test hook: Graphics:SetColor(Color table) and the resulting state */
+int eng_attack_fx_state(int *frame, int *stopped, int *nframes);                  /* test hook: the Attack glow PAM (0 if not created yet) */
 void eng_gc_collect(void);                         /* a full collection between frames (nothing from C is held outside the registry/stack then) */
 void eng_battle_update(double dt);          /* game time passes (100 updates/s inside) */
 void eng_battle_draw(struct Painter *pt);   /* one frame through the painter */
