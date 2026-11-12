@@ -192,6 +192,15 @@ int eng_battle_start(void) {
         for (int i = 0; def[i].k; i++)
             if (table_gets(store(), def[i].k).t == T_NIL) { table_sets(L, store(), def[i].k, vnum(def[i].v)); eng_log("profile default: %s = %g", def[i].k, def[i].v); }
     }
+    {   /* per-letter word-length bonus: no script defines the values (ORIGINAL_LETTER_BONUSES is an empty table in main.lua, flagged "lidw", and nothing assigns
+         * a letter), so the C++ filled it. The values are the readme's "adjusted word length" table minus the 1 that TileEngine:GetWordValue adds
+         * (1 + LETTER_BONUSES[letter]); Q is the "Qu" tile. Source: the owner's readme.html, not the pak. */
+        static const struct { const char *letters; double v; } lb[] = {{"AEIOUDGLNRST", 0}, {"BCFHMP", 0.25}, {"VWY", 0.5}, {"JK", 0.75}, {"XZ", 1}, {"Q", 1.75}, {NULL, 0}};
+        Value ol = global_v("ORIGINAL_LETTER_BONUSES");
+        if (ol.t == T_TABLE)
+            for (int i = 0; lb[i].letters; i++)
+                for (const char *p = lb[i].letters; *p; p++) { char key[2] = {*p, 0}; table_sets(L, ol.v.h, key, vnum(lb[i].v)); }
+    }
     eng_log("battle 1/4: gBookManager (BookManager.NewCObject), LoadBookScripts, select book 1 chapter 1 (no map screen: Setup builds the map's buttons)");
     g_bm_c = new_cobj("BookManager");
     table_sets(L, L->registry, "eng_bm_c", g_bm_c);
@@ -474,6 +483,11 @@ static const char *class_name_of(Table *t) {      /* the global whose table is t
     while (table_next(L->globals, k, &ok, &ov)) { k = ok; if (ok.t == T_STR && ov.t == T_TABLE && ov.v.h == ix.v.h) return ok.v.s->s; }
     return NULL;
 }
+static const char *global_name_of(Table *t) {      /* a table stored as a global (a class): shown by name instead of dumped */
+    Value k = NILV, ok, ov;
+    while (table_next(L->globals, k, &ok, &ov)) { k = ok; if (ok.t == T_STR && ov.t == T_TABLE && ov.v.h == t && ok.v.s->s[0] >= 'A' && ok.v.s->s[0] <= 'Z' && strncmp(ok.v.s->s, "IMAGE_", 6)) return ok.v.s->s; }
+    return NULL;
+}
 static int skip_key(const char *k) {
     static const char *const skip[] = {"mPAM", "mCObj", "mOpponent", "mTooltip", "mResources", "mOwningClass", "mParticles", "mHealthBar", "mAnim", "mOwner",
         "mCreature", "mLoreIcons", "mImage", "mDisplayAnim", "mMessageMap", NULL};
@@ -492,6 +506,7 @@ static void j_val(Value v, int depth, Table **path, int np) {
     }
     Table *t = v.v.h;
     for (int i = 0; i < np; i++) if (path[i] == t) { j_put("\"<cycle>\"", 9); return; }
+    if (np > 0) { const char *gn = global_name_of(t); if (gn) { char nb2[100]; snprintf(nb2, sizeof nb2, "<class %s>", gn); j_str(nb2); return; } }
     if (depth <= 0 || np >= 16) { j_put("\"<deep>\"", 8); return; }
     path[np] = t;
     /* array if every key is an integer 0..n-1 */
@@ -610,7 +625,7 @@ int eng_dump_data(const char *path) {
             if (!first) j_put(",", 1);
             first = 0;
             Table *stack[16];
-            j_str(nm); j_put(":", 1); j_val(ov, 3, stack, 0);
+            j_str(nm); j_put(":", 1); j_val(ov, 5, stack, 0);
         }
     }
     j_put("},", 2);

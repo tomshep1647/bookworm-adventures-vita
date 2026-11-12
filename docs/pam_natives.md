@@ -26,7 +26,7 @@ Evidence: SexyApp's default frame time is 10 ms (`mFrameTime = 10` in `~/refs/Po
 | `sexy.ChangePopAnimCallback(id, str)` | replace the callback string (a function is an error) | 4 cutscene call sites; same exe error string | pamnative |
 | `sexy.SetPopAnimColor(id, {r,g,b,a})` | multiplier on every part, clamped 0..255 | `PAMAnimator.Update` fade; 17,283 colour records in the files use the same rule | pamtest_c |
 | `sexy.DeletePopAnim(id)` | free, then call `PAMAnimator.AnimDeleted(id)` | the exe has the name `PAMAnimator.AnimDeleted`; it clears `mAnimMap[id]`; 9 call sites | pamnative, pamscripts (registry entry gone) |
-| `sexy.ClonePAM(src, new, cbStr)` | same file, fresh state, new id | `PAMAnimator.Clone`. **Quirk:** it passes `self.mAnimID` and `p.mAnimID` (capital D), which nothing sets (`Init` sets `mAnimId`, `dis.py -f Clone`), so scripts hand it nil ids; we report `ClonePAM of unknown id` and do nothing. What the original did with them is unknown; callers: `Tile` overlays, the altar PAMs in `Book` | pamscripts (documents the quirk) |
+| `sexy.ClonePAM(src, new, cbStr)` | same file, fresh state, new id | `PAMAnimator.Clone`. It passes `self.mAnimID` and `p.mAnimID` (capital D) while `Init` sets `mAnimId`: in the original this worked (the book's altar fire is cloned on every chapter start), so lookups of names that differ only in case resolve (lvm.c `spell_collides`, evidence in its comment). Callers: `Tile` overlays, the altar PAMs in `Book` | pamscripts |
 | `sexy.DrawPopAnim(g, id, x, y)` | draw into the Graphics object's canvas (a created image), plus its translation; the screen target is not built yet | `PAMAnimator.Draw` | not tested through the natives (the quad drawing is: pamplayer_test) |
 | `PAMAnimator.CleanUp`, `TimedMode.CleanupPAMs` | not called by us | names are in the exe (docs/engine_api.md); when the engine calls them is unknown | - |
 
@@ -36,5 +36,5 @@ Evidence: SexyApp's default frame time is 10 ms (`mFrameTime = 10` in `~/refs/Po
 - **Settled by the files:** remove/append/change semantics (docs/pam.md Checkpoints 2-4; the C player matches the Python reference on all 269 files and 18+ pixel frames).
 - **Still TODO(verify):** the 100 Hz tick on the device; synchronous delivery inside `PlayPopAnim` (needed for `OFFSET`, but a delivery at the next update would look the same for most
   scripts); end of the timeline without a stop (10 files; we hold the last frame and send `STOPPED`); sub-sprite stop frames (13, all on the sprite's last frame: we play once and hold,
-  not observable from the scripts); the `STOPPED` parameter; the Clone nil-id quirk; what a never-played anim shows.
+  not observable from the scripts); the `STOPPED` parameter; what a never-played anim shows.
 - **Not an event:** labels. No script receives one; they are only jump targets and lookups, so none is delivered.

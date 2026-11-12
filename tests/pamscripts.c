@@ -184,12 +184,14 @@ int main(int argc, char **argv) {
         Value da[1] = {field(e, "mAnimId")}; sexy_call("DeletePopAnim", 1, da, NULL);
     }
 
-    /* ---- the quirk: PAMAnimator.Clone passes self.mAnimID / p.mAnimID (capital D), fields nothing sets */
+    /* ---- PAMAnimator.Clone passes self.mAnimID / p.mAnimID (capital D) but Init sets mAnimId: the original resolved the name ignoring case (lvm.c, spell collisions),
+     * so the clone is made with real ids; before that rule the native reported "ClonePAM of unknown id" */
     g_nlog = 0;
     Value ca[1] = {t};
     Value cl = NILV;
     callv(cls("Clone"), 1, ca, &cl);
-    check(cl.t == T_TABLE && logs_have("ClonePAM of unknown id"), "Clone: the script hands ClonePAM nil ids (mAnimID is never set), the native reports it");
+    check(cl.t == T_TABLE && !logs_have("ClonePAM of unknown id"), "Clone: mAnimID resolves to mAnimId (names that differ only in case), ClonePAM gets real ids");
+    check(cl.t == T_TABLE && table_gets(cl.v.h, "mAnimId").t == T_NUM && table_gets(cl.v.h, "mAnimId").v.n != table_gets(t.v.h, "mAnimId").v.n, "Clone: the clone has its own animation id");
 
     eng_set_log(NULL);
     eng_shutdown();

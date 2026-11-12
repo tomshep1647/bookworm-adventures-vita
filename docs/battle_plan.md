@@ -125,3 +125,27 @@ What the frames and scripts say about it (no native screenshots needed; the refe
 Tile hit areas follow the menu's finger rule (docs/mainmenu.md step 7: tight box plus a pad, nearest within a snap limit), re-checked on the device because the tiles are close together.
 M3 (selection and word display) needs add/remove/clear and the middle word row; M4 (dictionary validation, the Attack button state and glow, the attack) adds submit and scramble.
 Order inside M4: dictionary -> `ValidWordSpelled` -> Attack button cel 0 / 3 and fx pam -> tile glow -> submit -> attack animation (scripts only, see above).
+
+## 7. The readme's rules (owner's `readme.html`, build 1.0.1.100) and what the pak shows
+The readme is the owner's own document; below are the rules in our words, with the pak's evidence where it has some (`docs/battle_data.md`, `tools/battle_data.py`).
+- **Input and word rules.**
+  - Tiles can be taken **from anywhere in the grid; they need not touch** (the readme says so explicitly: "unlike the original Bookworm"). Closes question 1.
+  - A word needs at least 3 letters. A valid word sparkles and the Attack button lights.
+  - Attack = the button, **Enter** or **4**; potions = **1** health, **2** power-up, **3** purify (a potion does not end the turn).
+  - Left-click on a letter of the spelled word removes it **and every tile to its right**. Right-click returns **all** tiles to the grid.
+    The owner's description (right-click removes one tile) differs: new question 2 in docs/battle_questions.md.
+- **Damage (verified in the pak).** Adjusted word length = sum of letter values, rounded up; base damage in hearts by adjusted length 3..16 =
+  0.5, 0.75, 1, 1.5, 2, 2.75, 3.5, 4.5, 5.5, 6.75, 8, 9.5, 11, 13. In the script `gDamageByWordLength` (`TileEngine.luc`, 16 entries, index = length - 1, with 0.25 for lengths 1-2).
+  Letter values: A E I O U D G L N R S T 1; B C F H M P 1.25; V W Y 1.5; J K 1.75; X Z 2; Qu 2.75. **Not in any script** (C++ filled `ORIGINAL_LETTER_BONUSES`); our engine fills it from the readme.
+  Potions, gems, treasures, attack multipliers and bonus words multiply or add to the base damage.
+- **Gems (partly verified).** Percentages in `GEM_BONUS_PCT` (BattleEngine) match the readme: Amethyst 15 (poison 2 turns), Emerald 20 (heal 2 hearts), Sapphire 25 (freeze 1),
+  Garnet 30 (weaken 2), Ruby 35 (burn 3), Crystal 50 (purify, shield 1), Diamond 100 (full heal and a potion of each). They add up; counted effects stack as the readme describes.
+  Gems are created by words of adjusted length 6+ (`WORD_LENGTH_GEM_SPAWN_CHANCES`: 6 Amethyst, 7 Emerald, 8 Garnet, 9 Sapphire, 10 Ruby, 11 Crystal, 12 Diamond, all 100%).
+  The pak also has a **Topaz tile** (`scripts/tiles/TopazTile.luc`, `IMAGE_TILE_TOPAZ_GLOW`) the readme omits.
+- **Gating by chapter (book 1).** Lore panel from chapter 3, health potion ch. 3, power-up potion ch. 4, purify ch. 5, Scramble from ch. 4 (it costs a turn), gems after ch. 5,
+  XP bar from chapter 2, treasure room after chapter 4. Chapter 1 stage 1 therefore has no lore, no potions and no Scramble: the M2 screenshot shows the lore panel and the
+  empty treasure slots because we do not hide them yet (the scripts hide them through the tutorial flags, `docs/battle_questions.md`).
+- **Ailments.** Tile: smashed (no damage), locked (unusable), plagued (no damage, spreads); gems immune. Grid: stunned (click the grid, 1 turn), frozen (1 turn), petrified (2 turns).
+  Status: poison (constant per turn), bleed (doubles), burn (halves), power down. Purify removes all. All present as effect classes in the pak.
+- **Enemy turn.** Each turn the creature counts, chooses an attack by urgency (`docs/battle_data.md`, "Selection"). 155 creatures, 430 attacks, 164 defenses in the Adventure branch.
+- **Scoring** (adventure): `(100 x average word length) + level - (10 x deaths)`, letter grades from the readme's table; not needed for the first battle.
