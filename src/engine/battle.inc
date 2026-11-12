@@ -34,8 +34,8 @@ static int call_fn(const char *what, Value fn, const Value *args, int nargs, Val
 }
 /* obj:method(args...) */
 static int call_m(Value obj, const char *method, const Value *args, int nargs, Value *out) {
-    Value a[12];
-    if (nargs > 11) return -1;
+    Value a[64];
+    if (nargs > 62) { eng_log("FAIL %s: too many arguments (%d)", method, nargs); return -1; }
     a[0] = obj;
     for (int i = 0; i < nargs; i++) a[1 + i] = args[i];
     return call_fn(method, idx_get(obj, method), a, nargs + 1, out);
@@ -372,7 +372,7 @@ static void battle_register(void) {
         ct->meta = cmt;
         table_sets(L, L->globals, "convpanel", vtab(ct));
     }
-    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_false}, {"CursorIsOverGrid", c_false}, {NULL, NULL}};
+    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_false}, {"IsHilited", c_false}, {"IsSelected", c_false}, {"CursorIsOverGrid", c_false}, {NULL, NULL}};
     add_methods("CObj", cobj_b);
     Value sx = table_gets(L->globals, "sexy");
     if (sx.t == T_TABLE) table_sets(L, sx.v.h, "GetOffsetRectFromImage", vcf(s_GetOffsetRectFromImage));
@@ -444,5 +444,190 @@ int eng_eval(const char *code, char *out, int outsz) {
     int r = call_fn("eval", fn, NULL, 0, &res);
     if (r < 0) { snprintf(out, (size_t)outsz, "(error: %s)", L->errmsg); return -1; }
     if (r > 0) vm_tostr(L, res, out, (size_t)outsz);
+    return 0;
+}
+
+/* ---- data dump (tools/battle_data.py): every creature, effect, tile, item, defense and treasure class instantiated in the VM as the engine would,
+ * with gTimedMode false, and the numeric constants the scripts define. Written as JSON for the python tool to annotate. Not game logic: a reader. ---- */
+static char *jb; static size_t jlen, jcap;
+static void j_put(const char *s, size_t n) {
+    if (jlen + n + 1 > jcap) { jcap = (jlen + n + 1) * 2 + 4096; jb = (char *)realloc(jb, jcap); }
+    memcpy(jb + jlen, s, n); jlen += n; jb[jlen] = 0;
+}
+static void j_str(const char *s) {
+    j_put("\"", 1);
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\') { char e[2] = {'\\', (char)c}; j_put(e, 2); }
+        else if (c == '\n') j_put("\\n", 2);
+        else if (c == '\r' || c == '\t') j_put(" ", 1);
+        else if (c < 32) { char e[8]; snprintf(e, sizeof e, "\\u%04x", c); j_put(e, 6); }
+        else j_put((const char *)&c, 1);
+    }
+    j_put("\"", 1);
+}
+static const char *class_name_of(Table *t) {      /* the global whose table is this object's class (metatable.__index) */
+    if (!t->meta) return NULL;
+    Value ix = table_gets(t->meta, "__index");
+    if (ix.t != T_TABLE) return NULL;
+    Value k = NILV, ok, ov;
+    while (table_next(L->globals, k, &ok, &ov)) { k = ok; if (ok.t == T_STR && ov.t == T_TABLE && ov.v.h == ix.v.h) return ok.v.s->s; }
+    return NULL;
+}
+static int skip_key(const char *k) {
+    static const char *const skip[] = {"mPAM", "mCObj", "mOpponent", "mTooltip", "mResources", "mOwningClass", "mParticles", "mHealthBar", "mAnim", "mOwner",
+        "mCreature", "mLoreIcons", "mImage", "mDisplayAnim", "mMessageMap", NULL};
+    for (int i = 0; skip[i]; i++) if (strcmp(k, skip[i]) == 0) return 1;
+    return 0;
+}
+static void j_val(Value v, int depth, Table **path, int np) {
+    char b[64];
+    switch (v.t) {
+    case T_NIL: j_put("null", 4); return;
+    case T_BOOL: j_put(v.v.b ? "true" : "false", v.v.b ? 4 : 5); return;
+    case T_NUM: snprintf(b, sizeof b, "%.10g", v.v.n); j_put(b, strlen(b)); return;
+    case T_STR: j_str(v.v.s->s); return;
+    case T_TABLE: break;
+    default: j_put("\"<function>\"", 12); return;
+    }
+    Table *t = v.v.h;
+    for (int i = 0; i < np; i++) if (path[i] == t) { j_put("\"<cycle>\"", 9); return; }
+    if (depth <= 0 || np >= 16) { j_put("\"<deep>\"", 8); return; }
+    path[np] = t;
+    /* array if every key is an integer 0..n-1 */
+    int n = 0, arr = 1, cnt = 0;
+    Value k = NILV, ok, ov;
+    while (table_next(t, k, &ok, &ov)) { k = ok; cnt++; if (ok.t == T_NUM && ok.v.n == (double)n) n++; else if (!(ok.t == T_STR && strcmp(ok.v.s->s, "n") == 0)) arr = 0; }
+    if (cnt == 0) { j_put("[]", 2); return; }
+    const char *cls = class_name_of(t);
+    if (arr && !cls) {
+        j_put("[", 1);
+        for (int i = 0; i < n && i < 300; i++) { if (i) j_put(",", 1); j_val(table_get(t, vnum(i)), depth - 1, path, np + 1); }
+        j_put("]", 1);
+        return;
+    }
+    j_put("{", 1);
+    int first = 1;
+    if (cls) { j_put("\"_class\":", 9); j_str(cls); first = 0; }
+    k = NILV;
+    while (table_next(t, k, &ok, &ov)) {
+        k = ok;
+        char kb[64]; const char *ks = ok.t == T_STR ? ok.v.s->s : vm_tostr(L, ok, kb, sizeof kb);
+        if (ov.t == T_CFUNC || ov.t == T_LFUNC || skip_key(ks)) continue;
+        if (!first) j_put(",", 1);
+        first = 0;
+        j_str(ks); j_put(":", 1);
+        j_val(ov, depth - 1, path, np + 1);
+    }
+    j_put("}", 1);
+}
+/* the file names under scripts/<dir>/ (one level), without extension */
+static int list_scripts(const char *dir, char names[][96], int max) {
+    int cnt = 0;
+    char full[160];
+    snprintf(full, sizeof full, "scripts/%s", dir);
+    size_t dl = strlen(full);
+    for (int i = 0; i < fs_pak_files() && cnt < max; i++) {
+        const char *nm = fs_pak_name(i);
+        if (strncasecmp(nm, full, dl) != 0 || nm[dl] != '/') continue;
+        const char *rest = nm + dl + 1;
+        size_t k = strlen(rest);
+        if (strchr(rest, '/') || k < 5 || strcasecmp(rest + k - 4, ".luc") != 0) continue;
+        snprintf(names[cnt++], 96, "%.*s", (int)(k - 4), rest);
+    }
+    return cnt;
+}
+static void dump_group(const char *label, const char *dir, int instantiate, int depth) {
+    static char names[400][96];
+    int n = list_scripts(dir, names, 400);
+    j_put("\"", 1); j_put(label, strlen(label)); j_put("\":{", 3);
+    for (int i = 0; i < n; i++) {
+        char path[200]; snprintf(path, sizeof path, "scripts/%s/%s.lua", dir, names[i]);
+        if (i) j_put(",", 1);
+        j_str(names[i]); j_put(":{\"file\":", 9); j_str(path);
+        Value f = vstr(vm_cstr(path));
+        Table *snap = vm_newtable();                      /* the globals before: the class is the new one if the file names it differently (PharoahOfOld) */
+        table_sets(L, L->registry, "eng_dump_snap", vtab(snap));
+        { Value k = NILV, ok, ov; while (table_next(L->globals, k, &ok, &ov)) { k = ok; table_set(L, snap, ok, vbool(1)); } }
+        if (call_fn("dofile", lookup("dofile"), &f, 1, NULL) < 0) { j_put(",\"error\":\"dofile failed\"}", 25); continue; }
+        Value cls = global_v(names[i]);
+        if (cls.t != T_TABLE) {
+            Value k = NILV, ok, ov;
+            while (table_next(L->globals, k, &ok, &ov)) {
+                k = ok;
+                if (ok.t == T_STR && ov.t == T_TABLE && table_get(snap, ok).t == T_NIL && idx_get(ov, "new").t != T_NIL) { cls = ov; j_put(",\"class_name\":", 14); j_str(ok.v.s->s); break; }
+            }
+        }
+        if (cls.t != T_TABLE) { j_put(",\"error\":\"no global class\"}", 27); continue; }
+        if (instantiate && idx_get(cls, "GetInitialChapterResources").t != T_NIL) {   /* what StartLoadChapterResources' caller (Book:LoadChapterResources) sets up for a creature class */
+            Value res;
+            if (call_m(cls, "GetInitialChapterResources", NULL, 0, &res) >= 0 && res.t == T_TABLE) {
+                Table *rt = vm_newtable();
+                table_sets(L, cls.v.h, "mResources", vtab(rt)); table_sets(L, cls.v.h, "mOwningClass", cls);
+                int cnt = table_len(res.v.h);
+                for (int r = 0; r < cnt; r++) {
+                    Value rn = table_get(res.v.h, vnum(r)), anim;
+                    if (call_m(global_v("PAMAnimator"), "new", NULL, 0, &anim) >= 0) table_set(L, rt, rn, anim);
+                    if (r == 0) table_sets(L, cls.v.h, "mPAM", table_get(rt, rn));
+                }
+            }
+        }
+        Value path_t[1]; (void)path_t;
+        Table *stack[16];
+        j_put(",\"class_fields\":", 16); j_val(cls, 2, stack, 0);
+        if (instantiate) {
+            Value obj;
+            if (call_m(cls, "new", NULL, 0, &obj) < 0 || obj.t != T_TABLE) j_put(",\"error\":\"new() failed: see log\"", 32);
+            else { j_put(",\"object\":", 10); j_val(obj, depth, stack, 0); }
+        }
+        j_put("}", 1);
+    }
+    j_put("}", 1);
+}
+int eng_dump_data(const char *path) {
+    jlen = 0;
+    table_sets(L, L->globals, "gTimedMode", vbool(0));
+    { Value f = vstr(vm_cstr("scripts/TileEngine.lua")); call_fn("dofile", lookup("dofile"), &f, 1, NULL); f = vstr(vm_cstr("scripts/BattleEngine.lua")); call_fn("dofile", lookup("dofile"), &f, 1, NULL); }
+    j_put("{", 1);
+    /* constants: numbers/bools/strings named in capitals, and small capital-named tables without functions (damage and gem tables, letter bonuses, ...) */
+    j_put("\"constants\":{", 13);
+    {
+        Value k = NILV, ok, ov; int first = 1;
+        while (table_next(L->globals, k, &ok, &ov)) {
+            k = ok;
+            if (ok.t != T_STR) continue;
+            const char *nm = ok.v.s->s;
+            int caps = 1, lower = 0;
+            for (const char *p = nm; *p; p++) { if (*p >= 'a' && *p <= 'z') { caps = 0; lower = 1; } }
+            int g_named = nm[0] == 'g' && nm[1] >= 'A' && nm[1] <= 'Z';
+            if (!(caps || g_named) || !strncmp(nm, "IMAGE_", 6) || !strncmp(nm, "SOUND_", 6) || !strncmp(nm, "FONT_", 5)) continue;
+            (void)lower;
+            if (ov.t == T_TABLE) {                       /* skip tables of objects/functions */
+                int ok2 = 1; Value k2 = NILV, kk, vv; int cnt = 0;
+                while (table_next(ov.v.h, k2, &kk, &vv)) { k2 = kk; cnt++; if (vv.t == T_CFUNC || vv.t == T_LFUNC || (vv.t == T_TABLE && vv.v.h->meta)) ok2 = 0; }
+                if (!ok2 || cnt > 120) continue;
+            } else if (ov.t != T_NUM && ov.t != T_BOOL && ov.t != T_STR) continue;
+            if (!first) j_put(",", 1);
+            first = 0;
+            Table *stack[16];
+            j_str(nm); j_put(":", 1); j_val(ov, 3, stack, 0);
+        }
+    }
+    j_put("},", 2);
+    dump_group("creatures_book1", "creatures/Book1", 1, 7); j_put(",", 1);
+    dump_group("creatures_book2", "creatures/Book2", 1, 7); j_put(",", 1);
+    dump_group("creatures_book3", "creatures/Book3", 1, 7); j_put(",", 1);
+    dump_group("creatures_other", "creatures", 0, 2); j_put(",", 1);
+    dump_group("attacks", "attacks", 0, 2); j_put(",", 1);
+    dump_group("defenses", "defenses", 0, 2); j_put(",", 1);
+    dump_group("effects", "effects", 1, 3); j_put(",", 1);
+    dump_group("tiles", "tiles", 0, 2); j_put(",", 1);
+    dump_group("items", "items", 1, 3); j_put(",", 1);
+    dump_group("treasures", "treasures", 1, 3);
+    j_put("}\n", 2);
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    fwrite(jb, 1, jlen, f);
+    fclose(f);
     return 0;
 }

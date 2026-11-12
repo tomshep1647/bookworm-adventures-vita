@@ -11,9 +11,10 @@
 int main(int argc, char **argv) {
     const char *data = "input/main.pak", *png = "build/battle.png";
     double secs = 2;
-    const char *evals[16]; int nev = 0;
+    const char *evals[16]; int nev = 0, dump = 0; const char *dump_path = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--secs") && i + 1 < argc) secs = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--dump-data") && i + 1 < argc) { dump = 1; dump_path = argv[++i]; }
         else if (!strcmp(argv[i], "--eval") && i + 1 < argc && nev < 16) evals[nev++] = argv[++i];
         else if (!strcmp(argv[i], "--png") && i + 1 < argc) png = argv[++i];
         else data = argv[i];
@@ -23,6 +24,13 @@ int main(int argc, char **argv) {
     if (!fs_overlay_path()) fs_set_overlay("build/overlay");
     int failed = eng_boot();
     printf("boot: %d failed step(s), %d missing native(s)\n", failed, eng_missing_count());
+    if (dump) {      /* data only: the battle is started (creatures read the player) but nothing is drawn */
+        if (eng_battle_start() != 0) { fprintf(stderr, "battle start failed\n"); return 1; }
+        int dr = eng_dump_data(dump_path);
+        printf("dump: %s (%s), %d missing native(s)\n", dump_path, dr == 0 ? "ok" : "FAILED", eng_missing_count());
+        eng_shutdown();
+        return dr ? 1 : 0;
+    }
     int rc = eng_battle_start();
     printf("battle start: %s, %d missing native(s)\n", rc == 0 ? "ok" : "FAILED", eng_missing_count());
     Canvas c;

@@ -1517,8 +1517,27 @@ static Table *checktab(VM *L, Value *a, int n, int i, const char *fn) {
 }
 /* luaL_setn as in 5.0 for tables without a sizes table: update an existing numeric "n" field */
 static void setn(VM *L, Table *t, int n) { if (table_gets(t, "n").t == T_NUM) table_sets(L, t, "n", vnum(n)); }
-static int t_getn(VM *L, Value *a, int n) { return vm_ret(L, vnum(table_len(checktab(L, a, n, 0, "getn")))); }
-static int t_setn(VM *L, Value *a, int n) { table_sets(L, checktab(L, a, n, 0, "setn"), "n", n > 1 ? a[1] : NILV); return 0; }
+/* Lua 5.0's luaL_setn/getn: if the table has an "n" field it is updated/read; otherwise the size lives in a separate table (here registry.__sizes), so the table
+ * gets no "n" key. TileEngine's gTileTable is walked with pairs() and calls CanPurify on every value: an "n" key would be a number there (the original did not have one). */
+static Table *sizes_table(VM *L) {
+    Value v = table_gets(L->registry, "__sizes");
+    if (v.t == T_TABLE) return v.v.h;
+    Table *t = vm_newtable();
+    table_sets(L, L->registry, "__sizes", vtab(t));
+    return t;
+}
+static int t_getn(VM *L, Value *a, int n) {
+    Table *t = checktab(L, a, n, 0, "getn");
+    if (table_gets(t, "n").t == T_NUM) return vm_ret(L, vnum(table_len(t)));
+    Value sz = table_get(sizes_table(L), vtab(t));
+    return vm_ret(L, sz.t == T_NUM ? sz : vnum(table_len(t)));
+}
+static int t_setn(VM *L, Value *a, int n) {
+    Table *t = checktab(L, a, n, 0, "setn");
+    if (table_gets(t, "n").t == T_NUM) table_sets(L, t, "n", n > 1 ? a[1] : NILV);
+    else table_set(L, sizes_table(L), vtab(t), n > 1 ? a[1] : NILV);
+    return 0;
+}
 static int t_insert(VM *L, Value *a, int n) {
     Table *t = checktab(L, a, n, 0, "insert"); int len = table_len(t);
     if (n <= 2) { table_set(L, t, vnum(len), n > 1 ? a[1] : NILV); setn(L, t, len + 1); return 0; }   /* 0-based append */
