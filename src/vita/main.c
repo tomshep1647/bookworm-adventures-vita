@@ -163,6 +163,8 @@ static double now_s(void) { return (double)sceKernelGetProcessTimeWide() / 1e6; 
 static void poll_input(void) {
     static unsigned prev;
     static PadRep rep;
+    static PadStick stick;
+    static double last_raw_log; static int log_lx = -999, log_ly = -999, was_cal;
     static int panel_logged;
     SceCtrlData pad;
     memset(&pad, 0, sizeof pad);
@@ -179,12 +181,23 @@ static void poll_input(void) {
     }
     if (pressed & SCE_CTRL_START) gfx_post_quit();
     if (pressed & SCE_CTRL_SELECT) menuapp_toggle_debug();
-    unsigned dirs = padrep_stick(pad.lx, pad.ly);
+    double tnow = now_s();
+    unsigned dirs = padstick_update(&stick, pad.lx, pad.ly, tnow);
+    if (stick.calibrated && !was_cal) {
+        was_cal = 1;
+        log_line("left stick calibrated: resting position %d,%d (nominal 128,128) from %d samples, spread x %d y %d; dead zone %d press / %d release around it",
+                 stick.cx, stick.cy, stick.n, stick.maxx - stick.minx, stick.maxy - stick.miny, PADSTICK_PRESS, PADSTICK_RELEASE);
+    }
+    if (menuapp_debug_on() && (abs(pad.lx - log_lx) >= 3 || abs(pad.ly - log_ly) >= 3) && tnow - last_raw_log >= 0.1) {   /* debug mode (Select): raw stick values */
+        last_raw_log = tnow; log_lx = pad.lx; log_ly = pad.ly;
+        log_line("stick raw lx %d ly %d; centre %d,%d%s; offset %d,%d; dirs 0x%X", pad.lx, pad.ly, stick.calibrated ? stick.cx : 128, stick.calibrated ? stick.cy : 128,
+                 stick.calibrated ? "" : " (not calibrated yet)", pad.lx - (stick.calibrated ? stick.cx : 128), pad.ly - (stick.calibrated ? stick.cy : 128), dirs);
+    }
     if (pad.buttons & SCE_CTRL_LEFT) dirs |= PADREP_LEFT;
     if (pad.buttons & SCE_CTRL_RIGHT) dirs |= PADREP_RIGHT;
     if (pad.buttons & SCE_CTRL_UP) dirs |= PADREP_UP;
     if (pad.buttons & SCE_CTRL_DOWN) dirs |= PADREP_DOWN;
-    unsigned fire = padrep_update(&rep, dirs, now_s());
+    unsigned fire = padrep_update(&rep, dirs, tnow);
     if (fire & PADREP_LEFT) gfx_post_key(GFX_KEY_LEFT);
     if (fire & PADREP_RIGHT) gfx_post_key(GFX_KEY_RIGHT);
     if (fire & PADREP_UP) gfx_post_key(GFX_KEY_UP);

@@ -78,9 +78,47 @@ static void part_repeat(void) {
     check(padrep_update(&r, 0, 10.6) == 0, "release fires nothing");
     check(padrep_update(&r, PADREP_RIGHT, 10.7) == PADREP_RIGHT, "a new press fires at once again");
     check(padrep_update(&r, PADREP_RIGHT | PADREP_DOWN, 10.8) == PADREP_DOWN, "a second direction fires on its own edge");
-    check(padrep_stick(128, 128) == 0 && padrep_stick(128 + 48, 128) == 0 && padrep_stick(128 + 49, 128) == PADREP_RIGHT, "stick dead zone is 48");
-    check(padrep_stick(0, 128) == PADREP_LEFT && padrep_stick(128, 0) == PADREP_UP && padrep_stick(128, 255) == PADREP_DOWN, "stick axes");
-    check(padrep_stick(255, 200) == PADREP_RIGHT && padrep_stick(100, 255) == PADREP_DOWN, "diagonal: the stronger axis wins");
+    {   /* stick, centred: calibrate, then dead zone 44 to press, 32 to release */
+        PadStick st; memset(&st, 0, sizeof st);
+        double t = 0;
+        for (; t < 0.6; t += 0.016) check(padstick_update(&st, 128, 128, t) == 0, "no direction while calibrating");
+        check(st.calibrated && st.cx == 128 && st.cy == 128, "centred stick calibrates to 128,128");
+        check(padstick_update(&st, 128 + 44, 128, t) == 0 && padstick_update(&st, 128 + 45, 128, t) == PADREP_RIGHT, "press threshold 44");
+        check(padstick_update(&st, 128 + 33, 128, t) == PADREP_RIGHT && padstick_update(&st, 128 + 32, 128, t) == 0, "hysteresis: stays down to 33, releases at 32");
+        check(padstick_update(&st, 128 + 40, 128, t) == 0, "after release, 40 does not press again (needs 45)");
+        check(padstick_update(&st, 0, 128, t) == PADREP_LEFT && padstick_update(&st, 128, 0, t) == PADREP_UP && padstick_update(&st, 128, 255, t) == PADREP_DOWN, "stick axes");
+        check(padstick_update(&st, 128, 128, t) == 0 && padstick_update(&st, 255, 200, t) == PADREP_RIGHT && padstick_update(&st, 128, 128, t) == 0 && padstick_update(&st, 100, 255, t) == PADREP_DOWN, "diagonal: the stronger axis wins");
+    }
+    {   /* the reported bug: a stick resting right of centre (here 128+60, which the old fixed dead zone of 48 read as RIGHT forever) */
+        PadStick st; memset(&st, 0, sizeof st);
+        PadRep rp; memset(&rp, 0, sizeof rp);
+        double t = 0; unsigned fired = 0;
+        for (; t < 0.6; t += 0.016) { int jx = 188 + (int)(t * 100) % 3 - 1; fired |= padrep_update(&rp, padstick_update(&st, jx, 133, t), t); }   /* a little noise */
+        check(st.calibrated && st.cx >= 187 && st.cx <= 189 && st.cy == 133, "resting position 188,133 is measured");
+        check(fired == 0, "a stick resting off-centre fires nothing while calibrating");
+        for (; t < 5.0; t += 0.016) fired |= padrep_update(&rp, padstick_update(&st, 188 + (int)(t * 100) % 3 - 1, 133, t), t);
+        check(fired == 0, "...and nothing afterwards: the highlight does not drift");
+        check(padstick_update(&st, 188 + 46, 133, t) == PADREP_RIGHT, "a real push right of the measured centre still counts");
+        check(padstick_update(&st, 188, 133, t) == 0 && padstick_update(&st, 188 - 46, 133, t) == PADREP_LEFT, "and left of it");
+        /* pushing and holding: one move at once, the next after 0.40 s, then every ~0.12 s */
+        PadStick s2; memset(&s2, 0, sizeof s2); PadRep r3; memset(&r3, 0, sizeof r3);
+        double u = 0;
+        for (; u < 0.6; u += 0.016) padrep_update(&r3, padstick_update(&s2, 188, 133, u), u);
+        int moves = 0; double t0 = u, first = -1, second = -1;
+        for (; u < t0 + 1.0; u += 0.016) if (padrep_update(&r3, padstick_update(&s2, 188 + 80, 133, u), u) & PADREP_RIGHT) { if (!moves++) first = u - t0; else if (moves == 2) second = u - t0; }
+        check(first >= 0 && first < 0.02 && second >= 0.40 && second < 0.43 && moves >= 6 && moves <= 7, "held push: first move at once, repeat after 0.40 s, then ~0.12 s");
+    }
+    {   /* a stick being moved during the first 0.5 s is not taken as the resting position */
+        PadStick st; memset(&st, 0, sizeof st);
+        double t = 0;
+        for (; t < 0.6; t += 0.016) padstick_update(&st, 250, 128, t);
+        check(!st.calibrated, "a stick held hard right from the start is not taken as the resting position");
+        PadStick s3; memset(&s3, 0, sizeof s3);
+        for (t = 0; t < 0.6; t += 0.016) padstick_update(&s3, 128 + (int)(t * 300), 128, t);      /* sweeping */
+        check(!s3.calibrated, "a sweeping stick does not calibrate");
+        for (; t < 2.4; t += 0.016) padstick_update(&s3, 130, 126, t);                            /* then released: a clean window follows */
+        check(s3.calibrated && s3.cx == 130 && s3.cy == 126, "it calibrates once the stick rests");
+    }
     PadRep r2; memset(&r2, 0, sizeof r2);
     padrep_update(&r2, PADREP_UP, 0); int fires = 0;
     for (double t = 0.01; t < 1.5; t += 0.016) fires += padrep_update(&r2, PADREP_UP, t) ? 1 : 0;
