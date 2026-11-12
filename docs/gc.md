@@ -72,3 +72,24 @@ Owner's log: menu 60 fps, battle Lua update ~261 ms per frame (worst 272), draw 
   Collections "between turns" come with the turn logic (M5): `vm_gc_collect` from the main loop is safe there (all C-held values are in the registry).
 - **Preload:** `eng_battle_preload` decodes and uploads the listed images (word-power glows, sparkles, buttons, tile base) and draws one full frame before the loop starts.
 - **Log lines to read on the device:** `battle ticks:` (ticks per frame, dropped, cost per tick, icase map builds, gc), `lua profile` (top 10 by self time, one 60-frame window), `battle: preload took`, `preload:` lines.
+
+## Pause versus headroom, frozen code, safe points (PC measurements from tests/soak.c; Vita pending)
+Battle soak, 4.3 MB live (1.6 MB of it loaded code), ~3 KB of garbage per frame, no forced collections. "Headroom" = garbage allowed before the next collection:
+
+| headroom | collections in 20,000 frames | longest pause | mean pause | total GC time |
+|---:|---:|---:|---:|---:|
+| 1-2 MB (the 2x rule gives ~4 MB) | 11 | 6.5-6.8 ms | 2.5 ms | 27 ms |
+| 4 MB | 11 | 8.1 ms | 3.1 ms | 34 ms |
+| 8 MB | 8 | 9.2 ms | 3.5 ms | 28 ms |
+| 16 MB | 6 | 9.4 ms | 3.9 ms | 23 ms |
+| 24 MB | 5 | 7.8 ms | 3.5 ms | 18 ms |
+
+- A pause is about 2.4 ms of marking the live heap plus about 0.1-0.3 ms per MB of garbage freed. So a bigger headroom makes fewer but slightly longer pauses; total GC time falls.
+  The Vita measured 37 ms for one collection (~10x the PC's 3.5 ms mean at that headroom), so expect ~25 ms at 4 MB of garbage and ~35 ms at 8 MB. Either way a pause is one to three dropped frames;
+  the choice is how often (8 MB: about every 25 s at 3-5 KB per frame; 2 MB: every ~6 s at ~12 ms). TODO(verify) on the device.
+- **Chosen:** collect at a safe point when the heap has grown 8 MB since the last collection (`EngSoftHeadroom`, `eng_gc_step()` called by the loop after present, so never in the middle of a tick).
+  The VM's own threshold (live + 24 MB, `vm_gc_set_headroom`) stays as a backstop. The log line `battle live:` and the worst-frame line (cause `gc`) show the real pause.
+- **Frozen code (`vm_gc_freeze`, called after the preload):** protos (code, constants, line info) and their strings move to a permanent list that marking and sweeping skip; protos only point at strings and child
+  protos, so nothing can hide from the collector. 1.6 MB of the 4.3 MB live heap. Effect on PC: mean pause 3.7 -> 3.5 ms (-5%), because marking was never the main cost; the garbage's sweep is. Frozen bytes
+  do not count towards the 2x growth rule. `make test` / `make test-gc` run the churn on frozen code (GC at every safepoint under ASan).
+- Freezing the **tables** too is not safe without a write barrier (a frozen class table can be given a new object), so it is not done.

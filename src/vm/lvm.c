@@ -42,7 +42,9 @@ static struct {
     size_t live_last, freed_last, peak;
     double seconds, longest;
     GCHdr **gray; size_t ngray, capgray;
-} G = {NULL, 0, GC_FIRST_THRESHOLD, 200, 200, 0, 0, 0, 0, 0, 0, 0, NULL, 0, 0};
+    GCHdr *frozen; size_t frozen_bytes; unsigned long nfrozen;   /* vm_gc_freeze: protos (and their strings) that marking and sweeping skip */
+    unsigned long ntab, nclo, nstr;     /* live objects by kind (incremental, for the leak report) */
+} G = {NULL, 0, GC_FIRST_THRESHOLD, 200, 200, 0, 0, 0, 0, 0, 0, 0, NULL, 0, 0, NULL, 0, 0, 0, 0, 0};
 double (*vm_gc_clock)(void);
 
 static void gc_account(long bytes) {
@@ -54,6 +56,7 @@ static void *gc_new(size_t sz, int type) {
     GCHdr *o = (GCHdr *)calloc(1, sz);
     if (!o) { fprintf(stderr, "lvm: out of memory\n"); abort(); }
     o->gctype = (uint8_t)type; o->gcnext = G.all; G.all = o; G.total += sz;
+    if (type == GCT_TABLE) G.ntab++; else if (type == GCT_CLOSURE) G.nclo++;
     if (G.total > G.peak) G.peak = G.total;
     return o;
 }
@@ -72,6 +75,7 @@ static size_t proto_bytes(Proto *p) {
            (size_t)p->ncode * 4 + (size_t)p->nline * sizeof(int);
 }
 static void gc_free(GCHdr *o) {
+    if (o->gctype == GCT_TABLE) G.ntab--; else if (o->gctype == GCT_CLOSURE) G.nclo--;
     switch (o->gctype) {
     case GCT_TABLE: { Table *t = (Table *)o;
         gc_account(-(long)(sizeof(Table) + (size_t)t->cap * sizeof(Node) + (size_t)t->asize * sizeof(Value)));
@@ -85,7 +89,7 @@ static void gc_free(GCHdr *o) {
     free(o);
 }
 static void gc_markobj(GCHdr *o) {
-    if (!o || o->marked) return;
+    if (!o || o->marked || o->frozen) return;
     o->marked = 1;
     if (G.ngray == G.capgray) {
         G.capgray = G.capgray ? G.capgray * 2 : 1024;
@@ -96,7 +100,7 @@ static void gc_markobj(GCHdr *o) {
 }
 static void gc_markvalue(Value v) {
     switch (v.t) {
-    case T_STR: v.v.s->marked = 1; break;
+    case T_STR: if (!v.v.s->marked) v.v.s->marked = 1; break;     /* 2 = frozen: stays */
     case T_TABLE: gc_markobj(&v.v.h->gc); break;
     case T_LFUNC: gc_markobj(&v.v.c->gc); break;
     default: break;
@@ -115,7 +119,7 @@ static void gc_traverse(GCHdr *o) {
         for (int i = 0; i < c->nup; i++) if (c->up[i]) gc_markobj(&c->up[i]->gc);
         break; }
     case GCT_PROTO: { Proto *p = (Proto *)o;
-        if (p->src) p->src->marked = 1;
+        if (p->src && !p->src->marked) p->src->marked = 1;
         for (int i = 0; i < p->nk; i++) gc_markvalue(p->k[i]);
         for (int i = 0; i < p->nproto; i++) if (p->p[i]) gc_markobj(&p->p[i]->gc);
         break; }
@@ -153,7 +157,8 @@ void vm_gc_collect(VM *L) {
     gc_sweep_strings();
     G.ncollect++;
     G.live_last = G.total; G.freed_last = before > G.total ? before - G.total : 0;
-    size_t next = G.total / 100 * (size_t)G.pause;
+    size_t base = G.total - G.frozen_bytes;             /* frozen code is never marked or swept: it does not count towards the growth */
+    size_t next = G.total + base / 100 * (size_t)G.pause - base;   /* = live + pause% growth of what can be collected */
     if (next < G.total + vm_gc_headroom) next = G.total + vm_gc_headroom;    /* threshold = max(pause% of live, live + headroom) */
     G.threshold = next > GC_MIN_THRESHOLD ? next : GC_MIN_THRESHOLD;
     if (vm_gc_clock) { double dt = vm_gc_clock() - t0; G.seconds += dt; if (dt > G.longest) G.longest = dt; }
@@ -161,6 +166,27 @@ void vm_gc_collect(VM *L) {
 size_t vm_gc_headroom;
 void vm_gc_set_headroom(size_t bytes) { vm_gc_headroom = bytes; if (G.threshold < G.total + bytes) G.threshold = G.total + bytes; }
 size_t vm_gc_bytes(void) { return G.total; }
+size_t vm_gc_frozen_bytes(void) { return G.frozen_bytes; }
+int vm_gc_soft_due(size_t headroom) { return G.total >= G.live_last + headroom; }
+size_t vm_gc_freeze(VM *L) {
+    vm_gc_collect(L);                                    /* only live prototypes may become permanent */
+    size_t before = G.frozen_bytes;
+    GCHdr **pp = &G.all;
+    while (*pp) {
+        GCHdr *o = *pp;
+        if (o->gctype != GCT_PROTO) { pp = &o->gcnext; continue; }
+        Proto *p = (Proto *)o;
+        *pp = o->gcnext; o->gcnext = G.frozen; G.frozen = o; o->frozen = 1; G.nfrozen++;
+        G.frozen_bytes += proto_bytes(p);
+        if (p->src && p->src->marked != 2) { p->src->marked = 2; G.frozen_bytes += sizeof(Str) + (size_t)p->src->len; }
+        for (int i = 0; i < p->nk; i++) if (p->k[i].t == T_STR && p->k[i].v.s->marked != 2) { p->k[i].v.s->marked = 2; G.frozen_bytes += sizeof(Str) + (size_t)p->k[i].v.s->len; }
+    }
+    /* the threshold now ignores the frozen part */
+    size_t base = G.total - G.frozen_bytes, next = G.total + base / 100 * (size_t)G.pause - base;
+    if (next < G.total + vm_gc_headroom) next = G.total + vm_gc_headroom;
+    G.threshold = next > GC_MIN_THRESHOLD ? next : GC_MIN_THRESHOLD;
+    return G.frozen_bytes - before;
+}
 int vm_gc_setparam(int stepmul, int value) {
     int *prm = stepmul ? &G.stepmul : &G.pause, old = *prm;
     if (value > 0) { *prm = value; if (!stepmul && G.ncollect > 0) {   /* before any collection: keep GC_FIRST_THRESHOLD */
@@ -170,11 +196,15 @@ int vm_gc_setparam(int stepmul, int value) {
 /* free everything: all collectable objects, all strings, the GC's own buffers, the stack and the VM */
 void vm_free(VM *L) {
     while (G.all) { GCHdr *o = G.all; G.all = o->gcnext; gc_free(o); }
+    while (G.frozen) { GCHdr *o = G.frozen; G.frozen = o->gcnext; gc_free(o); }
+    G.frozen_bytes = 0; G.nfrozen = 0;
     for (int b = 0; b < STRTAB; b++) while (strtab[b]) { Str *x = strtab[b]; strtab[b] = x->next; free(x); }
     free(G.gray); G.gray = NULL; G.ngray = G.capgray = 0;
+    G.ntab = G.nclo = G.nstr = 0;
     G.total = 0; G.threshold = GC_FIRST_THRESHOLD; G.live_last = G.freed_last = G.peak = 0; G.ncollect = G.nauto = 0; G.seconds = G.longest = 0;
     free(L->stack); free(L);
 }
+VMObjCounts vm_obj_counts(void) { VMObjCounts c; c.tables = G.ntab; c.closures = G.nclo; c.strings = G.nstr; return c; }
 VMGCStats vm_gc_stats(void) {
     VMGCStats s;
     s.collections = G.ncollect; s.automatic = G.nauto; s.live_after_last = G.live_last; s.freed_last = G.freed_last;
@@ -197,6 +227,7 @@ Str *vm_str(const char *s, size_t len) {
     n->hash = h; n->len = (int)len; n->marked = 0; memcpy(n->s, s, len); n->s[len] = 0;
     n->next = strtab[h & (STRTAB - 1)]; strtab[h & (STRTAB - 1)] = n;
     gc_account((long)(sizeof(Str) + len));
+    G.nstr++;
     return n;
 }
 Str *vm_cstr(const char *s) { return vm_str(s, strlen(s)); }
@@ -205,8 +236,9 @@ static void gc_sweep_strings(void) {
         Str **pp = &strtab[b];
         while (*pp) {
             Str *x = *pp;
-            if (x->marked) { x->marked = 0; pp = &x->next; }
-            else { *pp = x->next; gc_account(-(long)(sizeof(Str) + (size_t)x->len)); free(x); }
+            if (x->marked == 2) pp = &x->next;                    /* frozen */
+            else if (x->marked) { x->marked = 0; pp = &x->next; }
+            else { *pp = x->next; gc_account(-(long)(sizeof(Str) + (size_t)x->len)); G.nstr--; free(x); }
         }
     }
 }
@@ -1722,7 +1754,7 @@ VM *vm_new(void) {
 
 int vm_prof_top(VMProfRow *out, int max) {
     int n = 0;
-    for (GCHdr *o = G.all; o; o = o->gcnext) {
+    for (int li = 0; li < 2; li++) for (GCHdr *o = li ? G.all : G.frozen; o; o = o->gcnext) {   /* frozen prototypes and the later ones */
         if (o->gctype != GCT_PROTO) continue;
         Proto *p = (Proto *)o;
         if (!p->prof_calls) continue;
@@ -1736,5 +1768,5 @@ int vm_prof_top(VMProfRow *out, int max) {
     return n;
 }
 void vm_prof_reset(void) {
-    for (GCHdr *o = G.all; o; o = o->gcnext) if (o->gctype == GCT_PROTO) { Proto *p = (Proto *)o; p->prof_time = 0; p->prof_insn = 0; p->prof_calls = 0; }
+    for (int li = 0; li < 2; li++) for (GCHdr *o = li ? G.all : G.frozen; o; o = o->gcnext) if (o->gctype == GCT_PROTO) { Proto *p = (Proto *)o; p->prof_time = 0; p->prof_insn = 0; p->prof_calls = 0; }
 }

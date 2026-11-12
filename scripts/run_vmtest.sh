@@ -141,5 +141,8 @@ if [ -f input/main.pak ]; then
     expect "dict: QUAIL => 1" "dictionary: case-insensitive"
     run "key right;key right;key cross;wait 0.5;key down;key cross;wait 0.5;key circle;wait 0.4;word;key triangle;wait 0.4;word"
     expect "tiles=0 text= valid=0 attack_lit=0" "D-pad cursor: cross adds, circle removes the last, triangle clears all"
+    echo "soak: 8000 frames of scripted clicks, removals and Attack presses; live counts and tick cost must not grow (tests/soak.c, docs/leaks.md)"
+    ./build/soak --frames 8000 --soft --quiet > build/soak.out 2>&1 || { grep -E '^(FAIL|soak|gc)' build/soak.out | head; exit 1; }
+    grep -E '^(gc|soak:)' build/soak.out
     echo "word building: selection, removal, clear, dictionary and the Attack button state pass"
 fi

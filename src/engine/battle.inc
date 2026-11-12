@@ -937,10 +937,12 @@ int eng_dump_data(const char *path) {
  * Images are decoded on first use and the GPU painter uploads a texture on first draw; on the Vita that made the first battle frame take 735 ms (build 08659b7).
  * eng_battle_preload decodes and uploads everything the battle scene is known to use (the explicit list below plus one full frame, which pulls in the arena, the creatures'
  * pam parts, the tiles and the UI), then collects once while nothing is running. The GC headroom is raised first: live + 24 MB (docs/gc.md). */
+static int g_no_freeze;
+void eng_gc_set_freeze(int on) { g_no_freeze = !on; }     /* tests/soak.c --no-freeze: measure the pause without it */
 int eng_battle_preload(Painter *pt) {
     static const char *const ids[] = {"IMAGE_WORDPOWER_GLOW_LEFT", "IMAGE_WORDPOWER_GLOW_MIDDLE", "IMAGE_WORDPOWER_GLOW_RIGHT", "IMAGE_WORDPOWER_GLOW_LEFT_SMALL",
         "IMAGE_WORDPOWER_GLOW_MIDDLE_SMALL", "IMAGE_WORDPOWER_GLOW_RIGHT_SMALL", "IMAGE_WORDPOWER_GLOW_INNER_LEFT", "IMAGE_WORDPOWER_GLOW_INNER_MID",
-        "IMAGE_WORDPOWER_GLOW_INNER_RIGHT", "IMAGE_WP_SPARKLE_SMALL", "IMAGE_WP_SPARKLE_MEDIUM", "IMAGE_WP_SPARKLE_LARGE", "IMAGE_TILE_BASIC",
+        "IMAGE_WORDPOWER_GLOW_INNER_RIGHT", "IMAGE_WP_SPARKLE_SMALL", "IMAGE_WP_SPARKLE_MEDIUM", "IMAGE_TILE_BASIC",
         "IMAGE_BUTTON_ATTACK", "IMAGE_BUTTON_SCRAMBLE", "IMAGE_BUTTON_MENU", NULL};
     double t0 = vm_gc_clock ? vm_gc_clock() : 0;
     vm_gc_set_headroom(24ul * 1024 * 1024);
@@ -954,8 +956,51 @@ int eng_battle_preload(Painter *pt) {
     attack_fx_start();                                                       /* loads the glow pam's parts */
     if (pt) { eng_battle_draw(pt); eng_log("preload: %d listed images, one full frame drawn", n); }
     double t1 = vm_gc_clock ? vm_gc_clock() : 0;
-    vm_gc_collect(L);
-    if (vm_gc_clock) eng_log("preload: %.0f ms (images and uploads), then a collection %.0f ms", (t1 - t0) * 1000, (vm_gc_clock() - t1) * 1000);
+    size_t frozen = g_no_freeze ? (vm_gc_collect(L), 0) : vm_gc_freeze(L);        /* one collection, then the loaded code is skipped by marking and sweeping (docs/gc.md) */
+    if (vm_gc_clock) eng_log("preload: %.0f ms (images and uploads), then a collection and freeze %.0f ms: %lu KB of code frozen, %lu KB heap in all", (t1 - t0) * 1000, (vm_gc_clock() - t1) * 1000, (unsigned long)(frozen / 1024), (unsigned long)(vm_gc_bytes() / 1024));
     eng_battle_reset_clock();
     return n;
 }
+
+/* ---- leak report: the live objects that could accumulate. List sizes: every array-like table member of the battle objects (particles, floating images, ...). ---- */
+EngLive eng_live_counts(void) {
+    EngLive e; memset(&e, 0, sizeof e);
+    e.pam_live = (unsigned long)g_npa; e.pam_made = g_pam_made; e.pam_dropped = g_pam_dropped;
+    e.gfx_slots = (unsigned long)g_ngfx; e.img_slots = (unsigned long)g_nimg; e.cobjs = (unsigned long)g_cobj_n;
+    Value lt = global_v("gLinkedObjectTable");
+    if (lt.t == T_TABLE) { Value k = NILV, ok, ov; while (table_next(lt.v.h, k, &ok, &ov)) { k = ok; e.linked++; } }
+    { Value k = NILV, ok, ov; while (table_next(L->registry, k, &ok, &ov)) { k = ok; e.registry++; } }
+    VMObjCounts oc = vm_obj_counts(); e.tables = oc.tables; e.closures = oc.closures; e.strings = oc.strings;
+    static const char *const objs[] = {"gBattleEngine", "gLuaBoard", "gTileEngine", NULL};
+    for (int i = 0; objs[i]; i++) {
+        Value o = global_v(objs[i]);
+        if (o.t != T_TABLE) continue;
+        Value k = NILV, ok, ov;
+        while (table_next(o.v.h, k, &ok, &ov)) {
+            k = ok;
+            if (ok.t != T_STR || ov.t != T_TABLE || ov.v.h == o.v.h) continue;
+            unsigned long n = (unsigned long)table_len(ov.v.h);
+            if (n < 2) continue;                              /* keep only lists that hold something */
+            int at = e.nlist < 8 ? e.nlist : 7;
+            if (e.nlist < 8) e.nlist++;
+            else if (e.list[7].n >= n) continue;
+            snprintf(e.list[at].name, sizeof e.list[at].name, "%s.%.28s", objs[i] + 1, ok.v.s->s); e.list[at].n = n;
+            for (int j = at; j > 0 && e.list[j].n > e.list[j - 1].n; j--) { char tn[40]; unsigned long tc = e.list[j].n; memcpy(tn, e.list[j].name, 40); memcpy(e.list[j].name, e.list[j - 1].name, 40); e.list[j].n = e.list[j - 1].n; memcpy(e.list[j - 1].name, tn, 40); e.list[j - 1].n = tc; }
+        }
+    }
+    return e;
+}
+void eng_gc_collect(void) { vm_gc_collect(L); }
+
+/* Collection at a safe point: the main loop calls this between frames (after present). The VM's own threshold (live + 24 MB, vm_gc_set_headroom) stays as a backstop that
+ * can fire in the middle of a tick; this soft limit (what can be collected + EngSoftHeadroom) normally fires first, at a place where nothing from C is in flight. */
+static unsigned long g_gc_safe_n; static double g_gc_safe_s, g_gc_safe_worst;
+int eng_gc_step(void) {
+    if (!vm_gc_soft_due(EngSoftHeadroom)) return 0;
+    double t0 = vm_gc_clock ? vm_gc_clock() : 0;
+    vm_gc_collect(L);
+    double dt = vm_gc_clock ? vm_gc_clock() - t0 : 0;
+    g_gc_safe_n++; g_gc_safe_s += dt; if (dt > g_gc_safe_worst) g_gc_safe_worst = dt;
+    return 1;
+}
+void eng_gc_step_stats(unsigned long *n, double *total_s, double *worst_s) { *n = g_gc_safe_n; *total_s = g_gc_safe_s; *worst_s = g_gc_safe_worst; }

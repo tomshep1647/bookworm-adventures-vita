@@ -117,8 +117,8 @@ static void log_tex(const char *when, const GfxPainter *gp) {
 
 /* ---- battle frame accounting: one frame = top of loop to top of loop. Components: update (Lua, net of log writes made inside it), draw, present,
  * log (time inside log_line/log_flush during the frame), other (event polling and everything else, e.g. the window's stat lines). ---- */
-typedef struct { int valid; double ft, a, b, c, end, lg0, lgup; } BFrame;
-typedef struct { double total, up, dr, pr, lg, other; const char *cause; } BComp;
+typedef struct { int valid; double ft, a, b, c, end, lg0, lgup, gc; } BFrame;
+typedef struct { double total, up, dr, pr, lg, gc, other; const char *cause; } BComp;
 typedef struct { int n, worst_no, slow, slow_log; double sum_up, worst_up, sum_dr, worst_dr, sum_pr, worst_pr, sum_fr, lg_win0; unsigned long fl0; BComp worst; } BWin;
 static void bw_reset(BWin *w) { memset(w, 0, sizeof *w); w->lg_win0 = log_spent(); w->fl0 = log_flush_count(); }
 static void bframe_close(BWin *w, const BFrame *f, double now0, int frameno) {
@@ -128,13 +128,14 @@ static void bframe_close(BWin *w, const BFrame *f, double now0, int frameno) {
     double up = f->b - f->a, dr = f->c - f->b, pr = f->end - f->c;
     double lg_out = lg - f->lgup;
     c.up = up - f->lgup; if (c.up < 0) c.up = 0;
-    c.dr = dr; c.pr = pr; c.lg = lg;
-    c.other = c.total - c.up - dr - pr - lg; if (c.other < 0) c.other = 0;
+    c.dr = dr; c.pr = pr; c.lg = lg; c.gc = f->gc;
+    c.other = c.total - c.up - dr - pr - lg - c.gc; if (c.other < 0) c.other = 0;
     (void)lg_out;
     c.cause = "update"; double m = c.up;
     if (c.dr > m) { m = c.dr; c.cause = "draw"; }
     if (c.pr > m) { m = c.pr; c.cause = "present"; }
     if (c.lg > m) { m = c.lg; c.cause = "log"; }
+    if (c.gc > m) { m = c.gc; c.cause = "gc"; }
     if (c.other > m) { m = c.other; c.cause = "other"; }
     w->n++;
     w->sum_up += up; w->sum_dr += dr; w->sum_pr += pr; w->sum_fr += c.total;
@@ -203,9 +204,21 @@ int menuapp_run(const MenuAppCfg *cfg) {
                     log_line("battle frames %d..%d: Lua update avg %.2f worst %.2f ms, draw (Lua + painter) avg %.2f worst %.2f ms, present avg %.2f worst %.2f ms, frame (top to top) avg %.2f worst %.2f ms%s",
                              bframes - bw.n + 1, bframes, bw.sum_up * 1000 / bw.n, bw.worst_up * 1000, bw.sum_dr * 1000 / bw.n, bw.worst_dr * 1000,
                              bw.sum_pr * 1000 / bw.n, bw.worst_pr * 1000, bw.sum_fr * 1000 / bw.n, bw.worst.total * 1000, bframes == 1 ? "  [first frame]" : "");
-                    log_line("worst frame #%d %.1f ms = update %.1f + draw %.1f + present %.1f + log %.1f + other %.1f; cause: %s; %d frames over 25 ms (%d caused by log); log in window: %.1f ms in %lu flushes (worst %.1f ms), %d lines pending",
-                             bw.worst_no, bw.worst.total * 1000, bw.worst.up * 1000, bw.worst.dr * 1000, bw.worst.pr * 1000, bw.worst.lg * 1000, bw.worst.other * 1000,
+                    log_line("worst frame #%d %.1f ms = update %.1f + draw %.1f + present %.1f + log %.1f + gc %.1f + other %.1f; cause: %s; %d frames over 25 ms (%d caused by log); log in window: %.1f ms in %lu flushes (worst %.1f ms), %d lines pending",
+                             bw.worst_no, bw.worst.total * 1000, bw.worst.up * 1000, bw.worst.dr * 1000, bw.worst.pr * 1000, bw.worst.lg * 1000, bw.worst.gc * 1000, bw.worst.other * 1000,
                              bw.worst.cause, bw.slow, bw.slow_log, (log_spent() - bw.lg_win0) * 1000, log_flush_count() - bw.fl0, log_flush_worst() * 1000, log_pending());
+                    {   /* leak report: what is alive now (docs/leaks.md). Counters are incremental, so this is cheap. */
+                        EngLive el = eng_live_counts();
+                        PgStats ps = gfx_painter_stats(&gp);
+                        unsigned long gn; double gt, gw;
+                        eng_gc_step_stats(&gn, &gt, &gw);
+                        log_line("battle live: pam %lu (made %lu, deleted %lu), lua tables %lu closures %lu strings %lu, gfx slots %lu, image slots %lu, registry %lu, linked objects %lu; textures %lu (%lu KB, %lu uploads, %lu evictions); safe-point gc %lu (worst %.1f ms, total %.0f ms), frozen %lu KB",
+                                 el.pam_live, el.pam_made, el.pam_dropped, el.tables, el.closures, el.strings, el.gfx_slots, el.img_slots, el.registry, el.linked,
+                                 ps.textures, ps.bytes / 1024, ps.uploads, ps.evictions, gn, gw * 1000, gt * 1000, (unsigned long)(vm_gc_frozen_bytes() / 1024));
+                        char lst[200]; lst[0] = 0;
+                        for (int li = 0; li < el.nlist && li < 4; li++) { size_t o = strlen(lst); snprintf(lst + o, sizeof lst - o, " %s=%lu", el.list[li].name, el.list[li].n); }
+                        if (lst[0]) log_line("battle lists:%s", lst);
+                    }
                     log_line("battle ticks: %.2f per frame (cap 3), %lu dropped, cost per tick avg %.2f ms worst %.2f ms; icase fallback %lu calls %lu map builds; gc %lu automatic, longest %.1f ms, total %.0f ms, heap %lu KB",
                              bs.frames ? (double)bs.ticks / (double)bs.frames : 0, bs.dropped, bs.ticks ? bs.tick_s * 1000 / (double)bs.ticks : 0, bs.tick_worst_s * 1000,
                              vs.icase_calls, vs.icase_map_builds, gs.automatic, gs.longest * 1000, gs.seconds * 1000, (unsigned long)(vm_gc_bytes() / 1024));
@@ -281,8 +294,11 @@ int menuapp_run(const MenuAppCfg *cfg) {
             gfx_draw_screen(hint, 4, 544 - 20);
             gfx_present();
             double end = cfg->now();
+            double g0 = cfg->now();
+            eng_gc_step();               /* safe point: between frames, nothing from C in flight */
+            double gc_t = cfg->now() - g0;
             log_tick();                  /* flushes the buffered log when 5 s are due; counted in this frame's tail */
-            pf.valid = 1; pf.ft = frame_start; pf.a = a; pf.b = b; pf.c = c; pf.end = end; pf.lg0 = lg_top; pf.lgup = lg_b - lg_a;
+            pf.valid = 1; pf.ft = frame_start; pf.a = a; pf.b = b; pf.c = c; pf.end = end; pf.lg0 = lg_top; pf.lgup = lg_b - lg_a; pf.gc = gc_t;
             bframes++; bwin++;
             continue;
         }

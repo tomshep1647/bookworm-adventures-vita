@@ -17,7 +17,7 @@ RESINC := -Isrc/res -Ithird_party/stb
 SDL_CFLAGS := $(shell sdl2-config --cflags 2>/dev/null)
 SDL_LIBS   := $(shell sdl2-config --libs 2>/dev/null)
 
-.PHONY: all extract test test-gc clean resview overlay fontsheet pseudo exe-api boot findpos menushot game
+.PHONY: soak all extract test test-gc clean resview overlay fontsheet pseudo exe-api boot findpos menushot game
 
 # pseudo-Lua of every script into build/pseudo (reading aid, tools/pseudo.py)
 pseudo:
@@ -27,7 +27,7 @@ pseudo:
 # exe names vs script calls (needs the owner's build/exe_strings_ascii.txt; never commit it)
 exe-api:
 	python3 tools/exe_api.py $(B)/exe_strings_ascii.txt $(B)/pseudo
-all: $(B)/pamscripts $(B)/pamnative $(B)/pamtest_c $(B)/pamdump $(B)/vitamenu $(B)/menuinput $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot $(B)/battle $(if $(SDL_LIBS),$(B)/game)
+all: $(B)/pamscripts $(B)/pamnative $(B)/pamtest_c $(B)/pamdump $(B)/vitamenu $(B)/menuinput $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot $(B)/battle $(B)/soak $(if $(SDL_LIBS),$(B)/game)
 
 $(B)/vmtest: $(VMSRC) src/vm/lvm.h tests/vmtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -Isrc/vm $(VMSRC) tests/vmtest.c -o $@ -lm
@@ -101,6 +101,8 @@ $(B)/vitamenu: $(ENGSRC) $(SCRSRC) src/gfx/painter_gfx.c src/vita/gfx_sw.c src/v
 	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) -Isrc/vita -I$(VFONT_DIR) $(ENGSRC) $(SCRSRC) src/gfx/painter_gfx.c src/vita/gfx_sw.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/applog.c tests/vitamenu.c -o $@ -lm
 
 # the Vita app's line logger, PC backend
+$(B)/soak: $(ENGSRC) $(SCRSRC) src/engine/battle.inc tests/soak.c | $(B)
+	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) tests/soak.c -o $@ -lm
 $(B)/logtest: src/vita/applog.c src/vita/applog.h tests/logtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -D_DEFAULT_SOURCE -Isrc/vita src/vita/applog.c tests/logtest.c -o $@
 
@@ -127,6 +129,9 @@ test: all
 # Same tests with a collection at every safepoint, under AddressSanitizer/UBSan: any GC rooting bug shows up as
 # a use-after-free here. Slow (minutes); run it after touching the GC, the stack discipline or a native that calls Lua.
 GCFLAGS := -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer -DLVM_GC_STRESS
+soak: $(B)/soak
+	$(B)/soak --soft
+
 test-gc: | $(B)
 	$(CC) $(GCFLAGS) -std=c99 -Isrc/vm $(VMSRC) tests/vmtest.c -o $(B)/vmtest-gc -lm
 	$(CC) $(GCFLAGS) -std=gnu99 -Isrc/vm $(VMSRC) tests/vmcall.c -o $(B)/vmcall-gc -lm

@@ -61,6 +61,18 @@ typedef struct { unsigned long frames, ticks, dropped; double tick_s, tick_worst
 int eng_battle_preload(struct Painter *pt);        /* decode and upload the scene's images, one frame, one collection; call after eng_battle_start, before the loop */
 void eng_battle_reset_clock(void);                 /* after loading: forget owed time */
 EngBattleStats eng_battle_stats(int reset);
+/* leak report: what is alive right now (see tests/soak.c, docs/leaks.md). list[] = the biggest array-like members of the battle objects. */
+typedef struct {
+    unsigned long pam_live, pam_made, pam_dropped, gfx_slots, img_slots, cobjs, linked, registry;
+    unsigned long tables, closures, strings;
+    struct { char name[40]; unsigned long n; } list[8]; int nlist;
+} EngLive;
+EngLive eng_live_counts(void);
+#define EngSoftHeadroom ((size_t)8 << 20)         /* collect at a safe point when the collectable heap has grown by this much since the last collection */
+void eng_gc_set_freeze(int on);                    /* before eng_battle_preload; default on */
+int eng_gc_step(void);                              /* call between frames: collects if the soft limit is due; returns 1 if it did */
+void eng_gc_step_stats(unsigned long *n, double *total_s, double *worst_s);
+void eng_gc_collect(void);                         /* a full collection between frames (nothing from C is held outside the registry/stack then) */
 void eng_battle_update(double dt);          /* game time passes (100 updates/s inside) */
 void eng_battle_draw(struct Painter *pt);   /* one frame through the painter */
 

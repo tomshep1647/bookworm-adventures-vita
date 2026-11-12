@@ -475,6 +475,7 @@ static Value lookup(const char *path);
 #include "pam.h"
 typedef struct { int id; PamAnim *a; char file[200], cb[100]; int cb_warned; } NAnim;
 static NAnim **g_pa; static int g_npa;
+static unsigned long g_pam_made, g_pam_dropped;     /* leak report: instances created (load, clone) and removed (delete, replaced id) */
 static void pa_log(const char *m) { eng_log("pam: %s", m); }
 static NAnim *pa_find(int id) {
     for (int i = 0; i < g_npa; i++) if (g_pa[i]->id == id) return g_pa[i];
@@ -484,6 +485,7 @@ static void pa_drop(NAnim *na) {       /* remove from the table and free the wra
     for (int i = 0; i < g_npa; i++) if (g_pa[i] == na) { g_pa[i] = g_pa[--g_npa]; break; }
     pam_anim_free(na->a);
     free(na);
+    g_pam_dropped++;
 }
 /* call a Lua function by dotted name with (id, [command, parameter]); safe to call from inside a native */
 static void pa_call(const char *path, int id, const char *cmd, const char *param, int *warned) {
@@ -520,6 +522,7 @@ static NAnim *pa_new(VM *Lx, int id, const char *cb) {
     na->id = id;
     snprintf(na->cb, sizeof na->cb, "%s", cb);
     g_pa[g_npa++] = na;
+    g_pam_made++;
     return na;
 }
 /* sexy.LoadPAMFile(file, callback string, id): .pam, or a .txt mod file (SetPamFile + Remap). Errors are Lua errors with the exe's wording. */

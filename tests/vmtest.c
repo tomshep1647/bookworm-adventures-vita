@@ -130,6 +130,12 @@ int main(int argc, char **argv) {
     for (int i = 0; i < nerr; i++) printf("  %3dx %s\n", errs[i].n, errs[i].msg);
     double t_run = now_s() - t_start;
     VMGCStats gs = vm_gc_stats(); size_t before = vm_gc_bytes();
+    if (churn > 0) {      /* the churn runs on frozen code: protos and their strings are skipped by marking and sweeping, and must survive every collection after */
+        L->top = L->stack + 1; L->depth = 0;
+        size_t fz = vm_gc_freeze(L);
+        printf("gc freeze: %lu KB of code frozen, heap %lu KB\n", (unsigned long)(fz / 1024), (unsigned long)(vm_gc_bytes() / 1024));
+        if (fz == 0) { printf("FAIL gc freeze: nothing frozen\n"); return 1; }
+    }
     int churn_errors = churn > 0 ? churn_test(L, churn) : 0;
     L->top = L->stack + 1; L->depth = 0;
     double t0 = now_s(); vm_gc_collect(L); double t_final = now_s() - t0;

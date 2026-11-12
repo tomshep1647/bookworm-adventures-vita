@@ -26,7 +26,7 @@ typedef struct Value {
 } Value;
 
 /* header shared by collectable objects (strings live in the intern table instead) */
-typedef struct GCHdr { struct GCHdr *gcnext; uint8_t gctype, marked; } GCHdr;
+typedef struct GCHdr { struct GCHdr *gcnext; uint8_t gctype, marked, frozen; } GCHdr;
 
 struct Str { Str *next; uint32_t hash; int len; uint8_t marked; char s[1]; };
 
@@ -135,6 +135,14 @@ typedef struct {
 /* optional: a host clock in seconds; when set, collections are timed (the VM itself has no clock dependency) */
 extern double (*vm_gc_clock)(void);
 VMGCStats vm_gc_stats(void);
+typedef struct { unsigned long tables, closures, strings; } VMObjCounts;   /* live now (since the last collection plus what was allocated after) */
+VMObjCounts vm_obj_counts(void);
+/* Freeze the loaded code: one collection, then every prototype that is alive (code, constants, line info, and their strings) moves to a permanent list
+ * that marking and sweeping skip. Prototypes are immutable and only point at strings and child prototypes, so nothing can hide from the collector.
+ * Call after the scripts are loaded. Returns the bytes frozen. The next collection's threshold is computed from the heap without them. */
+size_t vm_gc_freeze(VM *L);
+size_t vm_gc_frozen_bytes(void);
+int vm_gc_soft_due(size_t headroom);      /* 1 if the heap has grown by headroom bytes since the last collection (a host collects at a safe point then) */
 void vm_gc_track(long bytes);
 /* ---- profiler (off by default; needs vm_gc_clock for times). Self time per Lua function, attributed at call and return, natives included in their caller. ---- */
 extern int vm_prof_on;
