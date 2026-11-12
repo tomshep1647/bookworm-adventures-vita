@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static int g_pass, g_fail;
@@ -59,6 +60,41 @@ int main(int argc, char **argv) {
     struct stat st; stat(path, &st);
     CHECK(strstr(log_status(), "bytes)") && atoll(strstr(log_status(), "lines, ") + 7) == (long long)st.st_size,
           "status byte count matches the file (%lld): %s", (long long)st.st_size, log_status());
+
+    /* buffered mode: nothing on disk until a flush; one write per flush; flush time is logged; the size check still holds */
+    CHECK(log_start(path, "buffered run") == 0, "restart");
+    log_set_buffered(3600);
+    log_line("one"); log_line("two");
+    s = slurp(path);
+    CHECK(s && count_lines(s) == 1 && log_pending() == 2, "buffered lines are not on disk yet: %d lines, %d pending", count_lines(s), log_pending());
+    log_tick();
+    CHECK(log_pending() == 2, "tick before the interval does not flush");
+    log_flush("test");
+    s = slurp(path);
+    CHECK(s && count_lines(s) == 3 && strstr(s, "] two\n") && log_ok() && log_pending() == 1 && log_flush_count() == 1,
+          "flushed: %d lines, pending %d: '%s'", count_lines(s), log_pending(), s);
+    log_flush("again");
+    s = slurp(path);
+    CHECK(s && strstr(s, "log flush (test): 2 lines,") && count_lines(s) == 4 && log_ok(), "flush report is written by the next flush: '%s'", s);
+    log_set_buffered(0);                                  /* back to one write per line */
+    log_line("direct");
+    s = slurp(path);
+    CHECK(s && strstr(s, "] direct\n") && log_ok(), "unbuffered again");
+    CHECK(log_spent() > 0, "log_spent counts time in log calls");
+    log_set_buffered(0.0001);                              /* interval due: the tick flushes */
+    log_line("timed");
+    { struct timespec ts = {0, 5000000}; nanosleep(&ts, NULL); }
+    log_tick();
+    s = slurp(path);
+    CHECK(s && strstr(s, "] timed\n") && log_pending() <= 1, "timer flush");
+    /* more than the buffer holds: flushed by itself, nothing lost */
+    log_set_buffered(3600);
+    for (int i = 0; i < 400; i++) log_line("fill %d %s", i, "................................................................................................");
+    log_flush("end");
+    s = NULL;
+    { FILE *g = fopen(path, "rb"); int n = 0, c; while (g && (c = fgetc(g)) != EOF) n += c == '\n'; if (g) fclose(g);
+      CHECK(n >= 400 + 6 && log_ok(), "400 lines through a full buffer: %d lines in file, %s", n, log_status()); }
+    log_set_buffered(0);
 
     /* a log in a folder that does not exist: FAILED with the reason, nothing crashes */
     snprintf(bad, sizeof bad, "%s/no-such-dir/log.txt", argv[1]);

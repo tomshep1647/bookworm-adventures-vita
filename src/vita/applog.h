@@ -23,6 +23,17 @@ int log_printf(const char *fmt, ...)
     __attribute__((format(printf, 1, 2)))
 #endif
     ;
+/* Buffered mode (the battle): lines collect in a 32 KB RAM buffer and go out in one open/write/close when log_tick() sees
+ * interval_s seconds since the last flush, on log_flush(), or when the buffer fills. A crash loses at most the lines since
+ * the last flush, so flush at scene changes, on errors and at exit. Each flush logs "log flush (why): n lines, b bytes in x ms".
+ * interval_s <= 0 flushes and goes back to one write per line. */
+void log_set_buffered(double interval_s);
+void log_flush(const char *why);
+void log_tick(void);                 /* once per frame: flushes when the interval is due */
+double log_spent(void);              /* total seconds spent inside log_line/log_flush so far (to attribute slow frames) */
+unsigned long log_flush_count(void);
+double log_flush_worst(void);        /* longest flush, seconds */
+int log_pending(void);               /* lines not yet written */
 double log_now(void);              /* seconds since log_start (the log's clock) */
 int log_ok(void);                  /* 1 while every write so far landed with the expected file size */
 const char *log_status(void);      /* one line for the screen, e.g. "log ux0:data/bookworm/log.txt OK (12 lines, 845 bytes)" */

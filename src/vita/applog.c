@@ -84,6 +84,44 @@ static void emit(const char *line, size_t len, int trunc) {
     }
 }
 
+/* buffered mode (log_set_buffered): lines collect in RAM and go out in one write; see applog.h */
+#define BUFCAP 32768
+static char g_buf[BUFCAP];
+static size_t g_blen;
+static int g_blines, g_buffered;
+static double g_interval, g_last_flush, g_spent;      /* g_spent: total seconds inside log calls */
+static unsigned long g_nflush;
+static double g_flush_sum, g_flush_worst;
+static int g_in_flush;
+
+static void flush_now(const char *why) {
+    if (g_blen == 0 || g_in_flush) return;
+    g_in_flush = 1;
+    double t0 = now_s();
+    size_t len = g_blen; int lines = g_blines;
+    g_blen = 0; g_blines = 0;
+    char e[160];
+    if (raw_write(g_path, g_buf, len, 0, e, sizeof e) != 0) { fail(e); g_in_flush = 0; return; }
+    g_bytes += (long long)len;
+    g_lines += lines;
+    long long sz = file_size(g_path, e, sizeof e);
+    if (sz < 0) fail(e);
+    else if (sz != g_bytes) {
+        char m[160];
+        snprintf(m, sizeof m, "file is %lld bytes after writing %lld", sz, g_bytes);
+        fail(m);
+        g_bytes = sz;
+    }
+    double dt = now_s() - t0;
+    g_nflush++; g_flush_sum += dt; if (dt > g_flush_worst) g_flush_worst = dt;
+    g_last_flush = now_s();
+    g_in_flush = 0;
+    /* the report goes into the buffer, so it is written with the next flush */
+    char rep[160];
+    int n = snprintf(rep, sizeof rep, "[%8.3f] log flush (%s): %d lines, %lu bytes in %.2f ms\n", g_last_flush - g_t0, why, lines, (unsigned long)len, dt * 1000);
+    if (n > 0 && g_blen + (size_t)n < BUFCAP) { memcpy(g_buf + g_blen, rep, (size_t)n); g_blen += (size_t)n; g_blines++; }
+}
+
 static void vline(const char *fmt, va_list ap, int trunc) {
     char buf[1024];
     int n = snprintf(buf, sizeof buf, "[%8.3f] ", now_s() - g_t0);
@@ -94,6 +132,13 @@ static void vline(const char *fmt, va_list ap, int trunc) {
     if (len > sizeof buf - 2) len = sizeof buf - 2;   /* long lines are cut, never dropped */
     buf[len++] = '\n';
     buf[len] = 0;
+    if (g_buffered && !trunc) {
+        if (g_blen + len >= BUFCAP) flush_now("buffer full");
+        if (g_blen + len < BUFCAP) { memcpy(g_buf + g_blen, buf, len); g_blen += len; g_blines++; }
+        /* errors go to the card at once: a crash right after them must not lose them */
+        if (strstr(buf, "FAIL") || strstr(buf, "failed") || strstr(buf, "error")) flush_now("error line");
+        return;
+    }
     emit(buf, len, trunc);
 }
 
@@ -112,12 +157,14 @@ int log_start(const char *path, const char *first_line) {
     g_bytes = 0;
     g_err[0] = 0;
     g_plen = 0;
+    g_buffered = 0; g_blen = 0; g_blines = 0; g_spent = 0; g_nflush = 0; g_flush_sum = g_flush_worst = 0; g_last_flush = g_t0;
     wline(1, "%s", first_line);
     return g_failed ? -1 : 0;
 }
 
 void log_line(const char *fmt, ...) {
     if (!g_started) return;
+    double ts = now_s();
     va_list ap;
     va_start(ap, fmt);
     vline(fmt, ap, 0);
@@ -129,7 +176,26 @@ void log_line(const char *fmt, ...) {
         wline(0, "(log: %d earlier write(s) failed, first error: %s)", lost, g_err);
         g_noted = g_failed;
     }
+    g_spent += now_s() - ts;
 }
+
+void log_set_buffered(double interval_s) {
+    if (!g_started) return;
+    if (interval_s <= 0) { log_flush("unbuffered"); g_buffered = 0; return; }
+    g_buffered = 1; g_interval = interval_s; g_last_flush = now_s();
+}
+void log_flush(const char *why) {
+    if (!g_started) return;
+    double ts = now_s();
+    flush_now(why ? why : "requested");
+    g_spent += now_s() - ts;
+}
+void log_tick(void) {
+    if (g_buffered && now_s() - g_last_flush >= g_interval) log_flush("timer");
+}
+double log_spent(void) { return g_spent; }
+unsigned long log_flush_count(void) { return g_nflush; }
+double log_flush_worst(void) { return g_flush_worst; }
 
 int log_printf(const char *fmt, ...) {
     char buf[1024];
@@ -153,6 +219,7 @@ int log_printf(const char *fmt, ...) {
 
 double log_now(void) { return now_s() - g_t0; }
 int log_ok(void) { return g_started && g_failed == 0 && g_lines > 0; }
+int log_pending(void) { return g_blines; }
 const char *log_first_error(void) { return g_err; }
 
 const char *log_status(void) {

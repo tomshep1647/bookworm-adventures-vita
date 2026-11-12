@@ -115,6 +115,36 @@ static void log_tex(const char *when, const GfxPainter *gp) {
              s.uploads, s.upload_ms, s.hits, s.evictions, s.over_budget);
 }
 
+/* ---- battle frame accounting: one frame = top of loop to top of loop. Components: update (Lua, net of log writes made inside it), draw, present,
+ * log (time inside log_line/log_flush during the frame), other (event polling and everything else, e.g. the window's stat lines). ---- */
+typedef struct { int valid; double ft, a, b, c, end, lg0, lgup; } BFrame;
+typedef struct { double total, up, dr, pr, lg, other; const char *cause; } BComp;
+typedef struct { int n, worst_no, slow, slow_log; double sum_up, worst_up, sum_dr, worst_dr, sum_pr, worst_pr, sum_fr, lg_win0; unsigned long fl0; BComp worst; } BWin;
+static void bw_reset(BWin *w) { memset(w, 0, sizeof *w); w->lg_win0 = log_spent(); w->fl0 = log_flush_count(); }
+static void bframe_close(BWin *w, const BFrame *f, double now0, int frameno) {
+    BComp c;
+    double lg = log_spent() - f->lg0;
+    c.total = now0 - f->ft;
+    double up = f->b - f->a, dr = f->c - f->b, pr = f->end - f->c;
+    double lg_out = lg - f->lgup;
+    c.up = up - f->lgup; if (c.up < 0) c.up = 0;
+    c.dr = dr; c.pr = pr; c.lg = lg;
+    c.other = c.total - c.up - dr - pr - lg; if (c.other < 0) c.other = 0;
+    (void)lg_out;
+    c.cause = "update"; double m = c.up;
+    if (c.dr > m) { m = c.dr; c.cause = "draw"; }
+    if (c.pr > m) { m = c.pr; c.cause = "present"; }
+    if (c.lg > m) { m = c.lg; c.cause = "log"; }
+    if (c.other > m) { m = c.other; c.cause = "other"; }
+    w->n++;
+    w->sum_up += up; w->sum_dr += dr; w->sum_pr += pr; w->sum_fr += c.total;
+    if (up > w->worst_up) w->worst_up = up;
+    if (dr > w->worst_dr) w->worst_dr = dr;
+    if (pr > w->worst_pr) w->worst_pr = pr;
+    if (c.total > 0.025) { w->slow++; if (c.cause[0] == 'l') w->slow_log++; }
+    if (c.total > w->worst.total) { w->worst = c; w->worst_no = frameno; }
+}
+
 int menuapp_run(const MenuAppCfg *cfg) {
     g_cfg = cfg;
     g_quit = 0;
@@ -157,8 +187,47 @@ int menuapp_run(const MenuAppCfg *cfg) {
     double frame_start = cfg->now(), last_anim = frame_start;
     log_line("menu loop: start");
     int in_battle = 0, bframes = 0, bwin = 0, bstat_lines = 0;
-    double bsum_up = 0, bworst_up = 0, bsum_dr = 0, bworst_dr = 0, bsum_fr = 0, bworst_fr = 0, bwin_start_t = 0;
+    double bwin_start_t = 0;
+    BFrame pf; memset(&pf, 0, sizeof pf);
+    BWin bw; memset(&bw, 0, sizeof bw);
     while (!g_quit && (cfg->max_frames == 0 || frames < cfg->max_frames)) {
+        double lg_top = log_spent();
+        if (in_battle && pf.valid) {      /* close the previous frame: top of loop to top of loop, so the tail (stat lines, log flush) is counted */
+            double now0 = cfg->now();
+            bframe_close(&bw, &pf, now0, bframes);
+            if (bw.n == 60 || bframes == 1) {
+                if (bstat_lines++ < MAX_STAT_LINES) {
+                    EngBattleStats bs = eng_battle_stats(1);
+                    VMStats vs = vm_stats();
+                    VMGCStats gs = vm_gc_stats();
+                    log_line("battle frames %d..%d: Lua update avg %.2f worst %.2f ms, draw (Lua + painter) avg %.2f worst %.2f ms, present avg %.2f worst %.2f ms, frame (top to top) avg %.2f worst %.2f ms%s",
+                             bframes - bw.n + 1, bframes, bw.sum_up * 1000 / bw.n, bw.worst_up * 1000, bw.sum_dr * 1000 / bw.n, bw.worst_dr * 1000,
+                             bw.sum_pr * 1000 / bw.n, bw.worst_pr * 1000, bw.sum_fr * 1000 / bw.n, bw.worst.total * 1000, bframes == 1 ? "  [first frame]" : "");
+                    log_line("worst frame #%d %.1f ms = update %.1f + draw %.1f + present %.1f + log %.1f + other %.1f; cause: %s; %d frames over 25 ms (%d caused by log); log in window: %.1f ms in %lu flushes (worst %.1f ms), %d lines pending",
+                             bw.worst_no, bw.worst.total * 1000, bw.worst.up * 1000, bw.worst.dr * 1000, bw.worst.pr * 1000, bw.worst.lg * 1000, bw.worst.other * 1000,
+                             bw.worst.cause, bw.slow, bw.slow_log, (log_spent() - bw.lg_win0) * 1000, log_flush_count() - bw.fl0, log_flush_worst() * 1000, log_pending());
+                    log_line("battle ticks: %.2f per frame (cap 3), %lu dropped, cost per tick avg %.2f ms worst %.2f ms; icase fallback %lu calls %lu map builds; gc %lu automatic, longest %.1f ms, total %.0f ms, heap %lu KB",
+                             bs.frames ? (double)bs.ticks / (double)bs.frames : 0, bs.dropped, bs.ticks ? bs.tick_s * 1000 / (double)bs.ticks : 0, bs.tick_worst_s * 1000,
+                             vs.icase_calls, vs.icase_map_builds, gs.automatic, gs.longest * 1000, gs.seconds * 1000, (unsigned long)(vm_gc_bytes() / 1024));
+                }
+                if (bstat_lines == 3) {      /* one profile window: frames ~120..180, then off */
+                    vm_prof_reset(); vm_stats_reset(); vm_prof_on = 1;
+                } else if (bstat_lines == 4 && vm_prof_on) {
+                    vm_prof_on = 0;
+                    VMProfRow rows[10];
+                    int pn = vm_prof_top(rows, 10);
+                    VMStats vs2 = vm_stats();
+                    log_line("lua profile (60 frames, self time incl. natives called, with the profiler's own overhead): %lu native calls, %.0f ms in natives", vs2.native_calls, vs2.native_s * 1000);
+                    for (int pi = 0; pi < pn; pi++) log_line("  #%d %.60s:%d self %.1f ms, %llu insn, %lu calls", pi + 1, rows[pi].src, rows[pi].line, rows[pi].self_s * 1000, rows[pi].insn, rows[pi].calls);
+                    vm_prof_reset();
+                }
+                if (bstat_lines == 2 || bstat_lines == 6) { log_gc_mem(bstat_lines == 2 ? "battle after 60 frames" : "battle after 300 frames"); log_tex("battle", &gp); }
+                bwin = 0;
+                bw_reset(&bw);
+            }
+            pf.valid = 0;
+            frame_start = now0;
+        }
         cfg->poll();
         GfxEvent ev;
         if (in_battle) {
@@ -190,14 +259,19 @@ int menuapp_run(const MenuAppCfg *cfg) {
                 vm_stats_reset();
             }
             in_battle = 1;
+            log_flush("battle start");
+            log_set_buffered(5.0);
+            bw_reset(&bw);
             frame_start = cfg->now(); last_anim = frame_start; bwin_start_t = frame_start;
             continue;
         }
         if (in_battle) {
             double a = cfg->now();
+            double lg_a = log_spent();
             eng_battle_update(a - last_anim);
             last_anim = a;
             double b = cfg->now();
+            double lg_b = log_spent();
             gfx_painter_frame(&gp);
             gfx_clear(0, 0, 0);
             eng_battle_draw(&gp.base);
@@ -207,38 +281,9 @@ int menuapp_run(const MenuAppCfg *cfg) {
             gfx_draw_screen(hint, 4, 544 - 20);
             gfx_present();
             double end = cfg->now();
+            log_tick();                  /* flushes the buffered log when 5 s are due; counted in this frame's tail */
+            pf.valid = 1; pf.ft = frame_start; pf.a = a; pf.b = b; pf.c = c; pf.end = end; pf.lg0 = lg_top; pf.lgup = lg_b - lg_a;
             bframes++; bwin++;
-            bsum_up += b - a; bsum_dr += c - b; bsum_fr += end - frame_start;
-            if (b - a > bworst_up) bworst_up = b - a;
-            if (c - b > bworst_dr) bworst_dr = c - b;
-            if (end - frame_start > bworst_fr) bworst_fr = end - frame_start;
-            if (bwin == 60 || bframes == 1) {      /* the window counters below restart; the first window has one frame */
-                if (bstat_lines++ < MAX_STAT_LINES) {
-                    EngBattleStats bs = eng_battle_stats(1);
-                    VMStats vs = vm_stats();
-                    VMGCStats gs = vm_gc_stats();
-                    log_line("battle frames %d..%d: Lua update avg %.2f worst %.2f ms, draw (Lua + painter) avg %.2f worst %.2f ms, frame incl. vblank avg %.2f worst %.2f ms%s",
-                             bframes - bwin + 1, bframes, bsum_up * 1000 / bwin, bworst_up * 1000, bsum_dr * 1000 / bwin, bworst_dr * 1000,
-                             bsum_fr * 1000 / bwin, bworst_fr * 1000, bframes == 1 ? "  [first frame]" : "");
-                    log_line("battle ticks: %.2f per frame (cap 3), %lu dropped, cost per tick avg %.2f ms worst %.2f ms; icase fallback %lu calls %lu map builds; gc %lu automatic, longest %.1f ms, total %.0f ms, heap %lu KB",
-                             bs.frames ? (double)bs.ticks / (double)bs.frames : 0, bs.dropped, bs.ticks ? bs.tick_s * 1000 / (double)bs.ticks : 0, bs.tick_worst_s * 1000,
-                             vs.icase_calls, vs.icase_map_builds, gs.automatic, gs.longest * 1000, gs.seconds * 1000, (unsigned long)(vm_gc_bytes() / 1024));
-                }
-                if (bstat_lines == 3) {      /* one profile window: frames ~120..180, then off */
-                    vm_prof_reset(); vm_stats_reset(); vm_prof_on = 1;
-                } else if (bstat_lines == 4 && vm_prof_on) {
-                    vm_prof_on = 0;
-                    VMProfRow rows[10];
-                    int pn = vm_prof_top(rows, 10);
-                    VMStats vs2 = vm_stats();
-                    log_line("lua profile (60 frames, self time incl. natives called, with the profiler's own overhead): %lu native calls, %.0f ms in natives", vs2.native_calls, vs2.native_s * 1000);
-                    for (int pi = 0; pi < pn; pi++) log_line("  #%d %.60s:%d self %.1f ms, %llu insn, %lu calls", pi + 1, rows[pi].src, rows[pi].line, rows[pi].self_s * 1000, rows[pi].insn, rows[pi].calls);
-                    vm_prof_reset();
-                }
-                if (bstat_lines == 2 || bstat_lines == 6) { log_gc_mem(bstat_lines == 2 ? "battle after 60 frames" : "battle after 300 frames"); log_tex("battle", &gp); }
-                bwin = 0; bsum_up = bsum_dr = bsum_fr = bworst_up = bworst_dr = bworst_fr = 0;
-            }
-            frame_start = end;
             continue;
         }
 
@@ -278,6 +323,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
         frame_start = end;
     }
     log_line("loop: end after %d menu frames and %d battle frames", frames, bframes);
+    log_set_buffered(0);          /* flushes the rest */
     (void)bwin_start_t;
     log_gc_mem("at exit");
     log_tex("at exit", &gp);
