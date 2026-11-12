@@ -96,3 +96,15 @@ if [ -f input/main.pak ]; then
     fi
     grep -E '^files=' build/vmtest-pak.out
 fi
+
+if [ -f input/main.pak ]; then
+    echo "battle check (PC engine: Adventure click -> first battle, 3 s of game time, one frame):"
+    ./build/battle --secs 3 --png build/battle.png \
+        --eval "return gBattleEngine.mEnemyPtr.mName" --eval "return gBattleEngine.mPlayerPtr.mHealth" --eval "return gBattleEngine.mEnemyPtr.mHealth" \
+        --eval "return table.getn(gTileTable)" --eval "return gTileTable[gBoard:GridGetTile(0, 0)].mLetter" > build/battle.out 2>&1 || { tail -8 build/battle.out; exit 1; }
+    if grep -q '^FAIL' build/battle.out; then echo "FAIL: script errors during the battle"; grep '^FAIL' build/battle.out | head -5; exit 1; fi
+    for want in "mName => Trojan Spearman" "mPlayerPtr.mHealth => 3" "mEnemyPtr.mHealth => 1" "table.getn(gTileTable) => 16" "mLetter => D"; do
+        grep -q "$want" build/battle.out || { echo "FAIL: battle check: expected '$want'"; grep '^eval' build/battle.out; exit 1; }
+    done
+    grep -E '^(battle start|wrote)' build/battle.out
+fi

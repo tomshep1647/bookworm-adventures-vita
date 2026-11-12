@@ -16,6 +16,7 @@ typedef struct {
 } MenuAppCfg;
 
 /* returns 0 after a normal exit (quit), -1 if start-up failed */
+extern int menuapp_battle_enabled;   /* default 1: Adventure starts the first battle */
 int menuapp_run(const MenuAppCfg *cfg);
 
 /* touch debug mode (Select on the Vita): crosshair at the mapped finger, every item's hit boxes, and a log line per touch event with the raw finger

@@ -178,9 +178,7 @@ static void board_draw_tiles(Value g) {
         for (int c = 0; c < GRID_N; c++) { args[k++] = g_grid[r * GRID_N + c]; args[k++] = vnum(GRID_X + c * 50); args[k++] = vnum(GRID_Y + r * 50); }
     call_global_m("gTileEngine", "Draw", args, k, NULL);
 }
-static int a_instant(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; eng_log("app: transition/dialog call finishes at once (stub)"); return 0; }
 static int a_false(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(0)); }
-static int a_closecutscene(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return 0; }
 static int a_true(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(1)); }
 
 int eng_battle_start(void) {
@@ -452,7 +450,7 @@ int eng_eval(const char *code, char *out, int outsz) {
     if (call_fn("loadstring", lookup("loadstring"), &src, 1, &fn) < 0 || (fn.t != T_LFUNC && fn.t != T_CFUNC)) { snprintf(out, (size_t)outsz, "(compile error)"); return -1; }
     int r = call_fn("eval", fn, NULL, 0, &res);
     if (r < 0) { snprintf(out, (size_t)outsz, "(error: %s)", L->errmsg); return -1; }
-    if (r > 0) vm_tostr(L, res, out, (size_t)outsz);
+    if (r > 0) { char tmp[400]; const char *t = vm_tostr(L, res, tmp, sizeof tmp); snprintf(out, (size_t)outsz, "%s", t); }   /* vm_tostr returns the string itself for strings, the buffer for numbers */
     return 0;
 }
 
@@ -557,7 +555,7 @@ static void dump_group(const char *label, const char *dir, int instantiate, int 
     int n = list_scripts(dir, names, 400);
     j_put("\"", 1); j_put(label, strlen(label)); j_put("\":{", 3);
     for (int i = 0; i < n; i++) {
-        char path[200]; snprintf(path, sizeof path, "scripts/%s/%s.lua", dir, names[i]);
+        char path[300]; snprintf(path, sizeof path, "scripts/%.150s/%.96s.lua", dir, names[i]);
         if (i) j_put(",", 1);
         j_str(names[i]); j_put(":{\"file\":", 9); j_str(path);
         Value f = vstr(vm_cstr(path));

@@ -194,6 +194,7 @@ int main(int argc, char **argv) {
     gfxsw_set_output(g_px, SW, SH, SW);
     MenuAppCfg cfg = {data, "test-build-id-0123456789", now_s, memtext, poll, "build/overlay", 0};
     /* menuapp mounts the data itself; the overlay is the PC one unless the data folder has its own */
+    menuapp_battle_enabled = 0;     /* this test is about the menu input */
     int rc = menuapp_run(&cfg);
     check(rc == 0, "menuapp_run returned 0");
     check(g_frame == 330, "quit came from the Start event at frame 330");

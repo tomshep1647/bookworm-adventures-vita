@@ -20,7 +20,7 @@
 #define W 800
 #define H 600
 
-static int g_quit;
+static int g_quit, g_want_battle;
 
 static void activate(MainMenu *m, int b) {
     (void)m;
@@ -28,7 +28,7 @@ static void activate(MainMenu *m, int b) {
     printf("clicked %s", mm_name(b));
     switch (b) {
     case MM_QUIT: printf(" -> closing (the original's \"really quit?\" dialog is not built yet)\n"); g_quit = 1; break;
-    case MM_ADVENTURE: printf(" -> not built yet: the book map (gBookManager) comes next\n"); break;
+    case MM_ADVENTURE: printf(" -> the first battle (map and loading screen skipped)\n"); g_want_battle = 1; break;
     default: printf(" -> not built yet\n"); break;
     }
     fflush(stdout);
@@ -209,12 +209,32 @@ int main(int argc, char **argv) {
         gfx_painter_init(&gp, NULL);
         gfx_painter_scene(&gp, "mainmenu", 24ul * 1024 * 1024);
         unsigned last_ms = SDL_GetTicks();
+        int in_battle = 0;
         while (!g_quit) {
             unsigned now_ms = SDL_GetTicks();
+            if (in_battle) {          /* M0-M2: the battle is only drawn; Esc quits */
+                eng_battle_update((now_ms - last_ms) / 1000.0);
+                last_ms = now_ms;
+                GfxEvent bev;
+                while (gfx_poll(&bev) != GFX_EV_NONE) if (bev.type == GFX_EV_QUIT || (bev.type == GFX_EV_KEY && bev.key == GFX_KEY_ESCAPE)) g_quit = 1;
+                gfx_painter_frame(&gp);
+                gfx_clear(0, 0, 0);
+                eng_battle_draw(&gp.base);
+                gfx_present();
+                continue;
+            }
             mm_update(&m, (now_ms - last_ms) / 1000.0);
             last_ms = now_ms;
             GfxEvent ev;
             while (gfx_poll(&ev) != GFX_EV_NONE) activate(&m, handle(&m, &ev));
+            if (g_want_battle) {
+                g_want_battle = 0;
+                gfx_painter_scene(&gp, "battle", 64ul * 1024 * 1024);
+                eng_set_painter(&gp.base);
+                if (eng_battle_start() != 0) { fprintf(stderr, "battle start failed\n"); g_quit = 1; continue; }
+                in_battle = 1; last_ms = SDL_GetTicks();
+                continue;
+            }
             gfx_painter_frame(&gp);
             gfx_clear(0, 0, 0);
             mm_paint(&m, &gp.base);

@@ -24,10 +24,13 @@ static const MenuAppCfg *g_cfg;
 static void eng_to_log(const char *line) { log_line("engine: %s", line); }
 static double clock_now(void) { return g_cfg->now(); }
 
+int menuapp_battle_enabled = 1;   /* tests/vitamenu.c turns it off: it taps Adventure twice to check input, not to play */
+static int g_want_battle;     /* Adventure was activated: the next frame starts the first battle (map and loading screen skipped) */
 static void activate(int b) {
     if (b < 0) return;
-    log_line("activated %s%s", mm_name(b), b == MM_QUIT ? " -> quit" : " -> not built yet");
+    log_line("activated %s%s", mm_name(b), b == MM_QUIT ? " -> quit" : b == MM_ADVENTURE && menuapp_battle_enabled ? " -> the first battle (map and loading screen skipped)" : " -> not built yet");
     if (b == MM_QUIT) g_quit = 1;   /* TODO(verify): the original asked "really quit?" first (MM_REALLY_QUIT_*, not built) */
+    if (b == MM_ADVENTURE && menuapp_battle_enabled) g_want_battle = 1;
 }
 
 static int g_debug, g_have_touch, g_tx, g_ty;
@@ -153,11 +156,58 @@ int menuapp_run(const MenuAppCfg *cfg) {
     int worst_work_at = 0, frames = 0, win_frames = 0, stat_lines = 0, win_start = 1;
     double frame_start = cfg->now(), last_anim = frame_start;
     log_line("menu loop: start");
+    int in_battle = 0, bframes = 0, bwin = 0, bstat_lines = 0;
+    double bsum_up = 0, bworst_up = 0, bsum_dr = 0, bworst_dr = 0, bsum_fr = 0, bworst_fr = 0, bwin_start_t = 0;
     while (!g_quit && (cfg->max_frames == 0 || frames < cfg->max_frames)) {
         cfg->poll();
         GfxEvent ev;
-        while (gfx_poll(&ev) != GFX_EV_NONE) activate(handle(&m, &ev));
+        if (in_battle) { while (gfx_poll(&ev) != GFX_EV_NONE) if (ev.type == GFX_EV_QUIT) g_quit = 1; }   /* M0-M2: no battle input yet; Start quits */
+        else while (gfx_poll(&ev) != GFX_EV_NONE) activate(handle(&m, &ev));
         if (g_quit) break;
+        if (g_want_battle && !in_battle) {
+            g_want_battle = 0;
+            double bs = cfg->now();
+            log_line("battle: starting (menu textures are dropped, scene 'battle')");
+            gfx_painter_scene(&gp, "battle", TEX_BUDGET);        /* TODO: base the budget on the texprobe measurement (docs/vita.md) */
+            eng_set_painter(&gp.base);
+            int rc = eng_battle_start();
+            log_line("battle: start %s in %.2f s, %d missing native(s)", rc == 0 ? "ok" : "FAILED", cfg->now() - bs, eng_missing_count());
+            log_gc_mem("after battle start");
+            if (rc != 0) { g_quit = 1; break; }
+            in_battle = 1;
+            frame_start = cfg->now(); last_anim = frame_start; bwin_start_t = frame_start;
+            continue;
+        }
+        if (in_battle) {
+            double a = cfg->now();
+            eng_battle_update(a - last_anim);
+            last_anim = a;
+            double b = cfg->now();
+            gfx_painter_frame(&gp);
+            gfx_clear(0, 0, 0);
+            eng_battle_draw(&gp.base);
+            double c = cfg->now();
+            gfx_end_canvas();
+            gfx_draw_screen(lab, 4, 4);
+            gfx_draw_screen(hint, 4, 544 - 20);
+            gfx_present();
+            double end = cfg->now();
+            bframes++; bwin++;
+            bsum_up += b - a; bsum_dr += c - b; bsum_fr += end - frame_start;
+            if (b - a > bworst_up) bworst_up = b - a;
+            if (c - b > bworst_dr) bworst_dr = c - b;
+            if (end - frame_start > bworst_fr) bworst_fr = end - frame_start;
+            if (bwin == 60 || bframes == 1) {
+                if (bstat_lines++ < MAX_STAT_LINES)
+                    log_line("battle frames %d..%d: Lua update avg %.2f worst %.2f ms, draw (Lua + painter) avg %.2f worst %.2f ms, frame incl. vblank avg %.2f worst %.2f ms%s",
+                             bframes - bwin + 1, bframes, bsum_up * 1000 / bwin, bworst_up * 1000, bsum_dr * 1000 / bwin, bworst_dr * 1000,
+                             bsum_fr * 1000 / bwin, bworst_fr * 1000, bframes == 1 ? "  [first frame: image uploads]" : "");
+                if (bstat_lines == 2 || bstat_lines == 6) { log_gc_mem(bstat_lines == 2 ? "battle after 60 frames" : "battle after 300 frames"); log_tex("battle", &gp); }
+                bwin = 0; bsum_up = bsum_dr = bsum_fr = bworst_up = bworst_dr = bworst_fr = 0;
+            }
+            frame_start = end;
+            continue;
+        }
 
         double a = cfg->now();
         mm_update(&m, a - last_anim);
@@ -194,7 +244,8 @@ int menuapp_run(const MenuAppCfg *cfg) {
         }
         frame_start = end;
     }
-    log_line("menu loop: end after %d frames", frames);
+    log_line("loop: end after %d menu frames and %d battle frames", frames, bframes);
+    (void)bwin_start_t;
     log_gc_mem("at exit");
     log_tex("at exit", &gp);
     gfx_painter_free(&gp);
