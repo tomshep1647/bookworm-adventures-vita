@@ -41,6 +41,7 @@ struct Proto {
     int nproto; Proto **p;
     int ncode; uint32_t *code;
     int nline; int *line;
+    double prof_time; unsigned long long prof_insn; unsigned long prof_calls;   /* vm_prof_on: self time, instructions, calls */
 };
 
 struct UpVal { GCHdr gc; Value *v; Value closed; UpVal *next; };
@@ -120,6 +121,9 @@ unsigned char *vm_readfile(const char *rel, size_t *len);
  * or in vm_gc_collect, never inside a C function's own work. */
 void vm_gc_collect(VM *L);
 size_t vm_gc_bytes(void);
+/* after each collection the next one is due at max(pause% of the live heap, live + headroom). Default headroom 0 (the PC tests keep their numbers); the battle sets 24 MB. */
+extern size_t vm_gc_headroom;
+void vm_gc_set_headroom(size_t bytes);
 int vm_gc_setparam(int stepmul, int value);
 /* collections: all (automatic + vm_gc_collect/collectgarbage); automatic: triggered by the growth threshold;
  * peak: highest heap size seen (bytes, as accounted by the VM); threshold: heap size of the next automatic one */
@@ -131,6 +135,15 @@ typedef struct {
 /* optional: a host clock in seconds; when set, collections are timed (the VM itself has no clock dependency) */
 extern double (*vm_gc_clock)(void);
 VMGCStats vm_gc_stats(void);
-void vm_gc_track(long bytes);   /* internal: account for memory owned by a collectable object (lcompile.c) */
+void vm_gc_track(long bytes);
+/* ---- profiler (off by default; needs vm_gc_clock for times). Self time per Lua function, attributed at call and return, natives included in their caller. ---- */
+extern int vm_prof_on;
+typedef struct { const char *src; int line; double self_s; unsigned long long insn; unsigned long calls; } VMProfRow;
+int vm_prof_top(VMProfRow *out, int max);          /* the max functions with the most self time, descending; returns the count */
+void vm_prof_reset(void);
+/* counters for the case-insensitive name fallback and the natives (always on; plain increments) */
+typedef struct { unsigned long icase_calls, icase_scan_nodes, icase_map_builds, icase_found, native_calls; double native_s; } VMStats;
+VMStats vm_stats(void);
+void vm_stats_reset(void);   /* internal: account for memory owned by a collectable object (lcompile.c) */
 
 #endif

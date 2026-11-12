@@ -154,9 +154,12 @@ void vm_gc_collect(VM *L) {
     G.ncollect++;
     G.live_last = G.total; G.freed_last = before > G.total ? before - G.total : 0;
     size_t next = G.total / 100 * (size_t)G.pause;
+    if (next < G.total + vm_gc_headroom) next = G.total + vm_gc_headroom;    /* threshold = max(pause% of live, live + headroom) */
     G.threshold = next > GC_MIN_THRESHOLD ? next : GC_MIN_THRESHOLD;
     if (vm_gc_clock) { double dt = vm_gc_clock() - t0; G.seconds += dt; if (dt > G.longest) G.longest = dt; }
 }
+size_t vm_gc_headroom;
+void vm_gc_set_headroom(size_t bytes) { vm_gc_headroom = bytes; if (G.threshold < G.total + bytes) G.threshold = G.total + bytes; }
 size_t vm_gc_bytes(void) { return G.total; }
 int vm_gc_setparam(int stepmul, int value) {
     int *prm = stepmul ? &G.stepmul : &G.pause, old = *prm;
@@ -306,7 +309,7 @@ static void agrow(Table *t, int need) {
 }
 void table_set(VM *L, Table *t, Value k, Value v) {
     if (k.t == T_NIL) vm_error(L, "table index is nil");
-    if (t->icase && k.t == T_STR) t->icase_dirty = 1;       /* key set may have changed: rebuild the lowercase index */
+    if (t->icase && k.t == T_STR && table_get(t, k).t == T_NIL) t->icase_dirty = 1;   /* a NEW key: rebuild the lowercase index before its next use (updates of existing keys, like gUpdateCnt every tick, change nothing) */
     if (k.t == T_NUM && k.v.n != k.v.n) vm_error(L, "table index is NaN");
     int i = intkey(k);
     if (i >= 0) {
@@ -519,11 +522,16 @@ static int spell_collides(const Str *k) {
     Spell *e = spell_find(low);
     return e && e->collide;
 }
+static VMStats g_stats;
+VMStats vm_stats(void) { return g_stats; }
+void vm_stats_reset(void) { memset(&g_stats, 0, sizeof g_stats); }
 static Value icase_get(VM *L, Table *t, Str *key) {
+    g_stats.icase_calls++;
     if (t->cap <= 256) {      /* object-sized table (setprot(obj) objects): a scan is cheaper than keeping a lowercase index */
+        g_stats.icase_scan_nodes += (unsigned long)t->cap;
         for (int i = 0; i < t->cap; i++) {
             Node *n = &t->node[i];
-            if (n->k.t == T_STR && n->k.v.s->len == key->len && n->v.t != T_NIL && strcasecmp(n->k.v.s->s, key->s) == 0) return n->v;
+            if (n->k.t == T_STR && n->k.v.s->len == key->len && n->v.t != T_NIL && strcasecmp(n->k.v.s->s, key->s) == 0) { g_stats.icase_found++; return n->v; }
         }
         return NILV;
     }
@@ -532,6 +540,7 @@ static Value icase_get(VM *L, Table *t, Str *key) {
     Value mv = table_get(maps.v.h, vtab(t));
     Table *map;
     if (mv.t != T_TABLE || t->icase_dirty) {
+        g_stats.icase_map_builds++;
         map = vm_newtable();
         table_set(L, maps.v.h, vtab(t), vtab(map));
         Value k = NILV, ok, ov;
@@ -557,7 +566,7 @@ static Value vm_index(VM *L, Value obj, Value key) {
         if (obj.t == T_TABLE) {
             Value v = table_get(obj.v.h, key);
             if (v.t != T_NIL) return v;
-            if (key.t == T_STR && (obj.v.h->icase || spell_collides(key.v.s))) { v = icase_get(L, obj.v.h, key.v.s); if (v.t != T_NIL) return v; }
+            if (key.t == T_STR && ((obj.v.h->icase && obj.v.h != L->globals) || spell_collides(key.v.s))) { v = icase_get(L, obj.v.h, key.v.s); if (v.t != T_NIL) return v; }
             h = gettm(obj.v.h->meta, "__index");
             if (h.t == T_NIL) return NILV;
         } else if (obj.t == T_STR) {
@@ -617,7 +626,24 @@ static int rawequal(Value a, Value b) { return keyeq(a, b); }
 static int isfalse(Value v) { return v.t == T_NIL || (v.t == T_BOOL && !v.v.b); }
 
 /* ------------------------------------------------------------------ call */
-static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs);
+static int luaV_exec_inner(VM *L, Closure *cl, Value *base, int nargs);
+int vm_prof_on;
+static Proto *prof_cur; static double prof_last_t; static unsigned long long prof_last_i;
+static void prof_flush(VM *L) {
+    double t = vm_gc_clock ? vm_gc_clock() : 0;
+    if (prof_cur) { prof_cur->prof_time += t - prof_last_t; prof_cur->prof_insn += L->insn_count - prof_last_i; }
+    prof_last_t = t; prof_last_i = L->insn_count;
+}
+static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
+    if (!vm_prof_on) return luaV_exec_inner(L, cl, base, nargs);
+    Proto *caller = prof_cur;
+    prof_flush(L);
+    prof_cur = cl->p; cl->p->prof_calls++;
+    int r = luaV_exec_inner(L, cl, base, nargs);
+    prof_flush(L);
+    prof_cur = caller;
+    return r;
+}
 
 int vm_call(VM *L, Value *f, int nargs) {
     touch(L, f + 2 + nargs);
@@ -629,7 +655,10 @@ int vm_call(VM *L, Value *f, int nargs) {
     if (f->t == T_LFUNC) return luaV_exec(L, f->v.c, f + 1, nargs);
     if (f->t == T_CFUNC) {
         L->top = f + 1 + nargs;
+        double nt0 = vm_prof_on && vm_gc_clock ? vm_gc_clock() : 0;
         int n = f->v.f(L, f + 1, nargs);
+        g_stats.native_calls++;
+        if (vm_prof_on && vm_gc_clock) g_stats.native_s += vm_gc_clock() - nt0;
         touch(L, f + n);
         for (int i = 0; i < n; i++) f[i] = L->rbuf[i];
         return n;
@@ -642,6 +671,7 @@ int vm_pcall(VM *L, Value *f, int nargs) {
     L->errjmp = &jb;
     if (setjmp(jb) == 0) { int n = vm_call(L, f, nargs); L->errjmp = old; return n; }
     L->errjmp = old; L->depth = olddepth; closeupvals(L, f); L->top = oldtop;
+    if (vm_prof_on) { prof_cur = NULL; prof_last_i = L->insn_count; }   /* an error skipped the exits: attribution restarts */
     return -1;
 }
 int vm_ret(VM *L, Value v) { L->rbuf[0] = v; return 1; }
@@ -667,7 +697,7 @@ static int lessthan(VM *L, Value *a, Value *b, int orequal) {
     return 0;
 }
 
-static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
+static int luaV_exec_inner(VM *L, Closure *cl, Value *base, int nargs) {
     Proto *p = cl->p;
     Value *k = p->k;
     const uint32_t *pc = p->code;
@@ -1688,4 +1718,23 @@ VM *vm_new(void) {
     L->registry = vm_newtable();
     table_sets(L, L->globals, "_G", vtab(L->globals));
     return L;
+}
+
+int vm_prof_top(VMProfRow *out, int max) {
+    int n = 0;
+    for (GCHdr *o = G.all; o; o = o->gcnext) {
+        if (o->gctype != GCT_PROTO) continue;
+        Proto *p = (Proto *)o;
+        if (!p->prof_calls) continue;
+        int at;
+        if (n < max) at = n++;
+        else if (p->prof_time > out[max - 1].self_s) at = max - 1;
+        else continue;
+        out[at].src = p->src ? p->src->s : "?"; out[at].line = p->linedefined; out[at].self_s = p->prof_time; out[at].insn = p->prof_insn; out[at].calls = p->prof_calls;
+        while (at > 0 && out[at].self_s > out[at - 1].self_s) { VMProfRow t = out[at]; out[at] = out[at - 1]; out[at - 1] = t; at--; }
+    }
+    return n;
+}
+void vm_prof_reset(void) {
+    for (GCHdr *o = G.all; o; o = o->gcnext) if (o->gctype == GCT_PROTO) { Proto *p = (Proto *)o; p->prof_time = 0; p->prof_insn = 0; p->prof_calls = 0; }
 }

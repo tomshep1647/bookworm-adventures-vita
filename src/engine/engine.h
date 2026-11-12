@@ -57,6 +57,10 @@ int eng_battle_word(char *out, int outsz, int *valid, int *attack_lit);
 int eng_dict_check(const char *word);               /* 1 if the word (3+ letters) is in data/compressed.txt */
 int eng_dump_data(const char *path);      /* tools/battle_data.py: creatures, effects, items, treasures, constants as JSON */
 int eng_eval(const char *code, char *out, int outsz);   /* debugging: run a Lua chunk, first result as text */
+typedef struct { unsigned long frames, ticks, dropped; double tick_s, tick_worst_s, update_s; } EngBattleStats;   /* since the last reset; times need vm_gc_clock */
+int eng_battle_preload(struct Painter *pt);        /* decode and upload the scene's images, one frame, one collection; call after eng_battle_start, before the loop */
+void eng_battle_reset_clock(void);                 /* after loading: forget owed time */
+EngBattleStats eng_battle_stats(int reset);
 void eng_battle_update(double dt);          /* game time passes (100 updates/s inside) */
 void eng_battle_draw(struct Painter *pt);   /* one frame through the painter */
 

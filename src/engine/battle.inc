@@ -665,19 +665,34 @@ static void battle_register(void) {
  * gBoard/gTileEngine:Update; UpdateF(frac) once per call with frac = dt / 0.01 (SexyApp's UpdateF convention, TODO(verify)). */
 static const char *const g_upd_objs[] = {"gBattleEngine", "gLuaBoard", "gTileEngine", NULL};
 static void tiles_update(void) { for (int i = 0; i < GRID_N * GRID_N; i++) if (g_grid[i].t == T_TABLE) { Value t = table_get(table_gets(L->globals, "gLinkedObjectTable").v.h, g_grid[i]); if (t.t == T_TABLE) call_m(t, "Update", NULL, 0, NULL); } }
+/* Catch-up is capped: at most BATTLE_MAX_TICKS updates run per frame and the rest of the owed time is dropped, so a slow frame cannot owe more work than the
+ * next frame can do (the Vita log of build 08659b7: ticks cost ~10 ms, the old cap was 0.25 s = 25 ticks, so every frame took 250+ ms and then owed 25 more). The game
+ * runs slower than real time while a tick costs more than 1/3 of a frame; the stats below show how often. */
+#define BATTLE_MAX_TICKS 3
+static EngBattleStats g_bst;
+void eng_battle_reset_clock(void) { g_tick_acc = 0; }
+EngBattleStats eng_battle_stats(int reset) { EngBattleStats s = g_bst; if (reset) memset(&g_bst, 0, sizeof g_bst); return s; }
 void eng_battle_update(double dt) {
     if (global_v("gBattleEngine").t != T_TABLE) return;
-    if (dt > 0.25) dt = 0.25;                      /* after a stall: do not run 25 seconds of game at once */
+    double t0 = vm_gc_clock ? vm_gc_clock() : 0;
+    if (dt < 0) dt = 0;
     g_tick_acc += dt;
-    while (g_tick_acc >= 0.01) {
-        g_tick_acc -= 0.01;
+    int due = (int)(g_tick_acc / 0.01), run = due > BATTLE_MAX_TICKS ? BATTLE_MAX_TICKS : due;
+    if (due > run) { g_bst.dropped += (unsigned long)(due - run); g_tick_acc = 0; }
+    else g_tick_acc -= run * 0.01;
+    for (int n = 0; n < run; n++) {
+        double a = vm_gc_clock ? vm_gc_clock() : 0;
         for (int i = 0; g_upd_objs[i]; i++) call_global_m(g_upd_objs[i], "Update", NULL, 0, NULL);
         tiles_update();
         tiles_move_tick();
         if (g_attack_fx && attack_lit()) pam_anim_tick(g_attack_fx);
+        double c = vm_gc_clock ? vm_gc_clock() - a : 0;
+        g_bst.tick_s += c; if (c > g_bst.tick_worst_s) g_bst.tick_worst_s = c;
     }
-    Value fr = vnum(dt / 0.01);
+    g_bst.ticks += (unsigned long)run; g_bst.frames++;
+    Value fr = vnum(run > 0 ? run : 0);       /* UpdateF(frac): the number of updates this frame made (SexyApp passes the fraction of an update; TODO(verify)) */
     call_global_m("gBattleEngine", "UpdateF", &fr, 1, NULL);
+    if (vm_gc_clock) g_bst.update_s += vm_gc_clock() - t0;
 }
 /* the bottom panel (ui_bottom1/2) was drawn by the C++ board; positions measured on reference/native/battle.png with `make findpos` (FINDPOS_SHOT=1):
  * ui_bottom1 at y 267 (69.6% of its pixels within 12 levels), ui_bottom2 at y 310 (41.9%, the rest is covered by the grid, items and text); it ends at the screen's
@@ -916,4 +931,31 @@ int eng_dump_data(const char *path) {
     fwrite(jb, 1, jlen, f);
     fclose(f);
     return 0;
+}
+
+/* ---- loading work done before the first frame ----
+ * Images are decoded on first use and the GPU painter uploads a texture on first draw; on the Vita that made the first battle frame take 735 ms (build 08659b7).
+ * eng_battle_preload decodes and uploads everything the battle scene is known to use (the explicit list below plus one full frame, which pulls in the arena, the creatures'
+ * pam parts, the tiles and the UI), then collects once while nothing is running. The GC headroom is raised first: live + 24 MB (docs/gc.md). */
+int eng_battle_preload(Painter *pt) {
+    static const char *const ids[] = {"IMAGE_WORDPOWER_GLOW_LEFT", "IMAGE_WORDPOWER_GLOW_MIDDLE", "IMAGE_WORDPOWER_GLOW_RIGHT", "IMAGE_WORDPOWER_GLOW_LEFT_SMALL",
+        "IMAGE_WORDPOWER_GLOW_MIDDLE_SMALL", "IMAGE_WORDPOWER_GLOW_RIGHT_SMALL", "IMAGE_WORDPOWER_GLOW_INNER_LEFT", "IMAGE_WORDPOWER_GLOW_INNER_MID",
+        "IMAGE_WORDPOWER_GLOW_INNER_RIGHT", "IMAGE_WP_SPARKLE_SMALL", "IMAGE_WP_SPARKLE_MEDIUM", "IMAGE_WP_SPARKLE_LARGE", "IMAGE_TILE_BASIC",
+        "IMAGE_BUTTON_ATTACK", "IMAGE_BUTTON_SCRAMBLE", "IMAGE_BUTTON_MENU", NULL};
+    double t0 = vm_gc_clock ? vm_gc_clock() : 0;
+    vm_gc_set_headroom(24ul * 1024 * 1024);
+    int n = 0;
+    for (int i = 0; ids[i]; i++) {
+        const Image *im = eng_image(ids[i], NULL, NULL);
+        if (!im) continue;
+        n++;
+        if (pt) pt->blit(pt, ids[i], im, 0, 0, 1, 1, 0, 0, NULL);          /* a 1 px draw uploads the whole texture */
+    }
+    attack_fx_start();                                                       /* loads the glow pam's parts */
+    if (pt) { eng_battle_draw(pt); eng_log("preload: %d listed images, one full frame drawn", n); }
+    double t1 = vm_gc_clock ? vm_gc_clock() : 0;
+    vm_gc_collect(L);
+    if (vm_gc_clock) eng_log("preload: %.0f ms (images and uploads), then a collection %.0f ms", (t1 - t0) * 1000, (vm_gc_clock() - t1) * 1000);
+    eng_battle_reset_clock();
+    return n;
 }

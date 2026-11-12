@@ -8,13 +8,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec * 1e-9; }
 
 int main(int argc, char **argv) {
     const char *data = "input/main.pak", *png = "build/battle.png";
-    double secs = 2;
+    double secs = 2; int prof = 0;
     const char *evals[16]; int nev = 0, dump = 0; const char *dump_path = NULL, *script = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--secs") && i + 1 < argc) secs = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--prof")) prof = 1;
         else if (!strcmp(argv[i], "--board") && i + 1 < argc) eng_battle_fix_board(argv[++i]);
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) script = argv[++i];
         else if (!strcmp(argv[i], "--dump-data") && i + 1 < argc) { dump = 1; dump_path = argv[++i]; }
@@ -23,6 +26,7 @@ int main(int argc, char **argv) {
         else data = argv[i];
     }
     char err[400];
+    vm_gc_clock = now_s;
     if (eng_init(data, err, sizeof err) != 0) { fprintf(stderr, "%s\n", err); return 1; }
     if (!fs_overlay_path()) fs_set_overlay("build/overlay");
     int failed = eng_boot();
@@ -41,7 +45,25 @@ int main(int argc, char **argv) {
     CanvasPainter cp;
     canvas_painter_init(&cp, &c);
     eng_set_painter(&cp.base);
+    eng_battle_preload(&cp.base);
+    if (prof) { vm_prof_reset(); vm_stats_reset(); vm_prof_on = 1; }
+    double prof_t0 = now_s();
     for (double t = 0; t < secs; t += 0.02) eng_battle_update(0.02);
+    if (prof) {
+        vm_prof_on = 0;
+        double wall = now_s() - prof_t0;
+        EngBattleStats bs = eng_battle_stats(1);
+        VMStats st = vm_stats();
+        printf("profile: %.2f s of game time in %.3f s wall: %lu ticks, %.3f ms per tick (worst %.3f), natives %lu calls %.1f%% of the time, icase: %lu calls %lu nodes scanned %lu map builds %lu found\n",
+               secs, wall, bs.ticks, bs.ticks ? bs.tick_s * 1000 / (double)bs.ticks : 0, bs.tick_worst_s * 1000, st.native_calls, wall > 0 ? 100 * st.native_s / wall : 0,
+               st.icase_calls, st.icase_scan_nodes, st.icase_map_builds, st.icase_found);
+        VMGCStats gs = vm_gc_stats();
+        printf("gc: %lu collections (%lu automatic), longest %.2f ms, total %.1f ms, heap %lu KB, next at %lu KB\n", gs.collections, gs.automatic, gs.longest * 1000, gs.seconds * 1000, (unsigned long)(vm_gc_bytes() / 1024), (unsigned long)(gs.threshold / 1024));
+        VMProfRow rows[10];
+        int n = vm_prof_top(rows, 10);
+        for (int i = 0; i < n; i++) printf("  #%d %-48.48s:%-5d self %.3f ms/tick  %llu insn/tick  %.1f calls/tick\n", i + 1, rows[i].src, rows[i].line,
+               bs.ticks ? rows[i].self_s * 1000 / (double)bs.ticks : 0, bs.ticks ? rows[i].insn / bs.ticks : 0, bs.ticks ? (double)rows[i].calls / (double)bs.ticks : 0);
+    }
     if (script) {      /* input as a list of commands: click X Y [BUTTON] | key NAME | wait SECS | word  (separated by ;) */
         char buf[1000]; snprintf(buf, sizeof buf, "%s", script);
         char *next;

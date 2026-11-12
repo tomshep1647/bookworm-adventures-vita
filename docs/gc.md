@@ -58,3 +58,17 @@ If it is too long, the options in order are:
 ## Stress test
 `make test-gc` (collection at every safepoint, ASan/UBSan/LSan) passes. It now also runs one churn round:
 2002 collections with the full heap live, about 5 s extra, about 65 s total.
+
+## Battle on the Vita, build 08659b7: diagnosis and fix (PC measurements; device numbers pending)
+Owner's log: menu 60 fps, battle Lua update ~261 ms per frame (worst 272), draw 8.5 ms, frame ~275 ms, first battle frame 735 ms, 119 automatic collections (longest 37 ms, 4.4 s total).
+- **Spiral.** `eng_battle_update` ran `floor(dt / 10 ms)` ticks with `dt` capped at 0.25 s: a 275 ms frame owed 25 ticks, 25 ticks of ~10 ms made the next frame 250+ ms. Not a loading accumulator (the clock was reset after load), a plain
+  fixed-timestep catch-up. **Fix:** at most 3 ticks per frame, the rest of the owed time is dropped (`g_tick_acc = 0`), the clock is reset after the load and the preload.
+- **The real cost: one tick took ~10 ms.** Profile on PC (instruction counter plus a per-function timer, `build/battle --prof`): `Tile:Update` was 88% of a 0.272 ms tick with only 528 instructions per tick, so the time was in
+  natives: the case-insensitive name fallback. Every write to `_G` (`gUpdateCnt`, once per tick) marked the lowercase index of `_G` dirty, and the next missed global read rebuilt it for ~3000 globals:
+  **802 index rebuilds in 802 ticks, 0 successful finds**, allocating a table of thousands of entries each time (that is also where the 119 collections came from).
+  **Fix:** (1) the index is marked dirty only when a *new* key is added, (2) `_G` uses the fallback only for names the scripts spell two ways (`spell_collides`; the evidence was exactly those names), other flagged tables keep it.
+  Result on PC: 0.272 -> 0.027 ms per tick, 0 map builds, 30 s of game time with no automatic collection. Expected on the Vita (~37x slower than PC): ~1 ms per tick.
+- **GC threshold:** next collection at `max(2 x live, live + headroom)`; the battle sets the headroom to 24 MB (`vm_gc_set_headroom`, default 0 so the PC suite keeps its numbers). One collection runs after the preload (scene change) while nothing is running.
+  Collections "between turns" come with the turn logic (M5): `vm_gc_collect` from the main loop is safe there (all C-held values are in the registry).
+- **Preload:** `eng_battle_preload` decodes and uploads the listed images (word-power glows, sparkles, buttons, tile base) and draws one full frame before the loop starts.
+- **Log lines to read on the device:** `battle ticks:` (ticks per frame, dropped, cost per tick, icase map builds, gc), `lua profile` (top 10 by self time, one 60-frame window), `battle: preload took`, `preload:` lines.

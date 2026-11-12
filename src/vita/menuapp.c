@@ -182,6 +182,13 @@ int menuapp_run(const MenuAppCfg *cfg) {
             log_line("battle: start %s in %.2f s, %d missing native(s)", rc == 0 ? "ok" : "FAILED", cfg->now() - bs, eng_missing_count());
             log_gc_mem("after battle start");
             if (rc != 0) { g_quit = 1; break; }
+            {   double ps = cfg->now();
+                eng_battle_preload(&gp.base);
+                log_line("battle: preload took %.2f s", cfg->now() - ps);
+                log_gc_mem("after preload");
+                log_tex("after preload", &gp);
+                vm_stats_reset();
+            }
             in_battle = 1;
             frame_start = cfg->now(); last_anim = frame_start; bwin_start_t = frame_start;
             continue;
@@ -205,11 +212,29 @@ int menuapp_run(const MenuAppCfg *cfg) {
             if (b - a > bworst_up) bworst_up = b - a;
             if (c - b > bworst_dr) bworst_dr = c - b;
             if (end - frame_start > bworst_fr) bworst_fr = end - frame_start;
-            if (bwin == 60 || bframes == 1) {
-                if (bstat_lines++ < MAX_STAT_LINES)
+            if (bwin == 60 || bframes == 1) {      /* the window counters below restart; the first window has one frame */
+                if (bstat_lines++ < MAX_STAT_LINES) {
+                    EngBattleStats bs = eng_battle_stats(1);
+                    VMStats vs = vm_stats();
+                    VMGCStats gs = vm_gc_stats();
                     log_line("battle frames %d..%d: Lua update avg %.2f worst %.2f ms, draw (Lua + painter) avg %.2f worst %.2f ms, frame incl. vblank avg %.2f worst %.2f ms%s",
                              bframes - bwin + 1, bframes, bsum_up * 1000 / bwin, bworst_up * 1000, bsum_dr * 1000 / bwin, bworst_dr * 1000,
-                             bsum_fr * 1000 / bwin, bworst_fr * 1000, bframes == 1 ? "  [first frame: image uploads]" : "");
+                             bsum_fr * 1000 / bwin, bworst_fr * 1000, bframes == 1 ? "  [first frame]" : "");
+                    log_line("battle ticks: %.2f per frame (cap 3), %lu dropped, cost per tick avg %.2f ms worst %.2f ms; icase fallback %lu calls %lu map builds; gc %lu automatic, longest %.1f ms, total %.0f ms, heap %lu KB",
+                             bs.frames ? (double)bs.ticks / (double)bs.frames : 0, bs.dropped, bs.ticks ? bs.tick_s * 1000 / (double)bs.ticks : 0, bs.tick_worst_s * 1000,
+                             vs.icase_calls, vs.icase_map_builds, gs.automatic, gs.longest * 1000, gs.seconds * 1000, (unsigned long)(vm_gc_bytes() / 1024));
+                }
+                if (bstat_lines == 3) {      /* one profile window: frames ~120..180, then off */
+                    vm_prof_reset(); vm_stats_reset(); vm_prof_on = 1;
+                } else if (bstat_lines == 4 && vm_prof_on) {
+                    vm_prof_on = 0;
+                    VMProfRow rows[10];
+                    int pn = vm_prof_top(rows, 10);
+                    VMStats vs2 = vm_stats();
+                    log_line("lua profile (60 frames, self time incl. natives called, with the profiler's own overhead): %lu native calls, %.0f ms in natives", vs2.native_calls, vs2.native_s * 1000);
+                    for (int pi = 0; pi < pn; pi++) log_line("  #%d %.60s:%d self %.1f ms, %llu insn, %lu calls", pi + 1, rows[pi].src, rows[pi].line, rows[pi].self_s * 1000, rows[pi].insn, rows[pi].calls);
+                    vm_prof_reset();
+                }
                 if (bstat_lines == 2 || bstat_lines == 6) { log_gc_mem(bstat_lines == 2 ? "battle after 60 frames" : "battle after 300 frames"); log_tex("battle", &gp); }
                 bwin = 0; bsum_up = bsum_dr = bsum_fr = bworst_up = bworst_dr = bworst_fr = 0;
             }

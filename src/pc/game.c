@@ -238,6 +238,7 @@ int main(int argc, char **argv) {
                 gfx_painter_scene(&gp, "battle", 64ul * 1024 * 1024);
                 eng_set_painter(&gp.base);
                 if (eng_battle_start() != 0) { fprintf(stderr, "battle start failed\n"); g_quit = 1; continue; }
+                eng_battle_preload(&gp.base);
                 in_battle = 1; last_ms = SDL_GetTicks();
                 continue;
             }
