@@ -189,7 +189,11 @@ static void poll_input(void) {
     if (fire & PADREP_RIGHT) gfx_post_key(GFX_KEY_RIGHT);
     if (fire & PADREP_UP) gfx_post_key(GFX_KEY_UP);
     if (fire & PADREP_DOWN) gfx_post_key(GFX_KEY_DOWN);
-    if (pressed & SCE_CTRL_CROSS) gfx_post_key(GFX_KEY_ENTER);
+    if (pressed & SCE_CTRL_CROSS) gfx_post_key(GFX_KEY_CROSS);       /* menu: activate; battle: add the tile under the cursor */
+    if (pressed & SCE_CTRL_CIRCLE) gfx_post_key(GFX_KEY_CIRCLE);
+    if (pressed & SCE_CTRL_TRIANGLE) gfx_post_key(GFX_KEY_TRIANGLE);
+    if (pressed & SCE_CTRL_SQUARE) gfx_post_key(GFX_KEY_SQUARE);
+    if (pressed & SCE_CTRL_LTRIGGER) gfx_post_key(GFX_KEY_L);
 }
 
 /* maximum clocks: ARM 444 MHz, bus 222, GPU 222, GPU crossbar 166 (the SDK's documented maxima) */

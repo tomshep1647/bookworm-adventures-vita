@@ -208,6 +208,8 @@ int gfx_poll(GfxEvent *ev) {
             case SDLK_SPACE: k = GFX_KEY_SPACE; break;
             case SDLK_RETURN: case SDLK_KP_ENTER: k = GFX_KEY_ENTER; break;
             case SDLK_TAB: k = GFX_KEY_TAB; break;
+            case SDLK_BACKSPACE: k = GFX_KEY_BACKSPACE; break;
+            case SDLK_4: case SDLK_KP_4: k = GFX_KEY_4; break;
             default: k = GFX_KEY_OTHER; break;
             }
             gfx_post_key(k);

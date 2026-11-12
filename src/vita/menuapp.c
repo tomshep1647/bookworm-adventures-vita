@@ -78,7 +78,7 @@ static int handle(MainMenu *m, const GfxEvent *ev) {
         case GFX_KEY_RIGHT: return mm_key(m, MMK_RIGHT);
         case GFX_KEY_UP: return mm_key(m, MMK_UP);
         case GFX_KEY_DOWN: return mm_key(m, MMK_DOWN);
-        case GFX_KEY_ENTER: return mm_key(m, MMK_ACTIVATE);
+        case GFX_KEY_ENTER: case GFX_KEY_CROSS: return mm_key(m, MMK_ACTIVATE);
         default: return -1;
         }
     default: return -1;
@@ -161,7 +161,15 @@ int menuapp_run(const MenuAppCfg *cfg) {
     while (!g_quit && (cfg->max_frames == 0 || frames < cfg->max_frames)) {
         cfg->poll();
         GfxEvent ev;
-        if (in_battle) { while (gfx_poll(&ev) != GFX_EV_NONE) if (ev.type == GFX_EV_QUIT) g_quit = 1; }   /* M0-M2: no battle input yet; Start quits */
+        if (in_battle) {
+            while (gfx_poll(&ev) != GFX_EV_NONE) {
+                if (ev.type == GFX_EV_QUIT) g_quit = 1;
+                else if (ev.type == GFX_EV_MOUSE_MOVE) eng_battle_mouse_move(ev.x, ev.y);
+                else if (ev.type == GFX_EV_MOUSE_DOWN) eng_battle_mouse(ev.x, ev.y, ev.touch ? 1 : ev.button, 1);
+                else if (ev.type == GFX_EV_MOUSE_UP) eng_battle_mouse(ev.x, ev.y, ev.touch ? 1 : ev.button, 0);
+                else if (ev.type == GFX_EV_KEY) eng_battle_key(ev.key);
+            }
+        }
         else while (gfx_poll(&ev) != GFX_EV_NONE) activate(handle(&m, &ev));
         if (g_quit) break;
         if (g_want_battle && !in_battle) {

@@ -47,6 +47,14 @@ void eng_set_painter(struct Painter *p);
 
 /* the battle (docs/battle_plan.md): Adventure click -> BookManager -> StartGame, map and loading screen skipped. 0 = ok */
 int eng_battle_start(void);
+/* battle input (game pixels; button 1 = left, 3 = right; keys are GFX_KEY_*): docs/battle_plan.md section 9 */
+void eng_battle_mouse_move(int x, int y);
+void eng_battle_mouse(int x, int y, int button, int down);
+void eng_battle_key(int gfx_key);
+void eng_battle_fix_board(const char *letters16);   /* tests and screenshots: use these 16 letters instead of the placeholder draw */
+/* word state for the checks: number of selected tiles, the word (Qu spelled QU), valid, Attack lit */
+int eng_battle_word(char *out, int outsz, int *valid, int *attack_lit);
+int eng_dict_check(const char *word);               /* 1 if the word (3+ letters) is in data/compressed.txt */
 int eng_dump_data(const char *path);      /* tools/battle_data.py: creatures, effects, items, treasures, constants as JSON */
 int eng_eval(const char *code, char *out, int outsz);   /* debugging: run a Lua chunk, first result as text */
 void eng_battle_update(double dt);          /* game time passes (100 updates/s inside) */

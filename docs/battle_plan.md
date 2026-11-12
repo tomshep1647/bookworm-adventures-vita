@@ -180,3 +180,22 @@ Commit 5eab2c2, VPK `bookworm-m2.vpk`. Adventure on the main menu starts the fir
 4. Hover and pressed states of **Attack, Scramble, Menu** and a hovered tile (the tile pops up, tooltip).
 5. The **enemy's turn** (an attack on Lex, hearts going down) and the **enemy's death**.
 6. The top-left health plate close up (to settle the backdrop's size).
+
+## 9. Results: M3 and M4 (PC tests green; Vita input written but **not run on the device**)
+Selection, the word row, the dictionary, the sparkle and the Attack button. No damage, no enemy turn: pressing Attack on a valid word only logs `attack pressed with WORD`.
+- **Start state:** the profile is one that has seen chapter 1's tutorial (`SeenStageDialog`, `NeedsIntroTileHelp = false`), so the enemy engages by itself and tiles can be chosen in any order.
+  Without it the enemy waits for the intro dialogs (`convpanel`, not built) and `TileEngine:CanSelect` forces the tutorial's letter order (frame 04 is that tutorial).
+  Frame 04 stays as the reference for the Warrior's post-fight state, as the owner said (its name plate reads "Trojan Spearman").
+- **Rules (readme):** any tile in any order, left-click adds, left-click on a spelled letter removes it and all tiles to its right, right-click returns all, Enter or 4 attacks (only when lit),
+  3+ letters, the Qu tile counts as QU. Selected tiles slide (0.15 s, a guess) to a row centred on x 400, tile tops at y 128, 50 px per slot (frame 04); the grid cell stays empty.
+  The C++ hooks follow the scripts: `CanSelect(tile, x, y)`, `Tile:Selected(bool)`, `TileStartedMoving/TileXYChanged/TileStoppedMoving`, `ValidWordSpelled(is_valid, n, tiles...)`
+  after every change (it starts the sparkle particles, the pulsing glow and Lex's word-power bubble), `DeselectedAllTiles`, hover through `Tile:Hilited`.
+- **Dictionary:** `data/compressed.txt` decoded at first use: 167,624 words, 1.6 MB, alphabetical (checked at load), binary search, case-insensitive. Also `gBoard:ValidateWord`.
+- **Attack button:** cel 0 (green) when the word is valid, cel 3 (grey) otherwise; cel 1 on hover, 2 pressed (guesses); a glow `fx_attackbutton.pam` is drawn behind the lit button
+  (placement guessed, not yet seen in the window: TODO(verify)).
+- **Letters:** the board is a **placeholder** draw (Scrabble tile weights, at least 5 vowels counting the scripts' `VOWELS` list A E I O U **Y**), TODO(verify); tests fix the board.
+- **PC input:** left/right mouse, Enter or 4, Backspace (removes the last), Esc quits. **Vita input (not on a device yet):** tap a tile to add, tap a spelled letter to remove it and the ones after,
+  D-pad moves a cursor over the grid (the tile's hover glow is the cursor) and ✕ adds, ○ removes the last, △ clears all, □ attacks only when lit, L logs "scramble later";
+  touch on empty space does nothing. The finger counts as a left click on touch-down (taps).
+- **Checks (`make test`):** add three tiles, valid word, Attack lit; click the 2nd and the 1st spelled letter; an invalid word keeps Attack dim; right-click clears; a tile is not added twice;
+  Enter, 4 and □ each attack once on a valid word and never on an invalid one; Qu spells QUAIL; dictionary: 3-letter minimum, case-insensitive; the D-pad cursor path.

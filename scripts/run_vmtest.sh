@@ -99,7 +99,7 @@ fi
 
 if [ -f input/main.pak ]; then
     echo "battle check (PC engine: Adventure click -> first battle, 3 s of game time, one frame):"
-    ./build/battle --secs 3 --png build/battle.png \
+    ./build/battle --board DSBTUBRRAOJUUTIA --secs 3 --png build/battle.png \
         --eval "return gBattleEngine.mEnemyPtr.mName" --eval "return gBattleEngine.mPlayerPtr.mHealth" --eval "return gBattleEngine.mEnemyPtr.mHealth" \
         --eval "return table.getn(gTileTable)" --eval "return gTileTable[gBoard:GridGetTile(0, 0)].mLetter" > build/battle.out 2>&1 || { tail -8 build/battle.out; exit 1; }
     if grep -q '^FAIL' build/battle.out; then echo "FAIL: script errors during the battle"; grep '^FAIL' build/battle.out | head -5; exit 1; fi
@@ -107,4 +107,39 @@ if [ -f input/main.pak ]; then
         grep -q "$want" build/battle.out || { echo "FAIL: battle check: expected '$want'"; grep '^eval' build/battle.out; exit 1; }
     done
     grep -E '^(battle start|wrote)' build/battle.out
+fi
+
+if [ -f input/main.pak ]; then
+    echo "word building checks (selection, removal, clear, dictionary, Attack button):"
+    # tiles sit in 50 px cells from (301,309); the word row is centred on x 400 at y 128, 50 px per slot
+    BOARD=DSBTUBRRAOJUUTIA
+    run() { ./build/battle --board $BOARD --secs 6 --script "$1" > build/battle_input.out 2>&1 || { tail -5 build/battle_input.out; exit 1; }; grep -q '^FAIL' build/battle_input.out && { grep '^FAIL' build/battle_input.out | head -3; exit 1; }; true; }
+    expect() { grep -q "$1" build/battle_input.out || { echo "FAIL: word check ($2): expected '$1'"; grep -E '^(word|dict|attack)' build/battle_input.out; exit 1; }; }
+    run "click 425 330;wait 0.4;click 325 380;wait 0.4;click 325 330;wait 1.2;word"
+    expect "tiles=3 text=BUD valid=1 attack_lit=1" "B, U, D: three tiles added, valid, Attack lit"
+    run "click 425 330;wait 0.4;click 325 380;wait 0.4;click 325 330;wait 1.0;click 390 150;wait 0.5;word"
+    expect "tiles=1 text=B valid=0 attack_lit=0" "click on the 2nd spelled letter removes it and the tiles after it, Attack dims"
+    run "click 425 330;wait 0.4;click 325 380;wait 0.4;click 325 330;wait 1.0;click 340 150;wait 0.5;word"
+    expect "tiles=0 text= valid=0 attack_lit=0" "click on the first spelled letter removes all"
+    run "click 475 330;wait 0.3;click 425 330;wait 0.3;click 325 330;wait 0.8;word;click 700 200 3;wait 0.5;word"
+    expect "tiles=3 text=TBD valid=0 attack_lit=0" "TBD is not in the dictionary: not valid, Attack dim"
+    expect "tiles=0 text= valid=0 attack_lit=0" "right-click returns all tiles"
+    run "click 325 330;wait 0.3;click 325 380;wait 0.3;click 325 330;wait 0.3;word"
+    expect "tiles=2 text=DU valid=0" "a tile already in the word is not added twice (clicking its spelled place removes it instead; clicking the emptied cell does nothing)"
+    run "click 425 330;wait 0.4;click 325 380;wait 0.4;click 325 330;wait 1.0;key enter;key 4;key square;word"
+    [ "$(grep -c '^attack pressed with BUD' build/battle_input.out)" = 3 ] || { echo "FAIL: Enter, 4 and square should each press Attack on a valid word"; grep -i attack build/battle_input.out; exit 1; }
+    run "click 475 330;wait 0.4;click 425 330;wait 0.4;click 325 330;wait 1.0;key enter;word"
+    ! grep -q '^attack pressed' build/battle_input.out || { echo "FAIL: Attack pressed on an invalid word"; exit 1; }
+    BOARD=QAILRRRRRRRRRRRR
+    run "click 325 330;wait 0.3;click 375 330;wait 0.3;click 425 330;wait 0.3;click 475 330;wait 1.0;word"
+    expect "tiles=4 text=QUAIL valid=1 attack_lit=1" "the Qu tile counts as QU in the dictionary check"
+    BOARD=DSBTUBRRAOJUUTIA
+    run "dict bud;dict at;dict zzzq;dict QUAIL;dict ab"
+    expect "dict: bud => 1" "dictionary: bud"
+    expect "dict: at => 0" "dictionary: 2-letter words are not valid (3+ letters)"
+    expect "dict: zzzq => 0" "dictionary: a non-word"
+    expect "dict: QUAIL => 1" "dictionary: case-insensitive"
+    run "key right;key right;key cross;wait 0.5;key down;key cross;wait 0.5;key circle;wait 0.4;word;key triangle;wait 0.4;word"
+    expect "tiles=0 text= valid=0 attack_lit=0" "D-pad cursor: cross adds, circle removes the last, triangle clears all"
+    echo "word building: selection, removal, clear, dictionary and the Attack button state pass"
 fi

@@ -216,7 +216,13 @@ int main(int argc, char **argv) {
                 eng_battle_update((now_ms - last_ms) / 1000.0);
                 last_ms = now_ms;
                 GfxEvent bev;
-                while (gfx_poll(&bev) != GFX_EV_NONE) if (bev.type == GFX_EV_QUIT || (bev.type == GFX_EV_KEY && bev.key == GFX_KEY_ESCAPE)) g_quit = 1;
+                while (gfx_poll(&bev) != GFX_EV_NONE) {
+                    if (bev.type == GFX_EV_QUIT || (bev.type == GFX_EV_KEY && bev.key == GFX_KEY_ESCAPE)) g_quit = 1;
+                    else if (bev.type == GFX_EV_MOUSE_MOVE) eng_battle_mouse_move(bev.x, bev.y);
+                    else if (bev.type == GFX_EV_MOUSE_DOWN) eng_battle_mouse(bev.x, bev.y, bev.touch ? 1 : bev.button, 1);
+                    else if (bev.type == GFX_EV_MOUSE_UP) eng_battle_mouse(bev.x, bev.y, bev.touch ? 1 : bev.button, 0);
+                    else if (bev.type == GFX_EV_KEY) eng_battle_key(bev.key);
+                }
                 gfx_painter_frame(&gp);
                 gfx_clear(0, 0, 0);
                 eng_battle_draw(&gp.base);

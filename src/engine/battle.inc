@@ -130,7 +130,7 @@ static int c_stub_logged(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; 
 #define GRID_Y 309
 #define GRID_N 4        /* gTilesWide / gTilesHigh in common.lua */
 static Value g_grid[GRID_N * GRID_N];
-static int g_attack_disabled = 1, g_scramble_visible = 1, g_scramble_disabled = 0;
+static int g_attack_disabled = 0, g_scramble_visible = 1, g_scramble_disabled = 0;
 static int c_GridGetTile(VM *Lx, Value *a, int n) {      /* (col, row) -> the tile object, nil outside */
     (void)Lx;
     int col = (int)num_arg(a, n, 1, -1), row = (int)num_arg(a, n, 2, -1);
@@ -140,6 +140,252 @@ static int c_GridGetTile(VM *Lx, Value *a, int n) {      /* (col, row) -> the ti
 static int c_SetScrambleVisible(VM *Lx, Value *a, int n) { (void)Lx; g_scramble_visible = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
 static int c_SetScrambleDisabled(VM *Lx, Value *a, int n) { (void)Lx; g_scramble_disabled = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
 static int c_SetAttackDisabled(VM *Lx, Value *a, int n) { (void)Lx; g_attack_disabled = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
+/* ---- the dictionary (data/compressed.txt, format verified in CLAUDE.md): optional decimal prefix length + suffix per line, the prefix carries over when
+ * omitted; word = previous[:prefix] + suffix. Decoded once into one pool, in file order (alphabetical: binary search; checked at load). ---- */
+static char *g_dpool; static unsigned *g_doff; static unsigned g_dn; static int g_dict_state;   /* 0 not loaded, 1 loaded, -1 failed */
+static int dict_load(void) {
+    if (g_dict_state) return g_dict_state > 0;
+    size_t len = 0;
+    unsigned char *raw = fs_read("data/compressed.txt", &len);
+    if (!raw) { g_dict_state = -1; eng_log("dictionary: data/compressed.txt not found, no word is valid"); return 0; }
+    g_dpool = (char *)malloc(len * 3 + 16);
+    g_doff = (unsigned *)malloc(sizeof(unsigned) * (len / 2 + 16));
+    size_t o = 0; unsigned n = 0, unsorted = 0; char cur[96] = ""; unsigned prefix = 0;
+    for (size_t i = 0; i < len;) {
+        size_t j = i;
+        while (j < len && raw[j] != '\n' && raw[j] != '\r') j++;
+        if (j > i) {
+            size_t k = i; unsigned pf = 0; int has = 0;
+            while (k < j && raw[k] >= '0' && raw[k] <= '9') { pf = pf * 10 + (unsigned)(raw[k] - '0'); k++; has = 1; }
+            if (has) prefix = pf;
+            size_t sl = j - k;
+            if (prefix > strlen(cur)) prefix = (unsigned)strlen(cur);
+            if (prefix + sl < sizeof cur) {
+                memcpy(cur + prefix, raw + k, sl); cur[prefix + sl] = 0;
+                if (n && strcmp(g_dpool + g_doff[n - 1], cur) > 0) unsorted++;
+                g_doff[n++] = (unsigned)o; memcpy(g_dpool + o, cur, prefix + sl + 1); o += prefix + sl + 1;
+            }
+        }
+        i = j + 1;
+    }
+    free(raw);
+    g_dn = n; g_dict_state = 1;
+    eng_log("dictionary: %u words decoded (%lu KB), %u out of order", n, (unsigned long)(o / 1024), unsorted);
+    return 1;
+}
+int eng_dict_check(const char *word) {
+    if (!word || strlen(word) < 3 || !dict_load()) return 0;
+    char lw[64]; size_t l = strlen(word);
+    if (l >= sizeof lw) return 0;
+    for (size_t i = 0; i <= l; i++) lw[i] = (char)tolower((unsigned char)word[i]);
+    unsigned lo = 0, hi = g_dn;
+    while (lo < hi) { unsigned mid = (lo + hi) / 2; int c = strcmp(g_dpool + g_doff[mid], lw); if (c == 0) return 1; if (c < 0) lo = mid + 1; else hi = mid; }
+    return 0;
+}
+static int c_ValidateWord(VM *Lx, Value *a, int n) { (void)Lx; const char *w = str_arg(a, n, 1); return vm_ret(L, vbool(w && eng_dict_check(w))); }
+
+/* ---- the letters: PLACEHOLDER. The original's letter choice is C++ (docs/battle_questions.md 9). Weights are the Scrabble tile counts; the vowel rule is the
+ * scripts' VOWELS list (TileEngine.lua: A E I O U Y, Y counts) with a minimum of 5 vowels per board. TODO(verify) both the weights and the minimum. ---- */
+static const char *g_fixed_board;
+void eng_battle_fix_board(const char *letters16) { g_fixed_board = letters16; }
+static unsigned long rand_next(void) { g_rand = g_rand * 1103515245u + 12345u; return (g_rand >> 1) & 0x7FFFFFFFUL; }   /* the same generator as sexy.NextRand */
+static void make_board(char out[GRID_N * GRID_N + 1]) {
+    static const struct { char c; int w; } wt[] = {{'A',9},{'B',2},{'C',2},{'D',4},{'E',12},{'F',2},{'G',3},{'H',2},{'I',9},{'J',1},{'K',1},{'L',4},{'M',2},
+        {'N',6},{'O',8},{'P',2},{'Q',1},{'R',6},{'S',4},{'T',6},{'U',4},{'V',2},{'W',2},{'X',1},{'Y',2},{'Z',1}};
+    int total = 0;
+    for (unsigned i = 0; i < sizeof wt / sizeof wt[0]; i++) total += wt[i].w;
+    for (int tries = 0; tries < 50; tries++) {
+        int vowels = 0;
+        for (int i = 0; i < GRID_N * GRID_N; i++) {
+            int r = (int)(rand_next() % (unsigned long)total), k = 0;
+            while (r >= wt[k].w) { r -= wt[k].w; k++; }
+            out[i] = wt[k].c;
+            if (strchr("AEIOUY", out[i])) vowels++;
+        }
+        out[GRID_N * GRID_N] = 0;
+        if (vowels >= 5) return;
+    }
+}
+
+/* ---- tiles and the word row (M3). The selected tiles leave the grid and sit in a row centred on x 400 (frame 04: P L A at 305, 355, 405 with a fourth slot at 455
+ * means a 4-tile row centred on 400), tile tops at y 128 (tops at y 131 in the frame), pitch 50. Moves take MOVE_SECS (guess). Everything about the rules
+ * (any tile, any order, 3+ letters) is the readme's; the callbacks are the Lua hooks the scripts define (CanSelect, Selected, TileStartedMoving, TileStoppedMoving,
+ * TileXYChanged, ValidWordSpelled, DeselectedAllTiles). ---- */
+#define ROW_Y 128
+#define MOVE_SECS 0.15
+typedef struct { double x, y, fx, fy, tx, ty, t; int moving; } TileMove;
+static TileMove g_tm[GRID_N * GRID_N];
+static int g_word[GRID_N * GRID_N], g_nword, g_valid, g_hover = -1, g_cursor = -1, g_mx = -1, g_my = -1, g_attack_down;
+static PamAnim *g_attack_fx;
+static int g_attack_fired;
+static Value tile_lua(int i) {
+    Value tab = global_v("gLinkedObjectTable");
+    return tab.t == T_TABLE ? table_get(tab.v.h, g_grid[i]) : NILV;
+}
+static int in_word(int i) { for (int k = 0; k < g_nword; k++) if (g_word[k] == i) return k; return -1; }
+static void cell_xy(int i, double *x, double *y) { *x = GRID_X + (i % GRID_N) * 50; *y = GRID_Y + (i / GRID_N) * 50; }
+static void slot_xy(int k, int n, double *x, double *y) { *x = 400 - n * 25 + k * 50; *y = ROW_Y; }
+static void move_tile(int i, double tx, double ty) {
+    TileMove *m = &g_tm[i];
+    if (m->tx == tx && m->ty == ty && (m->moving || (m->x == tx && m->y == ty))) return;
+    if (!m->moving) { Value args[2] = {g_grid[i], vbool(1)}; call_global_m("gTileEngine", "TileStartedMoving", args, 2, NULL); }
+    m->fx = m->x; m->fy = m->y; m->tx = tx; m->ty = ty; m->t = 0; m->moving = 1;
+}
+static void layout(void) {
+    for (int k = 0; k < g_nword; k++) { double x, y; slot_xy(k, g_nword, &x, &y); move_tile(g_word[k], x, y); }
+    for (int i = 0; i < GRID_N * GRID_N; i++) if (in_word(i) < 0) { double x, y; cell_xy(i, &x, &y); move_tile(i, x, y); }
+}
+static void tiles_move_tick(void) {
+    for (int i = 0; i < GRID_N * GRID_N; i++) {
+        TileMove *m = &g_tm[i];
+        if (!m->moving) continue;
+        m->t += 0.01 / MOVE_SECS;
+        int done = m->t >= 1;
+        double f = done ? 1 : m->t;
+        m->x = m->fx + (m->tx - m->fx) * f; m->y = m->fy + (m->ty - m->fy) * f;
+        Value args[3] = {g_grid[i], vnum(m->x), vnum(m->y)};
+        call_global_m("gTileEngine", "TileXYChanged", args, 3, NULL);
+        if (done) {
+            m->moving = 0;
+            int others = 0;
+            for (int j = 0; j < GRID_N * GRID_N; j++) if (g_tm[j].moving) others = 1;
+            Value a2[2] = {g_grid[i], vbool(!others)};
+            call_global_m("gTileEngine", "TileStoppedMoving", a2, 2, NULL);
+        }
+    }
+}
+/* the spelled word, Qu spelled QU; returns its length in letters */
+static int word_text(char *out, int outsz) {
+    int o = 0;
+    for (int k = 0; k < g_nword; k++) {
+        Value l = idx_get(tile_lua(g_word[k]), "mLetter");
+        const char *ls = l.t == T_STR ? l.v.s->s : "?";
+        for (const char *p = !strcmp(ls, "Q") ? "QU" : ls; *p && o < outsz - 1; p++) out[o++] = *p;
+    }
+    out[o] = 0;
+    return o;
+}
+static void attack_fx_start(void) {
+    if (!g_attack_fx) {
+        char err[200];
+        g_attack_fx = pam_anim_load("images/pam/fx_attackbutton.pam", NULL, NULL, err, sizeof err);   /* EnableAttackBtnPAM's file; no script id */
+        if (!g_attack_fx) { eng_log("attack button glow: %s", err); return; }
+    }
+    pam_anim_play(g_attack_fx, "effect");
+}
+/* the word changed: the C++ asked the dictionary and told the scripts (TileEngine:ValidWordSpelled(is_valid, n, tiles...)) */
+static void word_changed(void) {
+    char w[64];
+    word_text(w, sizeof w);
+    int was = g_valid;
+    g_valid = g_nword >= 3 && eng_dict_check(w);
+    Value args[2 + GRID_N * GRID_N];
+    args[0] = vbool(g_valid); args[1] = vnum(g_nword);
+    for (int k = 0; k < g_nword; k++) args[2 + k] = g_grid[g_word[k]];
+    call_global_m("gTileEngine", "ValidWordSpelled", args, 2 + g_nword, NULL);
+    if (g_valid && !was) attack_fx_start();
+    eng_log("word: %s (%d tiles) -> %s", g_nword ? w : "(empty)", g_nword, g_valid ? "valid" : g_nword < 3 ? "too short or incomplete" : "not in the dictionary");
+}
+static void set_hover(int i) {
+    if (i == g_hover) return;
+    if (g_hover >= 0) { Value t = tile_lua(g_hover); Value a = vbool(0); table_sets(L, g_grid[g_hover].v.h, "_hil", vbool(0)); if (t.t == T_TABLE) call_m(t, "Hilited", &a, 1, NULL); }
+    g_hover = i;
+    if (i >= 0) { Value t = tile_lua(i); Value a = vbool(1); table_sets(L, g_grid[i].v.h, "_hil", vbool(1)); if (t.t == T_TABLE) call_m(t, "Hilited", &a, 1, NULL); }
+}
+static void select_tile(int i) {
+    if (in_word(i) >= 0 || g_nword >= GRID_N * GRID_N) return;
+    double x, y;
+    cell_xy(i, &x, &y);
+    Value args[3] = {g_grid[i], vnum(g_mx), vnum(g_my)}, ok;
+    if (call_global_m("gTileEngine", "CanSelect", args, 3, &ok) < 0 || ok.t != T_BOOL || !ok.v.b) { eng_log("board rule: CanSelect said no (the player's turn is not idle yet?)"); return; }
+    set_hover(-1);
+    g_word[g_nword++] = i;
+    Value t = tile_lua(i), a = vbool(1);
+    if (t.t == T_TABLE) call_m(t, "Selected", &a, 1, NULL);
+    layout();
+    word_changed();
+}
+/* remove word position k and everything to its right (readme: left-click on a spelled letter) */
+static void deselect_from(int k) {
+    if (k < 0 || k >= g_nword) return;
+    int all = k == 0;
+    for (int j = k; j < g_nword; j++) { Value t = tile_lua(g_word[j]), a = vbool(0); if (t.t == T_TABLE) call_m(t, "Selected", &a, 1, NULL); }
+    g_nword = k;
+    layout();
+    word_changed();
+    if (all) call_global_m("gTileEngine", "DeselectedAllTiles", NULL, 0, NULL);
+}
+static int c_DeselectAllTiles(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; deselect_from(0); return 0; }
+static int c_RehupMouse(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return 0; }   /* the hover is re-derived on the next mouse move */
+static int c_IsHilited(VM *Lx, Value *a, int n) { (void)Lx; Value v = n > 0 && a[0].t == T_TABLE ? table_gets(a[0].v.h, "_hil") : NILV; return vm_ret(L, vbool(v.t == T_BOOL && v.v.b)); }
+static int hit_grid(int x, int y) {
+    for (int i = 0; i < GRID_N * GRID_N; i++) {
+        if (in_word(i) >= 0 || g_tm[i].moving) continue;
+        double cx, cy; cell_xy(i, &cx, &cy);
+        if (x >= cx && x < cx + 50 && y >= cy && y < cy + 50) return i;
+    }
+    return -1;
+}
+static int hit_row(int x, int y) {
+    for (int k = g_nword - 1; k >= 0; k--) { double sx, sy; slot_xy(k, g_nword, &sx, &sy); if (x >= sx && x < sx + 50 && y >= sy && y < sy + 50) return k; }
+    return -1;
+}
+#define ATK_X 279
+#define ATK_Y 541
+static int attack_lit(void) { return g_valid && !g_attack_disabled; }
+static void do_attack(void) {
+    if (!attack_lit()) return;
+    char w[64]; word_text(w, sizeof w);
+    g_attack_fired++;
+    eng_log("attack pressed with %s: damage, the word display and the enemy's turn come with M5 (nothing happens yet)", w);
+}
+void eng_battle_mouse_move(int x, int y) { g_mx = x; g_my = y; if (g_cursor < 0 || 1) set_hover(hit_grid(x, y)); }
+void eng_battle_mouse(int x, int y, int button, int down) {
+    g_mx = x; g_my = y;
+    if (global_v("gBattleEngine").t != T_TABLE) return;
+    if (button == 1 && !down) { g_attack_down = 0; return; }
+    if (!down) return;
+    if (button == 3) { if (g_nword) deselect_from(0); return; }        /* readme: right-click returns all tiles (the owner's description differs: question 2) */
+    if (button != 1) return;
+    int k = hit_row(x, y);
+    if (k >= 0) { deselect_from(k); return; }
+    int i = hit_grid(x, y);
+    if (i >= 0) { select_tile(i); return; }
+    if (x >= ATK_X && x < ATK_X + 244 && y >= ATK_Y && y < ATK_Y + 60) { g_attack_down = 1; do_attack(); }
+}
+void eng_battle_key(int key) {
+    if (global_v("gBattleEngine").t != T_TABLE) return;
+    int n = GRID_N * GRID_N;
+    switch (key) {
+    case GFX_KEY_ENTER: case GFX_KEY_4: case GFX_KEY_SQUARE: do_attack(); break;                 /* readme: Enter or 4; Vita: square */
+    case GFX_KEY_BACKSPACE: case GFX_KEY_CIRCLE: if (g_nword) deselect_from(g_nword - 1); break;  /* the last tile */
+    case GFX_KEY_TRIANGLE: if (g_nword) deselect_from(0); break;
+    case GFX_KEY_L: eng_log("scramble (L): comes with a later milestone (it costs a turn)"); break;
+    case GFX_KEY_LEFT: case GFX_KEY_RIGHT: case GFX_KEY_UP: case GFX_KEY_DOWN: {   /* D-pad cursor over the grid; the hover glow is the cursor */
+        int c = g_cursor < 0 ? 0 : g_cursor;
+        if (g_cursor >= 0) {
+            int cx = c % GRID_N, cy = c / GRID_N;
+            if (key == GFX_KEY_LEFT) cx = (cx + GRID_N - 1) % GRID_N;
+            if (key == GFX_KEY_RIGHT) cx = (cx + 1) % GRID_N;
+            if (key == GFX_KEY_UP) cy = (cy + GRID_N - 1) % GRID_N;
+            if (key == GFX_KEY_DOWN) cy = (cy + 1) % GRID_N;
+            c = cy * GRID_N + cx;
+        }
+        g_cursor = c;
+        set_hover(in_word(c) < 0 ? c : -1);
+        break; }
+    case GFX_KEY_CROSS: case GFX_KEY_SPACE:
+        if (g_cursor >= 0 && in_word(g_cursor) < 0) { int c = g_cursor; select_tile(c); (void)n; }
+        break;
+    default: break;
+    }
+}
+int eng_battle_word(char *out, int outsz, int *valid, int *attack_lit_out) {
+    word_text(out, outsz);
+    if (valid) *valid = g_valid;
+    if (attack_lit_out) *attack_lit_out = attack_lit();
+    return g_nword;
+}
 /* a tile object per cell, registered with the tile engine as the C++ did (TileEngine:RegisterTile(tile, letter) sets the letter and the base animation) */
 static int board_setup(const char *letters) {
     Table *keep = reg("eng_tiles");
@@ -151,13 +397,19 @@ static int board_setup(const char *letters) {
         if (call_global_m("gTileEngine", "RegisterTile", args, 2, NULL) < 0) return -1;
         g_grid[i] = cobj;
         table_set(L, keep, vnum(i), cobj);
+        double x, y; cell_xy(i, &x, &y);
+        g_tm[i] = (TileMove){x, y, x, y, x, y, 1, 0};
+        Value xy[3] = {cobj, vnum(x), vnum(y)};
+        call_global_m("gTileEngine", "TileXYChanged", xy, 3, NULL);
     }
+    g_nword = 0; g_valid = 0; g_hover = -1; g_cursor = -1;
     return 0;
 }
 /* Button positions: findpos on reference/native/battle.png, FINDPOS_SHOT=1 (docs/battle_plan.md). Cels: 0 normal, 1 hover, 2 pressed, 3 disabled
- * (read off the strips; Attack also has 4 = "Immune"). Attack at 279,541 (60% of pixels within 12 levels, the rest is the state difference), Scramble 64,564
- * (66%), Menu 571,564 (58%). In frames 04 and 06 (chapters 1 and 2) Scramble is the grey cel: BattleEngine calls gBoard:SetScrambleVisible(false) there,
- * which we draw as the disabled cel. TODO(verify). */
+ * (read off the strips; Attack also has 4 = "Immune"). Attack at 279,541, Scramble 64,564, Menu 571,564. In frames 04 and 06 (chapters 1 and 2) Scramble is the
+ * grey cel: BattleEngine calls gBoard:SetScrambleVisible(false) there, which we draw as the disabled cel. The Attack button is cel 0 when the word is valid
+ * (frame 04: green) and cel 3 otherwise (native/battle.png, frame 06: grey); cel 1 on hover and 2 pressed are guesses (docs/battle_questions.md 3).
+ * The glow around it is images/pam/fx_attackbutton.pam (EnableAttackBtnPAM), origin placed so its 308x80 box surrounds the 244x60 button. TODO(verify) */
 static void draw_cel(Painter *pt, const char *id, int cel, int x, int y) {
     int cols = 1, rows = 1;
     const Image *im = eng_image(id, &cols, &rows);
@@ -166,17 +418,22 @@ static void draw_cel(Painter *pt, const char *id, int cel, int x, int y) {
     pt->blit(pt, id, im, (cel % cols) * cw, (cel / cols) * ch, cw, ch, x, y, NULL);
 }
 static void board_draw_buttons(Painter *pt) {
-    draw_cel(pt, "IMAGE_BUTTON_ATTACK", g_attack_disabled ? 3 : 0, 279, 541);       /* valid word -> cel 0 comes with M4 */
+    int lit = attack_lit(), over = g_mx >= ATK_X && g_mx < ATK_X + 244 && g_my >= ATK_Y && g_my < ATK_Y + 60;
+    if (lit && g_attack_fx) pam_anim_draw(g_attack_fx, pt, (float)(ATK_X - 32), (float)(ATK_Y - 10), NULL);
+    draw_cel(pt, "IMAGE_BUTTON_ATTACK", !lit ? 3 : g_attack_down ? 2 : over ? 1 : 0, ATK_X, ATK_Y);
     draw_cel(pt, "IMAGE_BUTTON_SCRAMBLE", !g_scramble_visible || g_scramble_disabled ? 3 : 0, 64, 564);
     draw_cel(pt, "IMAGE_BUTTON_MENU", 0, 571, 564);
 }
 static void board_draw_tiles(Value g) {
-    Value args[3 + GRID_N * GRID_N * 3];
+    Value args[2 + GRID_N * GRID_N * 3];
     int k = 0;
     args[k++] = g; args[k++] = vbool(0);
-    for (int r = 0; r < GRID_N; r++)
-        for (int c = 0; c < GRID_N; c++) { args[k++] = g_grid[r * GRID_N + c]; args[k++] = vnum(GRID_X + c * 50); args[k++] = vnum(GRID_Y + r * 50); }
-    call_global_m("gTileEngine", "Draw", args, k, NULL);
+    for (int i = 0; i < GRID_N * GRID_N; i++) if (in_word(i) < 0) { args[k++] = g_grid[i]; args[k++] = vnum(g_tm[i].x); args[k++] = vnum(g_tm[i].y); }
+    if (k > 2) call_global_m("gTileEngine", "Draw", args, k, NULL);
+    k = 2;
+    args[0] = g; args[1] = vbool(1);                  /* the word: draw_extra_stuff = true draws the word-power sparkles under the tiles */
+    for (int w = 0; w < g_nword; w++) { int i = g_word[w]; args[k++] = g_grid[i]; args[k++] = vnum(g_tm[i].x); args[k++] = vnum(g_tm[i].y); }
+    if (k > 2) call_global_m("gTileEngine", "Draw", args, k, NULL);
 }
 static int a_false(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(0)); }
 static int a_true(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(1)); }
@@ -199,6 +456,16 @@ int eng_battle_start(void) {
             for (int i = 0; lb[i].letters; i++)
                 for (const char *p = lb[i].letters; *p; p++) { char key[2] = {*p, 0}; table_sets(L, ol.v.h, key, vnum(lb[i].v)); }
     }
+    {   /* a profile that has been through chapter 1's tutorial: Tutorial.NeedsStageTutorial reads SeenStageDialog (list of {mChapter, mStage, mBook}), and with it
+         * HasInitialTileDialog is false, so InitChapterStart calls the enemy's ChapterInit (the engage animation) at once. Without it the enemy waits for the intro
+         * dialogs (convpanel, not built) and the tutorial's forced letter order (TileEngine:CanSelect) applies. TODO: the tutorial itself (a later milestone). */
+        Table *e = vm_newtable(), *list = vm_newtable();
+        table_sets(L, e, "mChapter", vnum(1)); table_sets(L, e, "mStage", vnum(0)); table_sets(L, e, "mBook", vnum(1));
+        table_set(L, list, vnum(0), vtab(e));
+        table_sets(L, store(), "SeenStageDialog", vtab(list));
+        table_sets(L, store(), "NeedsIntroTileHelp", vbool(0));
+        eng_log("profile default: SeenStageDialog = chapter 1 stage 0 of book 1, NeedsIntroTileHelp = false (the tutorial is skipped)");
+    }
     eng_log("battle 1/4: gBookManager (BookManager.NewCObject), LoadBookScripts, select book 1 chapter 1 (no map screen: Setup builds the map's buttons)");
     g_bm_c = new_cobj("BookManager");
     table_sets(L, L->registry, "eng_bm_c", g_bm_c);
@@ -215,8 +482,12 @@ int eng_battle_start(void) {
     }
     eng_log("battle 2/4: gBookManager:StartGame()");
     if (call_global_m("gBookManager", "StartGame", NULL, 0, &out) < 0) return -1;
-    eng_log("battle 3/4: the 4x4 board (M2 test board: the letters of reference/native/battle.png; the original's letter choice is docs/battle_questions.md 8)");
-    if (board_setup("DSBTUBRRAOJUUTIA") < 0) return -1;
+    {
+        char letters[GRID_N * GRID_N + 1];
+        if (g_fixed_board) snprintf(letters, sizeof letters, "%s", g_fixed_board); else make_board(letters);
+        eng_log("battle 3/4: the 4x4 board %s (%s)", letters, g_fixed_board ? "fixed by the caller" : "PLACEHOLDER letter draw, docs/battle_questions.md 9");
+        if (board_setup(letters) < 0) return -1;
+    }
     eng_log("battle 4/4: ready (gBoard %s, gBattleEngine %s)", vm_typename(global_v("gBoard").t), vm_typename(global_v("gBattleEngine").t));
     return 0;
 }
@@ -379,12 +650,12 @@ static void battle_register(void) {
         ct->meta = cmt;
         table_sets(L, L->globals, "convpanel", vtab(ct));
     }
-    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_false}, {"IsHilited", c_false}, {"IsSelected", c_false}, {"CursorIsOverGrid", c_false}, {NULL, NULL}};
+    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_false}, {"IsHilited", c_IsHilited}, {"LuaSetScale", c_noop}, {"IsSelected", c_false}, {"ValidateWord", c_ValidateWord}, {"DeselectAllTiles", c_DeselectAllTiles}, {"RehupMouse", c_RehupMouse}, {"CursorIsOverGrid", c_false}, {NULL, NULL}};
     add_methods("CObj", cobj_b);
     Value sx = table_gets(L->globals, "sexy");
     if (sx.t == T_TABLE) table_sets(L, sx.v.h, "GetOffsetRectFromImage", vcf(s_GetOffsetRectFromImage));
     /* the tooltip object: every method is a silent no-op until tooltips are drawn (not needed for the first battle) */
-    static const char *const tip_stubs[] = {"SetDisplayDelay", "ClearText", "AddText", "SetXY", "SetActivationRegion", "SetShortText", "SetText", "SetArrowDir",
+    static const char *const tip_stubs[] = {"SetDisplayDelay", "ClearText", "AddText", "SetXY", "SetActivationRegion", "SetShortText", "SetText", "SetArrowDir", "Disable", "Enable", "GetActivationRegion", "SetX", "SetY",
         "SetEnabled", "SetVisible", "Show", "Hide", "SetBounds", "SetActive", NULL};
     new_class("Tooltip", NULL, tip_stubs);
 }
@@ -402,6 +673,8 @@ void eng_battle_update(double dt) {
         g_tick_acc -= 0.01;
         for (int i = 0; g_upd_objs[i]; i++) call_global_m(g_upd_objs[i], "Update", NULL, 0, NULL);
         tiles_update();
+        tiles_move_tick();
+        if (g_attack_fx && attack_lit()) pam_anim_tick(g_attack_fx);
     }
     Value fr = vnum(dt / 0.01);
     call_global_m("gBattleEngine", "UpdateF", &fr, 1, NULL);
