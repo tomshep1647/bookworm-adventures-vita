@@ -70,6 +70,10 @@ grep -E 'mmlex.pam +frame +(0|72):|all checks|skipped' build/pamplayer.out
 python3 tests/pamrender_test.py > build/pamrender.out || { cat build/pamrender.out; exit 1; }
 tail -2 build/pamrender.out
 echo "log checks:"
+if command -v ffmpeg >/dev/null; then       # tools/frames.py (reads recordings with ffmpeg): synthetic clips, no game data
+    python3 tests/frames_test.py > build/frames_test.out 2>&1 || { grep -E '^FAIL|Error|frames.py' build/frames_test.out | head; exit 1; }
+    tail -1 build/frames_test.out
+else echo "frames.py tests skipped: no ffmpeg"; fi
 LOGTMP=build/logtest.tmp; rm -rf "$LOGTMP"
 ${LOGTEST:-./build/logtest} "$LOGTMP" > build/logtest.out || { grep -E '^FAIL' build/logtest.out; tail -1 build/logtest.out; exit 1; }
 tail -1 build/logtest.out
