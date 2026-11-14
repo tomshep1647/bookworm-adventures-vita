@@ -994,6 +994,35 @@ EngLive eng_live_counts(void) {
     return e;
 }
 void eng_gc_collect(void) { vm_gc_collect(L); }
+unsigned long long eng_insn_count(void) { return L->insn_count; }
+EngHeapReport eng_heap_report(void) {
+    EngHeapReport r; memset(&r, 0, sizeof r);
+    VMCensus tot; VMClassCount cc[16];
+    r.heap_before_kb = (unsigned long)(vm_gc_bytes() / 1024);
+    double t0 = vm_gc_clock ? vm_gc_clock() : 0;
+    vm_gc_collect(L);
+    r.collect_ms = vm_gc_clock ? (vm_gc_clock() - t0) * 1000 : 0;
+    r.ncls = vm_gc_census(&tot, cc, 16);
+    r.heap_kb = (unsigned long)(vm_gc_bytes() / 1024); r.frozen_kb = (unsigned long)(vm_gc_frozen_bytes() / 1024);
+    r.tables = tot.tables; r.table_kb = (unsigned long)(tot.table_bytes / 1024); r.closures = tot.closures;
+    r.strings = tot.strings; r.string_kb = (unsigned long)(tot.string_bytes / 1024); r.groups = tot.groups;
+    for (int i = 0; i < r.ncls; i++) {
+        const char *nm = !cc[i].cls ? "(plain)" : cc[i].cls == (const Table *)-1 ? "(other)" : NULL;
+        if (!nm) {      /* any global that holds the class table; classes are globals in these scripts */
+            Value k = NILV, ok, ov;
+            while (table_next(L->globals, k, &ok, &ov)) { k = ok; if (ok.t == T_STR && ov.t == T_TABLE && ov.v.h == cc[i].cls) { nm = ok.v.s->s; break; } }
+        }
+        snprintf(r.cls[i].name, sizeof r.cls[i].name, "%.31s", nm ? nm : "(anon)");
+        r.cls[i].id = cc[i].cls; r.cls[i].n = cc[i].n; r.cls[i].kb = (unsigned long)(cc[i].bytes / 1024);
+    }
+    return r;
+}
+int eng_heap_report_text(const EngHeapReport *r, char *out, int outsz) {
+    int o = 0;
+    out[0] = 0;
+    for (int i = 0; i < r->ncls && o < outsz - 48; i++) o += snprintf(out + o, (size_t)(outsz - o), " %s=%lu", r->cls[i].name, r->cls[i].n);
+    return o;
+}
 
 /* Collection at a safe point: the main loop calls this between frames (after present). The VM's own threshold (live + 24 MB, vm_gc_set_headroom) stays as a backstop that
  * can fire in the middle of a tick; this soft limit (what can be collected + EngSoftHeadroom) normally fires first, at a place where nothing from C is in flight. */

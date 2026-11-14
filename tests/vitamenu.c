@@ -169,6 +169,25 @@ static void present(void *u, const uint32_t *px) {
     }
 }
 
+/* ---- part 3 (build/vitamenu DATA --battle-debug): the battle loop with the debug mode on, on a fake 60 fps clock ---- */
+static double g_fake_t;
+static double fake_now(void) { g_fake_t += 1e-6; return g_fake_t; }
+static void poll_battle(void) {
+    g_frame++; g_fake_t = g_frame / 60.0;
+    if (g_frame >= 5 && g_frame < 10) gfxsw_touch(1, g_px_lib[0], g_px_lib[1]); else gfxsw_touch(0, 0, 0);   /* 10: lifted, Adventure -> the battle */
+    if (g_frame == 15) menuapp_toggle_debug();                                                                  /* Select */
+    if (g_frame == 1500) gfxsw_quit();
+}
+static void present_none(void *u, const uint32_t *px) { (void)u; (void)px; }
+/* the KB value after `key` on the n-th line containing `needle` (-1 if there is none) */
+static long line_value(const char *path, const char *needle, int nth, const char *key) {
+    FILE *f = fopen(path, "r"); char buf[1600]; long v = -1; int n = 0;
+    if (!f) return -1;
+    while (fgets(buf, sizeof buf, f)) if (strstr(buf, needle) && ++n == nth) { const char *k = strstr(buf, key); if (k) v = atol(k + strlen(key)); break; }
+    fclose(f);
+    return v;
+}
+
 static int count_lines(const char *path, const char *needle) {
     FILE *f = fopen(path, "r"); char buf[1200]; int n = 0;
     if (!f) return -1;
@@ -192,6 +211,24 @@ int main(int argc, char **argv) {
     panel_of(700, 530, &g_px_boot[0], &g_px_boot[1]);
     gfx_shutdown();
     gfxsw_set_output(g_px, SW, SH, SW);
+    if (argc > 2 && !strcmp(argv[2], "--battle-debug")) {
+        const char *lg = "build/vitamenu-battle.log";
+        log_start(lg, "vitamenu battle debug test");
+        gfxsw_set_present(present_none, NULL);
+        MenuAppCfg bcfg = {data, "test-build-id-0123456789", fake_now, memtext, poll_battle, "build/overlay", 0};
+        g_pass = g_fail = 0;
+        check(menuapp_run(&bcfg) == 0, "menuapp_run returned 0");
+        int n = count_lines(lg, "debug gc (battle frame");
+        check(n >= 2, "debug mode: a full collection and a census at least twice in 24 s of battle");
+        check(count_lines(lg, "debug gc classes:") == n, "debug mode: a class line per census");
+        long a = line_value(lg, "debug gc (battle frame", 1, "before, "), b = line_value(lg, "debug gc (battle frame", n, "before, ");
+        check(a > 1000 && b > 1000 && labs(a - b) <= 64, "debug mode: the live heap after a full collection is the same at the first and the last census (+-64 KB)");
+        check(count_lines(lg, "at exit, after a full collection (battle frame") == 1, "the exit line reports the heap after a real collection");
+        long e = line_value(lg, "at exit, after a full collection (battle frame", 1, "before, ");
+        check(e > 1000 && labs(e - b) <= 64, "the live heap at exit equals the last census (+-64 KB)");
+        printf("vitamenu battle debug: %d passed, %d failed; live heap %ld KB at the first census, %ld KB at the last, %ld KB at exit (%s)\n", g_pass, g_fail, a, b, e, lg);
+        return g_fail != 0;
+    }
     MenuAppCfg cfg = {data, "test-build-id-0123456789", now_s, memtext, poll, "build/overlay", 0};
     /* menuapp mounts the data itself; the overlay is the PC one unless the data folder has its own */
     menuapp_battle_enabled = 0;     /* this test is about the menu input */

@@ -1770,3 +1770,40 @@ int vm_prof_top(VMProfRow *out, int max) {
 void vm_prof_reset(void) {
     for (int li = 0; li < 2; li++) for (GCHdr *o = li ? G.all : G.frozen; o; o = o->gcnext) if (o->gctype == GCT_PROTO) { Proto *p = (Proto *)o; p->prof_time = 0; p->prof_insn = 0; p->prof_calls = 0; }
 }
+
+/* heap census: see lvm.h. A small open-addressing map from class to count; when it is full the rest is counted under one overflow group (cls = the map itself is
+ * never a Table, so (const Table *)-1 marks it). */
+#define CENSUS_SLOTS 1024
+int vm_gc_census(VMCensus *tot, VMClassCount *out, int max) {
+    static VMClassCount map[CENSUS_SLOTS]; static unsigned char used[CENSUS_SLOTS];
+    VMClassCount over = {(const Table *)-1, 0, 0};
+    int nused = 0, n = 0;
+    memset(map, 0, sizeof map); memset(used, 0, sizeof used); memset(tot, 0, sizeof *tot);
+    for (GCHdr *o = G.all; o; o = o->gcnext) {
+        if (o->gctype == GCT_CLOSURE) { tot->closures++; tot->closure_bytes += sizeof(Closure) + (size_t)(((Closure *)o)->nup + 1) * sizeof(UpVal *); continue; }
+        if (o->gctype == GCT_UPVAL) { tot->upvals++; continue; }
+        if (o->gctype == GCT_PROTO) { tot->protos++; tot->proto_bytes += proto_bytes((Proto *)o); continue; }
+        Table *t = (Table *)o;
+        size_t b = sizeof(Table) + (size_t)t->cap * sizeof(Node) + (size_t)t->asize * sizeof(Value);
+        tot->tables++; tot->table_bytes += b;
+        const Table *cls = t->meta;
+        if (cls) { Value v = table_gets(t->meta, "__index"); if (v.t == T_TABLE) cls = v.v.h; }
+        size_t h = ((size_t)cls >> 4) % CENSUS_SLOTS;
+        while (used[h] && map[h].cls != cls) h = (h + 1) % CENSUS_SLOTS;
+        if (!used[h]) { if (nused >= CENSUS_SLOTS - 1) { over.n++; over.bytes += b; continue; } used[h] = 1; nused++; map[h].cls = cls; }
+        map[h].n++; map[h].bytes += b;
+    }
+    for (int b = 0; b < STRTAB; b++) for (Str *x = strtab[b]; x; x = x->next) { tot->strings++; tot->string_bytes += sizeof(Str) + (size_t)x->len; }
+    tot->groups = (unsigned long)nused + (over.n ? 1 : 0);
+    for (int i = 0; i <= CENSUS_SLOTS; i++) {
+        VMClassCount c;
+        if (i == CENSUS_SLOTS) { if (!over.n) break; c = over; } else { if (!used[i]) continue; c = map[i]; }
+        int at;
+        if (n < max) at = n++;
+        else if (c.n > out[max - 1].n) at = max - 1;
+        else continue;
+        out[at] = c;
+        while (at > 0 && (out[at].n > out[at - 1].n || (out[at].n == out[at - 1].n && out[at].cls < out[at - 1].cls))) { VMClassCount x = out[at]; out[at] = out[at - 1]; out[at - 1] = x; at--; }
+    }
+    return n;
+}

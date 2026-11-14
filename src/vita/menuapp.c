@@ -34,7 +34,7 @@ static void activate(int b) {
 }
 
 static int g_debug, g_have_touch, g_tx, g_ty;
-void menuapp_toggle_debug(void) { g_debug = !g_debug; log_line("touch debug mode %s", g_debug ? "ON (crosshair + hit boxes)" : "off"); }
+void menuapp_toggle_debug(void) { g_debug = !g_debug; log_line("debug mode %s", g_debug ? "ON (crosshair + hit boxes; in battle: a full collection and a heap census every 10 s)" : "off"); }
 int menuapp_debug_on(void) { return g_debug; }
 
 /* debug mode only: one log line per finger event (moves only when the target changes) */
@@ -93,6 +93,18 @@ static void log_gc_mem(const char *when) {
              when, g.collections, g.automatic, g.seconds * 1000.0, g.longest * 1000.0,
              (unsigned long)(vm_gc_bytes() / 1024), (unsigned long)(g.peak / 1024), (unsigned long)(g.threshold / 1024));
     log_line("%s: %s", when, mem);
+}
+
+/* one full collection, then the census: heap before and after, object counts, live tables per class, the engine's own counters */
+static void log_heap_report(const char *when, int frame) {
+    EngHeapReport r = eng_heap_report();
+    EngLive el = eng_live_counts();
+    char cls[400];
+    eng_heap_report_text(&r, cls, sizeof cls);
+    log_line("%s (battle frame %d): heap %lu KB before, %lu KB live after a full collection (%.1f ms; %lu KB of it frozen code); tables %lu (%lu KB) in %lu classes, closures %lu, strings %lu (%lu KB); pam %lu (made %lu, deleted %lu), linked objects %lu, registry %lu",
+             when, frame, r.heap_before_kb, r.heap_kb, r.collect_ms, r.frozen_kb, r.tables, r.table_kb, r.groups, r.closures, r.strings, r.string_kb,
+             el.pam_live, el.pam_made, el.pam_dropped, el.linked, el.registry);
+    log_line("%s classes:%s", when, cls);
 }
 
 /* a small static text label (debug font) as a texture, drawn 1:1 in the screen's black bars */
@@ -188,6 +200,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
     double frame_start = cfg->now(), last_anim = frame_start;
     log_line("menu loop: start");
     int in_battle = 0, bframes = 0, bwin = 0, bstat_lines = 0;
+    double dbg_gc_t = 0;
     double bwin_start_t = 0;
     BFrame pf; memset(&pf, 0, sizeof pf);
     BWin bw; memset(&bw, 0, sizeof bw);
@@ -296,6 +309,10 @@ int menuapp_run(const MenuAppCfg *cfg) {
             double end = cfg->now();
             double g0 = cfg->now();
             eng_gc_step();               /* safe point: between frames, nothing from C in flight */
+            if (g_debug && end - dbg_gc_t >= 10.0) {      /* debug mode (Select): a full collection every 10 s and what is alive after it (docs/leaks.md); the pause counts as this frame's gc */
+                dbg_gc_t = end;
+                log_heap_report("debug gc", bframes);
+            }
             double gc_t = cfg->now() - g0;
             log_tick();                  /* flushes the buffered log when 5 s are due; counted in this frame's tail */
             pf.valid = 1; pf.ft = frame_start; pf.a = a; pf.b = b; pf.c = c; pf.end = end; pf.lg0 = lg_top; pf.lgup = lg_b - lg_a; pf.gc = gc_t;
@@ -341,7 +358,8 @@ int menuapp_run(const MenuAppCfg *cfg) {
     log_line("loop: end after %d menu frames and %d battle frames", frames, bframes);
     log_set_buffered(0);          /* flushes the rest */
     (void)bwin_start_t;
-    log_gc_mem("at exit");
+    log_gc_mem("at exit (no collection yet: live + garbage since the last one)");
+    if (in_battle) log_heap_report("at exit, after a full collection", bframes);
     log_tex("at exit", &gp);
     gfx_painter_free(&gp);
     gfx_texture_destroy(lab);

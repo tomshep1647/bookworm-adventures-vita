@@ -55,6 +55,10 @@ fi
 echo "Vita menu mode on PC (touch mapping, scripted menu loop on the software gfx backend):"
 ./build/vitamenu $([ -f input/main.pak ] && echo input/main.pak || echo none) > build/vitamenu.out 2>&1 || { grep FAIL build/vitamenu.out; tail -2 build/vitamenu.out; exit 1; }
 tail -1 build/vitamenu.out
+if [ -f input/main.pak ]; then
+    ./build/vitamenu input/main.pak --battle-debug > build/vitamenu-battle.out 2>&1 || { grep FAIL build/vitamenu-battle.out; tail -2 build/vitamenu-battle.out; exit 1; }
+    tail -1 build/vitamenu-battle.out
+fi
 echo "menu input checks (mapping, touch snapping, D-pad navigation, key repeat):"
 ./build/menuinput $([ -f input/main.pak ] && echo input/main.pak || echo none) > build/menuinput.out 2>&1 || { grep FAIL build/menuinput.out; tail -2 build/menuinput.out; exit 1; }
 tail -1 build/menuinput.out
@@ -148,7 +152,7 @@ if [ -f input/main.pak ]; then
     echo "word effects: glow pulse, sparkle cels and fade, Attack glow loop (tests/fxtest.c)"
     ./build/fxtest > build/fxtest.out 2>&1 || { grep -E '^FAIL' build/fxtest.out; tail -1 build/fxtest.out; exit 1; }
     tail -1 build/fxtest.out
-    echo "soak: 8000 frames of scripted clicks, removals and Attack presses; live counts and tick cost must not grow (tests/soak.c, docs/leaks.md)"
+    echo "soak: 8000 frames (6 cycles): valid 3- and 11-tile words with glow and sparkles, 12/16-tile rows, every clear; live counts, per-class counts and cost per phase must not grow (tests/soak.c, docs/leaks.md)"
     ./build/soak --frames 8000 --soft --quiet > build/soak.out 2>&1 || { grep -E '^(FAIL|soak|gc)' build/soak.out | head; exit 1; }
     grep -E '^(gc|soak:)' build/soak.out
     echo "word building: selection, removal, clear, dictionary and the Attack button state pass"

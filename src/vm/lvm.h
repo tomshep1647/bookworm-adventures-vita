@@ -137,6 +137,12 @@ extern double (*vm_gc_clock)(void);
 VMGCStats vm_gc_stats(void);
 typedef struct { unsigned long tables, closures, strings; } VMObjCounts;   /* live now (since the last collection plus what was allocated after) */
 VMObjCounts vm_obj_counts(void);
+/* Heap census (debugging; call right after vm_gc_collect so only live objects are counted). Tables are grouped by class: the table their metatable's __index
+ * points at (or the metatable itself; NULL = no metatable). out[] gets the max biggest groups by count, descending; the return value is the number filled.
+ * Frozen prototypes and strings are not in the totals except `strings`/`string_bytes`, which count every interned string. */
+typedef struct { const Table *cls; unsigned long n; size_t bytes; } VMClassCount;
+typedef struct { unsigned long tables, closures, upvals, protos, strings, groups; size_t table_bytes, closure_bytes, proto_bytes, string_bytes; } VMCensus;
+int vm_gc_census(VMCensus *tot, VMClassCount *out, int max);
 /* Freeze the loaded code: one collection, then every prototype that is alive (code, constants, line info, and their strings) moves to a permanent list
  * that marking and sweeping skip. Prototypes are immutable and only point at strings and child prototypes, so nothing can hide from the collector.
  * Call after the scripts are loaded. Returns the bytes frozen. The next collection's threshold is computed from the heap without them. */

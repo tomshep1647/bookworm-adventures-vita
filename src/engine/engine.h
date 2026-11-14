@@ -74,6 +74,16 @@ int eng_gc_step(void);                              /* call between frames: coll
 void eng_gc_step_stats(unsigned long *n, double *total_s, double *worst_s);
 int eng_test_set_color_table(int r, int g, int b, int a, unsigned char out[4]);   /* test hook: Graphics:SetColor(Color table) and the resulting state */
 int eng_attack_fx_state(int *frame, int *stopped, int *nframes);                  /* test hook: the Attack glow PAM (0 if not created yet) */
+/* Heap report (debugging; tests/soak.c and the Vita debug mode): one full collection, then what is alive. cls[] = the biggest groups of tables by class
+ * (the global the metatable's __index is stored under; "(plain)" = no metatable, "(anon)" = a class no global names). id is stable for the session. */
+typedef struct {
+    unsigned long heap_before_kb, heap_kb, frozen_kb, tables, table_kb, closures, strings, string_kb, groups;
+    double collect_ms;
+    struct { char name[32]; const void *id; unsigned long n, kb; } cls[16]; int ncls;
+} EngHeapReport;
+EngHeapReport eng_heap_report(void);
+int eng_heap_report_text(const EngHeapReport *r, char *out, int outsz);   /* the classes as " Name=count ..." */
+unsigned long long eng_insn_count(void);          /* VM instructions executed so far (deterministic cost measure) */
 void eng_gc_collect(void);                         /* a full collection between frames (nothing from C is held outside the registry/stack then) */
 void eng_battle_update(double dt);          /* game time passes (100 updates/s inside) */
 void eng_battle_draw(struct Painter *pt);   /* one frame through the painter */

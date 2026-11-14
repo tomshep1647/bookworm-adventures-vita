@@ -1,6 +1,9 @@
 /* soak.c - long battle run on PC with scripted tile clicks, word removals and Attack presses (docs/leaks.md).
- *   build/soak [--frames N] [--draw-every K] [DATA]
- * Runs N frames (default 20000) at 60 fps of game time. At every window of 1000 frames it forces a collection and records the live objects
+ *   build/soak [--frames N] [--draw-every K] [--no-collect] [DATA]
+ * Runs N frames (default 20000) at 60 fps of game time, a 1140-frame cycle (see build_cycle): a valid 3-tile word held with the glow and the sparkles, removals, D-pad
+ * picks, a valid 11-tile word (oscillators, word bubble), a 12-tile and a 16-tile row, and every way of clearing. The Lua draw runs every frame through a counting
+ * painter (pixels only every K-th frame). At the end of every cycle (nothing selected) it forces a collection and records the live objects, also per class
+ * (Lua tables/closures/strings, PAM instances and the clone/delete balance, Graphics and image slots, registry, linked objects, list sizes),
  * (Lua tables/closures/strings, PAM instances and the clone/delete balance, Graphics and image slots, registry, linked objects, list sizes),
  * the live heap after the collection, the tick cost and the icase fallback calls. FAILS if, comparing the last windows to the second one, a live
  * count or the heap grew beyond a small allowance, or the cost per tick (instructions-free: wall time, so a wide factor) grew. */
@@ -15,10 +18,67 @@
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec * 1e-9; }
 
 #define MAXW 64
-typedef struct { unsigned long tables, closures, strings, pam_live, pam_made, pam_dropped, gfx, img, registry, linked, cobjs, heap_kb, icase; double tick_ms, tick_worst_ms; unsigned long list_max; } Win;
+#define NCLS 16
+enum { PH_TRANS, PH_IDLE, PH_VALID3, PH_VALID11, PH_ROW12, PH_ROW16, PH_IDLE_END, PH_N };
+static const char *const ph_name[PH_N] = {"transitions", "idle after a clear", "valid 3-tile word held", "valid 11-tile word held", "12-tile row held (not a word)", "16-tile row held", "idle at the cycle's end"};
+typedef struct { unsigned long frames; unsigned long long insn, garbage; double s; } PhAcc;   /* garbage: bytes allocated (heap growth between collections) in update + draw */
+typedef struct { unsigned long tables, closures, strings, pam_live, pam_made, pam_dropped, gfx, img, registry, linked, cobjs, heap_kb, heap_before_kb, icase; double tick_ms, tick_worst_ms; unsigned long list_max;
+                 EngHeapReport hr; PhAcc ph[PH_N]; } Win;
 
 static unsigned long rnd_state = 12345;
 static unsigned rnd(unsigned n) { rnd_state = rnd_state * 1103515245u + 12345u; return (unsigned)((rnd_state >> 16) & 0x7FFF) % n; }
+
+/* ---- the cycle: events at frame offsets ---- */
+#define BOARD "OUTSTANDINGBUDAE"       /* 4x4, row by row: OUTSTANDING = cells 0..10, BUD = 11, 12, 13 */
+enum { EV_PHASE, EV_CELL, EV_SLOT, EV_RCLICK, EV_KEY, EV_ATTACK, EV_RANDOM, EV_EXPECT };
+typedef struct { int at, kind, a, b; } Ev;
+static Ev g_ev[160]; static int g_nev, g_cycle_len;
+static void ev(int at, int kind, int a, int b) { Ev e = {at, kind, a, b}; g_ev[g_nev++] = e; }
+static void build_cycle(void) {
+    int t = 0;
+    ev(t, EV_PHASE, PH_TRANS, 0); ev(t, EV_RCLICK, 0, 0); t += 12;
+    ev(t, EV_PHASE, PH_IDLE, 0); t += 60;
+    ev(t, EV_PHASE, PH_TRANS, 0);
+    ev(t, EV_CELL, 11, 0); ev(t + 12, EV_CELL, 12, 0); ev(t + 24, EV_CELL, 13, 0); t += 42;          /* B U D */
+    ev(t, EV_EXPECT, 3, 1); ev(t, EV_PHASE, PH_VALID3, 0); ev(t + 66, EV_ATTACK, 0, 0); t += 120;   /* held 2 s: glow pam loops, sparkles relaunch */
+    ev(t, EV_PHASE, PH_TRANS, 0);
+    ev(t, EV_SLOT, 1, 3); t += 12;                                                                    /* click the 2nd spelled letter: it and the ones after it go back */
+    for (int i = 0; i < 4; i++) { ev(t, EV_RANDOM, 0, 0); t += 12; }                                 /* random cells: adds, double adds, nothing */
+    ev(t, EV_KEY, GFX_KEY_RIGHT, 0); ev(t + 2, EV_KEY, GFX_KEY_CROSS, 0); ev(t + 14, EV_KEY, GFX_KEY_DOWN, 0); ev(t + 16, EV_KEY, GFX_KEY_CROSS, 0); t += 28;   /* D-pad picks */
+    ev(t, EV_KEY, GFX_KEY_CIRCLE, 0); t += 12;                                                        /* the last tile back */
+    ev(t, EV_RCLICK, 0, 0); t += 12;                                                                  /* all back */
+    for (int i = 0; i <= 10; i++) { ev(t, EV_CELL, i, 0); t += 12; }                                  /* O U T S T A N D I N G */
+    t += 6;
+    ev(t, EV_EXPECT, 11, 1); ev(t, EV_PHASE, PH_VALID11, 0); ev(t + 44, EV_ATTACK, 0, 0); t += 150;
+    ev(t, EV_PHASE, PH_TRANS, 0);
+    for (int i = 0; i < 3; i++) { ev(t, EV_KEY, GFX_KEY_CIRCLE, 0); t += 12; }
+    ev(t, EV_KEY, GFX_KEY_TRIANGLE, 0); t += 18;                                                      /* all back */
+    for (int i = 15; i >= 4; i--) { ev(t, EV_CELL, i, 0); t += 12; }                                  /* 12 tiles, not a word */
+    t += 6;
+    ev(t, EV_EXPECT, 12, 0); ev(t, EV_PHASE, PH_ROW12, 0); t += 60;
+    ev(t, EV_PHASE, PH_TRANS, 0);
+    for (int i = 3; i >= 0; i--) { ev(t, EV_CELL, i, 0); t += 12; }
+    t += 6;
+    ev(t, EV_EXPECT, 16, 0); ev(t, EV_PHASE, PH_ROW16, 0); t += 60;
+    ev(t, EV_PHASE, PH_TRANS, 0); ev(t, EV_SLOT, 0, 16); t += 16;                                     /* click the first letter: everything goes back */
+    ev(t, EV_EXPECT, 0, 0); ev(t, EV_PHASE, PH_IDLE_END, 0);
+    g_cycle_len = 1140;
+    if (t + 60 > g_cycle_len) { fprintf(stderr, "soak: cycle script is %d frames, longer than the cycle\n", t); exit(2); }
+}
+
+/* counts what the Lua draw asks for; pixels only when `pixels` is set (the software canvas costs ~5 ms a frame) */
+typedef struct { Painter base; CanvasPainter cp; int pixels; unsigned long glow, sparkle, draws; } CountPainter;
+static void cnt_blit(Painter *p, const char *key, const Image *img, int sx, int sy, int sw, int sh, int dx, int dy, const Rgba *tint) {
+    CountPainter *r = (CountPainter *)p; r->draws++;
+    if (r->pixels) r->cp.base.blit(&r->cp.base, key, img, sx, sy, sw, sh, dx, dy, tint);
+}
+static void cnt_fill(Painter *p, int x, int y, int w, int h, Rgba c) { CountPainter *r = (CountPainter *)p; r->draws++; if (r->pixels) r->cp.base.fill(&r->cp.base, x, y, w, h, c); }
+static void cnt_quad(Painter *p, const char *key, const Image *img, const GfxQuad *q) {
+    CountPainter *r = (CountPainter *)p; r->draws++;
+    if (strstr(key, "WORDPOWER_GLOW")) r->glow++; else if (strstr(key, "SPARKLE")) r->sparkle++;
+    if (r->pixels) r->cp.base.draw_quad(&r->cp.base, key, img, q);
+}
+static void click(int x, int y, int button) { eng_battle_mouse_move(x, y); eng_battle_mouse(x, y, button, 1); eng_battle_mouse(x, y, button, 0); }
 
 int main(int argc, char **argv) {
     const char *data = "input/main.pak";
@@ -30,63 +90,106 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--soft")) soft = 1;                      /* collect at the soft limit between frames (eng_gc_step), like the Vita loop */
         else if (!strcmp(argv[i], "--no-freeze")) freeze = 0;
         else if (!strcmp(argv[i], "--quiet")) verbose = 0;
-        else if (!strcmp(argv[i], "--no-collect")) collect = 0;      /* leave the garbage: does the cost follow the heap between collections? (the heap column then includes garbage) */
+        else if (!strcmp(argv[i], "--no-collect")) collect = 0;      /* no forced collections, like the Vita loop of build 2c7fea8: the heap column is then live + garbage (the sawtooth) */
         else data = argv[i];
     }
     char err[400];
     vm_gc_clock = now_s;
+    build_cycle();
     if (eng_init(data, err, sizeof err) != 0) { fprintf(stderr, "%s\n", err); return 1; }
     if (!fs_overlay_path()) fs_set_overlay("build/overlay");
     eng_boot();
-    eng_battle_fix_board("DSBTUBRRAOJUUTIA");
+    eng_battle_fix_board(BOARD);
     if (eng_battle_start() != 0) { fprintf(stderr, "battle start failed\n"); return 1; }
     Canvas c; canvas_init(&c, 800, 600);
-    CanvasPainter cp; canvas_painter_init(&cp, &c);
+    static CountPainter cp; canvas_painter_init(&cp.cp, &c);
+    cp.base.blit = cnt_blit; cp.base.fill = cnt_fill; cp.base.draw_quad = cnt_quad; cp.pixels = 1;
     eng_set_painter(&cp.base);
     eng_gc_set_freeze(freeze);
     eng_battle_preload(&cp.base);
+    unsigned long heap_preload_kb = (unsigned long)(vm_gc_bytes() / 1024);
     vm_gc_set_headroom((size_t)headroom_mb << 20);
     static Win w[MAXW]; int nw = 0;
+    static PhAcc acc[PH_N];
     vm_stats_reset(); eng_battle_stats(1);
-    int attacks = 0, clicks = 0, clears = 0;
+    int attacks = 0, clicks = 0, clears = 0, expect_bad = 0, phase = PH_TRANS;
+    unsigned long glow3 = 0, spark3 = 0, glow11 = 0, spark11 = 0, heap_max_kb = 0, heap_min_kb = ~0ul;
+    const int start = 420;        /* the first 6 s are the battle intro: input is refused */
     for (int f = 1; f <= frames; f++) {
+        unsigned long long i0 = eng_insn_count(); double t0 = now_s();
+        size_t hb0 = vm_gc_bytes(); int ph0 = phase;
         eng_battle_update(1.0 / 60);
+        acc[phase].frames++; acc[phase].insn += eng_insn_count() - i0; acc[phase].s += now_s() - t0;
         if (soft) eng_gc_step();
-        if (draw_every > 0 && f % draw_every == 0) { canvas_clear(&c, (Rgba){0, 0, 0, 255}); eng_battle_draw(&cp.base); }
-        {   /* a 240-frame cycle on the fixed board DSBTUBRRAOJUUTIA: spell B-U-D, press Attack, spell it again, remove the 2nd letter, spell more, return all;
-             * random cells are clicked while it is half built (adds, double adds, nothing) */
-            int ph = f < 400 ? -1 : f % 240,   /* the first 6 s: the battle intro, input is refused */ cell = -1, button = 1, ex = 0, ey = 0;
-            if (ph == 10) cell = 2; else if (ph == 30) cell = 4; else if (ph == 50) cell = 0;
-            else if (ph == 80) { char wb[64]; int v, l, n = eng_battle_word(wb, sizeof wb, &v, &l); if (n == 3 && v && l) { eng_battle_key(GFX_KEY_ENTER); attacks++; } }
-            else if (ph == 110) { ex = 390; ey = 150; }                       /* click the 2nd spelled letter: it and the ones after it go back */
-            else if (ph == 130) cell = 7; else if (ph == 140) cell = 9; else if (ph == 150) cell = 13;
-            else if (ph == 190) { ex = 700; ey = 200; button = 3; }          /* right click: everything back */
-            else if (ph == 5) { ex = 700; ey = 200; button = 3; }
-            else if (ph >= 160 && ph < 190 && f % 12 == 0) cell = (int)rnd(16);   /* random cells while a word is half built */
-            if (cell >= 0) { ex = 301 + (cell % 4) * 50 + 24; ey = 309 + (cell / 4) * 50 + 21; }
-            if (ex) { eng_battle_mouse_move(ex, ey); eng_battle_mouse(ex, ey, button, 1); eng_battle_mouse(ex, ey, button, 0); if (cell >= 0) clicks++; else clears++; }
+        {   unsigned long g0 = cp.glow, s0 = cp.sparkle;
+            cp.pixels = draw_every > 0 && f % draw_every == 0;
+            if (cp.pixels) canvas_clear(&c, (Rgba){0, 0, 0, 255});
+            eng_battle_draw(&cp.base);          /* the Lua draw runs every frame, as on the device */
+            if (phase == PH_VALID3) { glow3 += cp.glow - g0; spark3 += cp.sparkle - s0; }
+            if (phase == PH_VALID11) { glow11 += cp.glow - g0; spark11 += cp.sparkle - s0; }
         }
-        if (f % 1000 == 0 && nw < MAXW) {
-            if (collect) eng_gc_collect();             /* live heap after a full collection: what is really held */
-            EngLive e = eng_live_counts(); EngBattleStats bs = eng_battle_stats(1); VMStats vs = vm_stats();
+        if (vm_gc_bytes() > hb0) acc[ph0].garbage += vm_gc_bytes() - hb0;      /* a collection inside the frame would make it smaller: that frame is skipped */
+        { unsigned long h = (unsigned long)(vm_gc_bytes() / 1024); if (h > heap_max_kb) heap_max_kb = h; if (f > start && h < heap_min_kb) heap_min_kb = h; }
+        int ph = f < start ? -1 : (f - start) % g_cycle_len;
+        for (int i = 0; ph >= 0 && i < g_nev; i++) {
+            const Ev *e = &g_ev[i];
+            if (e->at != ph) continue;
+            int x = 0, y = 0, cell = -1;
+            switch (e->kind) {
+            case EV_PHASE: phase = e->a; break;
+            case EV_CELL: cell = e->a; break;
+            case EV_RANDOM: cell = (int)rnd(16); break;
+            case EV_SLOT: x = 400 - e->b * 25 + e->a * 50 + 25; y = 128 + 22; click(x, y, 1); clears++; break;
+            case EV_RCLICK: click(700, 200, 3); clears++; break;
+            case EV_KEY: eng_battle_key(e->a); if (e->a == GFX_KEY_CIRCLE || e->a == GFX_KEY_TRIANGLE) clears++; else if (e->a == GFX_KEY_CROSS) clicks++; break;
+            case EV_ATTACK: { char wb[64]; int v, l; eng_battle_word(wb, sizeof wb, &v, &l); if (v && l) { eng_battle_key(GFX_KEY_ENTER); attacks++; } break; }
+            case EV_EXPECT: { char wb[64]; int v, l, n = eng_battle_word(wb, sizeof wb, &v, &l);
+                if (n != e->a || !!v != e->b) { if (expect_bad++ < 5) printf("FAIL soak: frame %d expected %d tiles (%s), got %d tiles '%s' (%s)\n", f, e->a, e->b ? "valid" : "not valid", n, wb, v ? "valid" : "not valid"); }
+                break; }
+            }
+            if (cell >= 0) { click(301 + (cell % 4) * 50 + 24, 309 + (cell / 4) * 50 + 21, 1); clicks++; }
+        }
+        if (ph == g_cycle_len - 1 && nw < MAXW) {       /* the end of a cycle: nothing selected, the same state every time */
             Win *p = &w[nw++];
+            p->heap_before_kb = (unsigned long)(vm_gc_bytes() / 1024);
+            if (collect) p->hr = eng_heap_report();     /* a full collection, then the census: what is really held */
+            EngLive e = eng_live_counts(); EngBattleStats bs = eng_battle_stats(1); VMStats vs = vm_stats();
             p->tables = e.tables; p->closures = e.closures; p->strings = e.strings; p->pam_live = e.pam_live; p->pam_made = e.pam_made; p->pam_dropped = e.pam_dropped;
             p->gfx = e.gfx_slots; p->img = e.img_slots; p->registry = e.registry; p->linked = e.linked; p->cobjs = e.cobjs;
             p->heap_kb = (unsigned long)(vm_gc_bytes() / 1024); p->icase = vs.icase_calls;
             p->tick_ms = bs.ticks ? bs.tick_s * 1000 / (double)bs.ticks : 0; p->tick_worst_ms = bs.tick_worst_s * 1000;
             p->list_max = e.nlist ? e.list[0].n : 0;
+            memcpy(p->ph, acc, sizeof acc); memset(acc, 0, sizeof acc);
             vm_stats_reset();
             if (verbose) {
-                printf("frame %5d: tables %lu closures %lu strings %lu | pam live %lu (made %lu dropped %lu) | gfx %lu img %lu registry %lu linked %lu cobj %lu | heap %lu KB | tick avg %.4f worst %.3f ms | icase %lu",
-                       f, p->tables, p->closures, p->strings, p->pam_live, p->pam_made, p->pam_dropped, p->gfx, p->img, p->registry, p->linked, p->cobjs, p->heap_kb, p->tick_ms, p->tick_worst_ms, p->icase);
+                printf("frame %5d: tables %lu closures %lu strings %lu | pam live %lu (made %lu dropped %lu) | gfx %lu img %lu registry %lu linked %lu cobj %lu | heap %lu KB (%lu before the collection) | tick avg %.4f worst %.3f ms | icase %lu",
+                       f, p->tables, p->closures, p->strings, p->pam_live, p->pam_made, p->pam_dropped, p->gfx, p->img, p->registry, p->linked, p->cobjs, p->heap_kb, p->heap_before_kb, p->tick_ms, p->tick_worst_ms, p->icase);
                 for (int i = 0; i < e.nlist && i < 3; i++) printf(" %s=%lu", e.list[i].name, e.list[i].n);
                 printf("\n");
             }
         }
     }
+    if (nw >= 2) {
+        const Win *a = &w[1], *z = &w[nw - 1];
+        char txt[600];
+        if (collect) { eng_heap_report_text(&z->hr, txt, sizeof txt);
+            printf("census after the last cycle: heap %lu KB (%lu frozen), tables %lu (%lu KB) in %lu classes, closures %lu, strings %lu (%lu KB)\n  classes:%s\n",
+                   z->hr.heap_kb, z->hr.frozen_kb, z->hr.tables, z->hr.table_kb, z->hr.groups, z->hr.closures, z->hr.strings, z->hr.string_kb, txt); }
+        printf("cost of the update by phase (VM instructions per frame, deterministic; ms per frame is PC wall time; garbage = KB allocated per frame by update + draw): cycle 2 -> last cycle\n");
+        for (int i = 0; i < PH_N; i++) if (a->ph[i].frames && z->ph[i].frames)
+            printf("  %-30s %7.0f -> %7.0f insn/frame, %.4f -> %.4f ms/frame, garbage %.1f -> %.1f KB/frame\n", ph_name[i], (double)a->ph[i].insn / (double)a->ph[i].frames, (double)z->ph[i].insn / (double)z->ph[i].frames,
+                   a->ph[i].s * 1000 / (double)a->ph[i].frames, z->ph[i].s * 1000 / (double)z->ph[i].frames, (double)a->ph[i].garbage / 1024 / (double)a->ph[i].frames, (double)z->ph[i].garbage / 1024 / (double)z->ph[i].frames);
+        if (nw >= 3) { const Win *y = &w[nw - 2];     /* cycle-to-cycle differences per class (a steady difference in one direction would be a leak) */
+            for (int i = 0; i < z->hr.ncls; i++) for (int j = 0; j < y->hr.ncls; j++) if (z->hr.cls[i].id == y->hr.cls[j].id && z->hr.cls[i].n != y->hr.cls[j].n)
+                printf("  class %s: %lu after the cycle before, %lu after the last\n", z->hr.cls[i].name, y->hr.cls[j].n, z->hr.cls[i].n); }
+    }
+    printf("heap: %lu KB after the preload collection; between collections it ranged %lu..%lu KB (live + garbage)\n", heap_preload_kb, heap_min_kb, heap_max_kb);
+    printf("word effects drawn: 3-tile word %lu glow quads, %lu sparkles; 11-tile word %lu glow quads, %lu sparkles\n", glow3, spark3, glow11, spark11);
     { VMGCStats g = vm_gc_stats(); printf("gc (hard headroom %d MB, %s, freeze %s, forced collections %s): %lu collections (%lu automatic), longest %.2f ms, mean %.2f ms, total %.0f ms; %lu KB frozen\n", headroom_mb, soft ? "soft 8 MB at safe points" : "no soft limit", freeze ? "on" : "off", collect ? "on" : "off", g.collections, g.automatic, g.longest * 1000, g.collections ? g.seconds * 1000 / (double)g.collections : 0, g.seconds * 1000, (unsigned long)(vm_gc_frozen_bytes() / 1024)); }
-    printf("soak: %d frames, %d clicks, %d attacks, %d clears/removals, %d missing native(s)\n", frames, clicks, attacks, clears, eng_missing_count());
-    int bad = 0;
+    printf("soak: %d frames, %d cycles, %d clicks, %d attacks, %d clears/removals, %d missing native(s)\n", frames, nw, clicks, attacks, clears, eng_missing_count());
+    int bad = expect_bad;
+    if (nw >= 2 && (!glow3 || !spark3 || !glow11 || !spark11 || attacks < nw)) { printf("FAIL soak: the glow/sparkle path did not run (see 'word effects drawn', %d attacks)\n", attacks); bad++; }
+    if (!collect) { printf("soak: no forced collections, growth checks skipped (%d)\n", bad); canvas_free(&c); eng_shutdown(); return bad ? 1 : 0; }
 #define GROW(field, slack_abs, slack_pct) do { unsigned long base = w[1].field, last = w[nw - 1].field; \
         if (last > base + (slack_abs) + base * (slack_pct) / 100) { printf("FAIL soak: %s grew from %lu (window 2) to %lu (last window)\n", #field, base, last); bad++; } } while (0)
     if (nw >= 4) {
@@ -99,7 +202,24 @@ int main(int argc, char **argv) {
         /* wall time is noisy (+-30% between runs on a loaded PC), so a wide factor; the icase calls are exact and deterministic */
         unsigned long i0 = (w[1].icase + w[2].icase) / 2, i1 = (w[nw - 1].icase + w[nw - 2].icase) / 2;
         if (i1 > i0 * 3 / 2 + 500) { printf("FAIL soak: icase fallback calls per window grew from %lu to %lu\n", i0, i1); bad++; }
-    } else printf("FAIL soak: need at least 4 windows (use --frames 4000 or more)\n"), bad++;
+        /* per class: no class may have more live tables at the end of the last cycle than at the end of the 2nd (same state: nothing selected) */
+        for (int i = 0; i < w[nw - 1].hr.ncls; i++) {
+            unsigned long base = 0; int found = 0;
+            for (int k = 1; k <= 2; k++)       /* the larger of cycles 2 and 3: the plain-table count alternates by 3 between odd and even cycles (bounded, seen over 17 cycles) */
+                for (int j = 0; j < w[k].hr.ncls; j++) if (w[k].hr.cls[j].id == w[nw - 1].hr.cls[i].id) { if (w[k].hr.cls[j].n > base) base = w[k].hr.cls[j].n; found = 1; }
+            if (!found || w[nw - 1].hr.cls[i].n > base + 2) { printf("FAIL soak: class %s grew from %lu%s to %lu live tables\n", w[nw - 1].hr.cls[i].name, base, found ? "" : " (not in the top 16)", w[nw - 1].hr.cls[i].n); bad++; }
+        }
+        /* cost per phase, in VM instructions (exact): the same phase must not cost more in the last cycle, and the idle board must cost the same after the words as before */
+        for (int i = 0; i < PH_N; i++) {
+            const PhAcc *a = &w[1].ph[i], *z = &w[nw - 1].ph[i];
+            if (!a->frames || !z->frames) continue;
+            double ia = (double)a->insn / (double)a->frames, iz = (double)z->insn / (double)z->frames;
+            if (i != PH_TRANS && iz > ia * 1.03 + 20) { printf("FAIL soak: phase '%s' costs %.0f insn/frame in the last cycle, %.0f in the 2nd\n", ph_name[i], iz, ia); bad++; }
+        }
+        { const PhAcc *a = &w[nw - 1].ph[PH_IDLE], *z = &w[nw - 1].ph[PH_IDLE_END];
+          double ia = (double)a->insn / (double)(a->frames ? a->frames : 1), iz = (double)z->insn / (double)(z->frames ? z->frames : 1);
+          if (iz > ia * 1.03 + 20) { printf("FAIL soak: the idle board costs %.0f insn/frame after the words were cleared, %.0f before them\n", iz, ia); bad++; } }
+    } else printf("FAIL soak: need at least 4 cycles (use --frames 5000 or more)\n"), bad++;
     printf(bad ? "soak: FAILED (%d)\n" : "soak: ok (%d)\n", bad);
     canvas_free(&c);
     eng_shutdown();
