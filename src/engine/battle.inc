@@ -704,13 +704,14 @@ void eng_battle_draw(Painter *pt) {
     if (global_v("gBattleEngine").t != T_TABLE || !pt) return;
     g_pt = pt;
     if (g_screen_g.t != T_TABLE) { g_screen_g = new_graphics(-1); table_sets(L, L->registry, "eng_screen_g", g_screen_g); }
-    EGfx *gx = &g_gfx[hidden_id(g_screen_g, "__gfx")];
+#define SCREEN_GX (&g_gfx[hidden_id(g_screen_g, "__gfx")])     /* looked up at every use: a script that calls GetGraphics during the draw reallocs g_gfx, so a pointer kept across a Lua call dangles (found by ASan, make test-gc) */
+    EGfx *gx = SCREEN_GX;
     gx->depth = 0; memset(&gx->st[0], 0, sizeof gx->st[0]);
     gx->st[0].color = (Rgba){255, 255, 255, 255}; gx->st[0].font = -1;
     Value g = g_screen_g;
     call_global_m("gBattleEngine", "DrawBottomLayer", &g, 1, NULL);
     call_global_m("gBattleEngine", "DrawCreatures", &g, 1, NULL);
-    gx->depth = 0;
+    SCREEN_GX->depth = 0;
     {   /* the hearts: no script calls HealthBar:Draw (grep), so the C++ battle widget did, over the top panel; both creatures' bars. TODO(verify) the order. */
         Value be = global_v("gBattleEngine");
         const char *who[2] = {"mPlayerPtr", "mEnemyPtr"};
@@ -718,7 +719,7 @@ void eng_battle_draw(Painter *pt) {
             Value c = idx_get(be, who[i]), hb = c.t == T_TABLE ? idx_get(c, "mHealthBar") : NILV;
             if (hb.t == T_TABLE) call_m(hb, "Draw", &g, 1, NULL);
         }
-        gx->depth = 0;
+        SCREEN_GX->depth = 0;
     }
     {
         const Image *b1 = eng_image("IMAGE_COMBAT_UI_BOTTOM1", NULL, NULL), *b2 = eng_image("IMAGE_COMBAT_UI_BOTTOM2", NULL, NULL);
@@ -727,9 +728,9 @@ void eng_battle_draw(Painter *pt) {
     }
     call_global_m("gBattleEngine", "Draw", &g, 1, NULL);
     board_draw_buttons(pt);
-    gx->depth = 0;
+    SCREEN_GX->depth = 0;
     board_draw_tiles(g);
-    gx->depth = 0;
+    SCREEN_GX->depth = 0;
     call_global_m("gBattleEngine", "DrawTopmostLayer", &g, 1, NULL);
     call_global_m("gBattleEngine", "DrawOverlay", &g, 1, NULL);
 }
