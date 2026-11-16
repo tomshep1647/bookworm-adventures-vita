@@ -109,7 +109,7 @@ static Table *new_class(const char *name, const Reg *methods, const char *const 
 }
 static Value new_object(Table *mt, const char *field, int id) {
     Table *t = vm_newtable();
-    t->meta = mt;
+    vm_setmeta(t, mt);
     table_sets(L, t, field, vnum(id));
     return vtab(t);
 }
@@ -764,7 +764,7 @@ static void register_all(void) {
     Table *pt = vm_newtable(), *st = vm_newtable();
     for (const Reg *r = profile_f; r->name; r++) table_sets(L, pt, r->name, vcf(r->fn));
     for (const Reg *r = sexy_f; r->name; r++) table_sets(L, st, r->name, vcf(r->fn));
-    pt->meta = pmt; st->meta = smt;
+    vm_setmeta(pt, pmt); vm_setmeta(st, smt);
     table_sets(L, L->globals, "profile", vtab(pt));
     table_sets(L, L->globals, "sexy", vtab(st));
 

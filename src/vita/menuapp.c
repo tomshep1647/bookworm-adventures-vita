@@ -95,6 +95,21 @@ static void log_gc_mem(const char *when) {
     log_line("%s: %s", when, mem);
 }
 
+/* one line per completed collection, with what asked for it (docs/gc.md). Called by the VM at the end of a collection: it only queues a log line. */
+static void gc_event_line(const VMGCEvent *e) {
+    const char *why = e->cause == 'A' ? "automatic: hard threshold passed at a VM safepoint (stop-the-world)" : e->cause == 'S' ? "a script called collectgarbage() (stop-the-world)" :
+                      e->cause == 'F' ? "freeze after the preload (stop-the-world)" : e->cause == 'I' ? "incremental cycle, sliced at the safe point between frames" : "the host asked for a full collection (stop-the-world)";
+    char at[80]; at[0] = 0;
+    if (e->src[0]) snprintf(at, sizeof at, ", in %s:%d", e->src, e->line);
+    log_line("gc #%lu: %s%s; heap %lu -> %lu KB, %.1f ms of collector work", e->seq, why, at, (unsigned long)(e->before / 1024), (unsigned long)(e->after / 1024), e->seconds * 1000);
+}
+static void log_gc_pauses(const char *when) {
+    EngGcStats es = eng_gc_stats(); VMGCStats g = vm_gc_stats(); char ht[200];
+    eng_gc_stats_text(ht, sizeof ht);
+    log_line("%s: gc pauses between frames: %lu slices in %lu cycles, longest %.2f ms, total %.0f ms (last cycle %.1f ms in %lu slices); atomic step longest %.2f ms; %s", when, es.slices, es.cycles, es.worst_s * 1000, es.total_s * 1000,
+             es.last_cycle_s * 1000, es.last_cycle_slices, g.atomic_longest * 1000, ht);
+}
+
 /* one full collection, then the census: heap before and after, object counts, live tables per class, the engine's own counters */
 static void log_heap_report(const char *when, int frame) {
     EngHeapReport r = eng_heap_report();
@@ -162,6 +177,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
     g_cfg = cfg;
     g_quit = 0;
     vm_gc_clock = clock_now;
+    vm_gc_event_hook = gc_event_line;
     eng_set_log(eng_to_log);
 
     double t0 = cfg->now();
@@ -225,7 +241,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
                         PgStats ps = gfx_painter_stats(&gp);
                         unsigned long gn; double gt, gw;
                         eng_gc_step_stats(&gn, &gt, &gw);
-                        log_line("battle live: pam %lu (made %lu, deleted %lu), lua tables %lu closures %lu strings %lu, gfx slots %lu, image slots %lu, registry %lu, linked objects %lu; textures %lu (%lu KB, %lu uploads, %lu evictions); safe-point gc %lu (worst %.1f ms, total %.0f ms), frozen %lu KB",
+                        log_line("battle live: pam %lu (made %lu, deleted %lu), lua tables %lu closures %lu strings %lu, gfx slots %lu, image slots %lu, registry %lu, linked objects %lu; textures %lu (%lu KB, %lu uploads, %lu evictions); gc at the safe point: %lu cycles (longest slice %.1f ms, total %.0f ms), frozen %lu KB",
                                  el.pam_live, el.pam_made, el.pam_dropped, el.tables, el.closures, el.strings, el.gfx_slots, el.img_slots, el.registry, el.linked,
                                  ps.textures, ps.bytes / 1024, ps.uploads, ps.evictions, gn, gw * 1000, gt * 1000, (unsigned long)(vm_gc_frozen_bytes() / 1024));
                         char lst[200]; lst[0] = 0;
@@ -248,6 +264,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
                     vm_prof_reset();
                 }
                 if (bstat_lines == 2 || bstat_lines == 6) { log_gc_mem(bstat_lines == 2 ? "battle after 60 frames" : "battle after 300 frames"); log_tex("battle", &gp); }
+                if (bstat_lines <= MAX_STAT_LINES && eng_gc_stats().slices) log_gc_pauses("battle");
                 bwin = 0;
                 bw_reset(&bw);
             }
@@ -359,6 +376,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
     log_set_buffered(0);          /* flushes the rest */
     (void)bwin_start_t;
     log_gc_mem("at exit (no collection yet: live + garbage since the last one)");
+    log_gc_pauses("at exit");
     if (in_battle) log_heap_report("at exit, after a full collection", bframes);
     log_tex("at exit", &gp);
     gfx_painter_free(&gp);

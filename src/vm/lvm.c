@@ -16,15 +16,25 @@
 const char *vm_script_root = ".";
 
 /* ------------------------------------------------------- garbage collector
- * Stop-the-world mark & sweep; the scripts use no weak tables and no __gc, so nothing more is needed.
+ * Incremental mark & sweep (tri-colour, two whites, as in Lua 5.1); the scripts use no weak tables and no __gc.
  * - Tables, closures, prototypes and upvalues carry a GCHdr and are linked on G.all; strings are swept
  *   from the intern table.
  * - Roots: globals, the registry (objects held from C), rbuf, open upvalues, the running frames, and the VM
  *   stack below the live boundary max(L->top, innermost frame limit). Stack slots above the boundary are
- *   cleared on every collection, so no stale slot can ever point at freed memory.
- * - A collection runs only at interpreter safepoints (NEWTABLE, CONCAT, CLOSURE, CALL) or from
- *   vm_gc_collect / collectgarbage(). C functions therefore never see objects disappear in the middle of their
- *   own work; the only requirement is that values they keep across a call back into Lua live on the VM stack. */
+ *   cleared in every cycle's atomic step, so no stale slot can ever point at freed memory.
+ * - A cycle: PAUSE -> PROPAGATE (mark, a few objects per step) -> one atomic step (roots again, drain, flip the
+ *   white) -> SWEEPSTR (intern table, a few buckets per step) -> SWEEP (G.all, a few objects per step) -> PAUSE.
+ * - Invariant while marking: a black object never points at a white one. The mutator keeps it with forward
+ *   barriers: a collectable value or key written into a black table (table_set), a metatable given to a black
+ *   table (vm_setmeta), a value written to or closed into a black upvalue are marked on the spot. The stack,
+ *   rbuf and open upvalues have no barrier: the atomic step marks them again. New objects are born white
+ *   (the current white), so garbage made during the mark is still freed by this cycle; while sweeping, the
+ *   current white is the *next* cycle's, so nothing born or resurrected (vm_str) during the sweep is freed.
+ * - Work happens only in vm_gc_step (a host calls it between frames), at interpreter safepoints when the hard
+ *   threshold is passed (NEWTABLE, CONCAT, CLOSURE, CALL, TFORLOOP: a full collection), or in vm_gc_collect /
+ *   collectgarbage() (full: finishes a running cycle, then runs a whole one). C functions therefore never see
+ *   objects disappear in the middle of their own work; values they keep across a call back into Lua must live
+ *   on the VM stack, and every table write must go through table_set / vm_setmeta (the barrier is there). */
 /* Automatic collections are growth based: after each collection the next one is due when the heap reaches
  * pause% of what survived (pause 200 = the heap may double), never below GC_MIN_THRESHOLD. Measurements: docs/gc.md. */
 #ifndef GC_MIN_THRESHOLD
@@ -34,6 +44,13 @@ const char *vm_script_root = ".";
 #define GC_FIRST_THRESHOLD (4u << 20)     /* before the first collection there is no live size to grow from */
 #endif
 enum { GCT_TABLE = 1, GCT_CLOSURE, GCT_PROTO, GCT_UPVAL };
+enum { GCS_PAUSE = 0, GCS_PROPAGATE, GCS_SWEEPSTR, GCS_SWEEP };
+/* colours in `marked`: one of the two whites, 0 = gray (on the gray stack), GC_BLACK. Strings are never gray; GC_SFROZEN = permanent string */
+#define GC_WHITES 3
+#define GC_BLACK 4
+#define GC_SFROZEN 8
+#define GC_CHUNK 64                       /* work units between two looks at the clock in vm_gc_step */
+#define GC_NOCLOCK_UNITS 512              /* work per vm_gc_step call when the host gave no clock */
 static struct {
     GCHdr *all;
     size_t total, threshold;            /* bytes allocated now; next automatic collection at */
@@ -44,8 +61,14 @@ static struct {
     GCHdr **gray; size_t ngray, capgray;
     GCHdr *frozen; size_t frozen_bytes; unsigned long nfrozen;   /* vm_gc_freeze: protos (and their strings) that marking and sweeping skip */
     unsigned long ntab, nclo, nstr;     /* live objects by kind (incremental, for the leak report) */
-} G = {NULL, 0, GC_FIRST_THRESHOLD, 200, 200, 0, 0, 0, 0, 0, 0, 0, NULL, 0, 0, NULL, 0, 0, 0, 0, 0};
+    int state; uint8_t white;           /* GCS_*; the current white (1 or 2) */
+    GCHdr **sweep; int sweepb;          /* SWEEP: cursor in G.all; SWEEPSTR: next intern bucket */
+    size_t cyc_before; double cyc_s;    /* this cycle: heap when it started, time worked so far */
+    unsigned long nsteps, ninc; double step_s, step_longest, atomic_longest; unsigned long atomic_units;
+    VMGCEvent ev[VM_GC_EVENTS]; unsigned long nev;
+} G = { .threshold = GC_FIRST_THRESHOLD, .pause = 200, .stepmul = 200, .white = 1 };
 double (*vm_gc_clock)(void);
+void (*vm_gc_event_hook)(const VMGCEvent *e);
 
 static void gc_account(long bytes) {
     if (bytes < 0 && (size_t)(-bytes) > G.total) G.total = 0; else G.total = (size_t)((long)G.total + bytes);
@@ -55,18 +78,20 @@ void vm_gc_track(long bytes) { gc_account(bytes); }
 static void *gc_new(size_t sz, int type) {
     GCHdr *o = (GCHdr *)calloc(1, sz);
     if (!o) { fprintf(stderr, "lvm: out of memory\n"); abort(); }
-    o->gctype = (uint8_t)type; o->gcnext = G.all; G.all = o; G.total += sz;
+    o->gctype = (uint8_t)type; o->marked = G.white; o->gcnext = G.all; G.all = o; G.total += sz;
     if (type == GCT_TABLE) G.ntab++; else if (type == GCT_CLOSURE) G.nclo++;
     if (G.total > G.peak) G.peak = G.total;
     return o;
 }
-#ifdef LVM_GC_STRESS
-#define GC_DUE() 1                      /* test builds: collect at every safepoint (make test-gc) */
+static void gc_full(VM *L, int cause);
+#if defined(LVM_GC_STRESS)
+#define GC_STEP(L) do { G.nauto++; gc_full(L, 'A'); } while (0)     /* test builds: a full collection at every safepoint (make test-gc) */
+#elif defined(LVM_GC_STRESS_INC)
+static int gc_work(VM *L, long units);
+#define GC_STEP(L) gc_work(L, LVM_GC_STRESS_INC + 0 > 0 ? LVM_GC_STRESS_INC : 1)                                 /* test builds: one unit of incremental work at every safepoint: cycles never stop, every barrier is exercised */
 #else
-#define GC_DUE() (G.total >= G.threshold)
+#define GC_STEP(L) do { if (G.total >= G.threshold) { G.nauto++; gc_full(L, 'A'); } } while (0)
 #endif
-void vm_gc_collect(VM *L);
-#define GC_STEP(L) do { if (GC_DUE()) { G.nauto++; vm_gc_collect(L); } } while (0)
 /* note a stack slot as written, so a later collection knows how far to clear */
 static void touch(VM *L, Value *p) { if (p > L->hw) L->hw = p; }
 
@@ -89,8 +114,8 @@ static void gc_free(GCHdr *o) {
     free(o);
 }
 static void gc_markobj(GCHdr *o) {
-    if (!o || o->marked || o->frozen) return;
-    o->marked = 1;
+    if (!o || !(o->marked & GC_WHITES) || o->frozen) return;
+    o->marked = 0;                                       /* gray */
     if (G.ngray == G.capgray) {
         G.capgray = G.capgray ? G.capgray * 2 : 1024;
         G.gray = (GCHdr **)realloc(G.gray, G.capgray * sizeof(GCHdr *));
@@ -98,70 +123,159 @@ static void gc_markobj(GCHdr *o) {
     }
     G.gray[G.ngray++] = o;
 }
+#define gc_markstr(s) do { if ((s)->marked & GC_WHITES) (s)->marked = GC_BLACK; } while (0)     /* frozen strings have no white bit: they stay */
 static void gc_markvalue(Value v) {
     switch (v.t) {
-    case T_STR: if (!v.v.s->marked) v.v.s->marked = 1; break;     /* 2 = frozen: stays */
+    case T_STR: gc_markstr(v.v.s); break;
     case T_TABLE: gc_markobj(&v.v.h->gc); break;
     case T_LFUNC: gc_markobj(&v.v.c->gc); break;
     default: break;
     }
 }
-static void gc_traverse(GCHdr *o) {
+/* forward barriers (see the top of this section); nothing to do unless a mark is in progress and the holder is already black */
+#define gc_barrier(holder, val) do { if (G.state == GCS_PROPAGATE && (holder)->marked == GC_BLACK) gc_markvalue(val); } while (0)
+/* blackens one gray object; returns its cost in work units */
+static long gc_traverse(GCHdr *o) {
+    o->marked = GC_BLACK;
     switch (o->gctype) {
     case GCT_TABLE: { Table *t = (Table *)o;
         if (t->meta) gc_markobj(&t->meta->gc);
         for (int i = 0; i < t->asize; i++) gc_markvalue(t->arr[i]);
         /* dead entries (nil value) keep their key only for pointer comparison; it is never dereferenced */
         for (int i = 0; i < t->cap; i++) if (t->node[i].v.t != T_NIL) { gc_markvalue(t->node[i].k); gc_markvalue(t->node[i].v); }
-        break; }
+        return 1 + (t->asize + 2 * t->cap) / 16; }
     case GCT_CLOSURE: { Closure *c = (Closure *)o;
         gc_markobj(&c->p->gc);
         for (int i = 0; i < c->nup; i++) if (c->up[i]) gc_markobj(&c->up[i]->gc);
-        break; }
+        return 1; }
     case GCT_PROTO: { Proto *p = (Proto *)o;
-        if (p->src && !p->src->marked) p->src->marked = 1;
+        if (p->src) gc_markstr(p->src);
         for (int i = 0; i < p->nk; i++) gc_markvalue(p->k[i]);
         for (int i = 0; i < p->nproto; i++) if (p->p[i]) gc_markobj(&p->p[i]->gc);
-        break; }
-    case GCT_UPVAL: gc_markvalue(*((UpVal *)o)->v); break;
+        return 1 + p->nk / 16; }
+    case GCT_UPVAL: gc_markvalue(*((UpVal *)o)->v); return 1;
     }
+    return 1;
 }
-static void gc_sweep_strings(void);
 #define STRTAB 65536
 static Str *strtab[STRTAB];
 
-void vm_gc_collect(VM *L) {
-    size_t before = G.total;
-    double t0 = vm_gc_clock ? vm_gc_clock() : 0;
-    /* live stack: everything below the boundary is kept (conservatively); everything above is cleared */
+/* everything the collector cannot see being changed: called when a cycle starts and again in its atomic step */
+static void gc_markroots(VM *L, int clear) {
     Value *bound = L->top;
     if (L->depth > 0 && L->fr[L->depth - 1].limit > bound) bound = L->fr[L->depth - 1].limit;
     if (bound > L->stack + STACKSZ) bound = L->stack + STACKSZ;
-    for (Value *p = bound; p <= L->hw && p < L->stack + STACKSZ; p++) *p = NILV;
-    L->hw = bound;
-    G.ngray = 0;
+    if (clear) {      /* live stack: everything below the boundary is kept (conservatively); everything above is cleared */
+        for (Value *p = bound; p <= L->hw && p < L->stack + STACKSZ; p++) *p = NILV;
+        L->hw = bound;
+    }
     gc_markobj(&L->globals->gc);
     gc_markobj(&L->registry->gc);
     for (Value *p = L->stack; p < bound; p++) gc_markvalue(*p);
     for (int i = 0; i < RBUF; i++) gc_markvalue(L->rbuf[i]);
     for (int i = 0; i < L->depth; i++) { if (L->fr[i].cl) gc_markobj(&L->fr[i].cl->gc); gc_markobj(&L->fr[i].p->gc); }
-    for (UpVal *uv = L->openup; uv; uv = uv->next) gc_markobj(&uv->gc);
-    while (G.ngray > 0) gc_traverse(G.gray[--G.ngray]);
-    /* sweep */
-    GCHdr **pp = &G.all;
-    while (*pp) {
-        GCHdr *o = *pp;
-        if (o->marked) { o->marked = 0; pp = &o->gcnext; }
-        else { *pp = o->gcnext; gc_free(o); }
+    for (UpVal *uv = L->openup; uv; uv = uv->next) { gc_markobj(&uv->gc); gc_markvalue(*uv->v); }
+}
+static void gc_event(VM *L, int cause, double secs) {
+    VMGCEvent *e = &G.ev[G.nev % VM_GC_EVENTS];
+    memset(e, 0, sizeof *e);
+    e->seq = ++G.nev; e->cause = (char)cause; e->before = G.cyc_before; e->after = G.total; e->seconds = secs; e->insn = L->insn_count;
+    if (L->depth > 0) {      /* the Lua function that was running (collectgarbage() callers, automatic collections) */
+        Frame *f = &L->fr[L->depth - 1]; int idx = (int)(f->pc - f->p->code) - 1;
+        const char *src = f->p->src ? f->p->src->s : "?"; if (*src == '@') src++;
+        size_t sl = strlen(src); if (sl > sizeof e->src - 1) src += sl - (sizeof e->src - 1);
+        snprintf(e->src, sizeof e->src, "%s", src);
+        e->line = (f->p->line && idx >= 0 && idx < f->p->nline) ? f->p->line[idx] : 0;
     }
-    gc_sweep_strings();
+    if (vm_gc_event_hook) vm_gc_event_hook(e);
+}
+static void gc_cycle_done(void) {
+    G.state = GCS_PAUSE;
     G.ncollect++;
-    G.live_last = G.total; G.freed_last = before > G.total ? before - G.total : 0;
+    G.live_last = G.total; G.freed_last = G.cyc_before > G.total ? G.cyc_before - G.total : 0;
     size_t base = G.total - G.frozen_bytes;             /* frozen code is never marked or swept: it does not count towards the growth */
     size_t next = G.total + base / 100 * (size_t)G.pause - base;   /* = live + pause% growth of what can be collected */
     if (next < G.total + vm_gc_headroom) next = G.total + vm_gc_headroom;    /* threshold = max(pause% of live, live + headroom) */
     G.threshold = next > GC_MIN_THRESHOLD ? next : GC_MIN_THRESHOLD;
-    if (vm_gc_clock) { double dt = vm_gc_clock() - t0; G.seconds += dt; if (dt > G.longest) G.longest = dt; }
+}
+/* Up to `units` of collector work. Returns 1 when the cycle it worked on is complete (state PAUSE). The atomic step is a call of its own. */
+static int gc_work(VM *L, long units) {
+    if (G.state == GCS_PAUSE) {
+        G.cyc_before = G.total; G.cyc_s = 0;
+        G.ngray = 0;
+        gc_markroots(L, 0);
+        G.state = GCS_PROPAGATE;
+        units -= 8;
+    }
+    if (G.state == GCS_PROPAGATE) {
+        while (units > 0 && G.ngray > 0) units -= gc_traverse(G.gray[--G.ngray]);
+        if (G.ngray > 0 || units <= 0) return 0;
+        /* atomic: what changed without a barrier, then whatever that reaches */
+        double t0 = vm_gc_clock ? vm_gc_clock() : 0;
+        unsigned long au = 0;
+        gc_markroots(L, 1);
+        while (G.ngray > 0) au += (unsigned long)gc_traverse(G.gray[--G.ngray]);
+        G.white ^= GC_WHITES;                            /* from here on new objects survive this cycle's sweep */
+        G.state = GCS_SWEEPSTR; G.sweepb = 0;
+        if (au > G.atomic_units) G.atomic_units = au;
+        if (vm_gc_clock) { double dt = vm_gc_clock() - t0; if (dt > G.atomic_longest) G.atomic_longest = dt; }
+        return 0;
+    }
+    uint8_t dead = G.white ^ GC_WHITES;
+    if (G.state == GCS_SWEEPSTR) {
+        while (units > 0 && G.sweepb < STRTAB) {
+            int end = G.sweepb + 64 < STRTAB ? G.sweepb + 64 : STRTAB;
+            for (int b = G.sweepb; b < end; b++) {
+                Str **pp = &strtab[b];
+                while (*pp) {
+                    Str *x = *pp;
+                    if (x->marked & dead) { *pp = x->next; gc_account(-(long)(sizeof(Str) + (size_t)x->len)); G.nstr--; free(x); units--; }
+                    else { if (!(x->marked & GC_SFROZEN)) x->marked = G.white; pp = &x->next; }
+                }
+            }
+            G.sweepb = end; units -= 2;
+        }
+        if (G.sweepb < STRTAB) return 0;
+        G.state = GCS_SWEEP; G.sweep = &G.all;
+        if (units <= 0) return 0;
+    }
+    while (units > 0 && *G.sweep) {
+        GCHdr *o = *G.sweep;
+        if (o->marked & dead) { *G.sweep = o->gcnext; gc_free(o); units -= 2; }
+        else { o->marked = G.white; G.sweep = &o->gcnext; units--; }
+    }
+    if (*G.sweep) return 0;
+    G.sweep = NULL;
+    gc_cycle_done();
+    return 1;
+}
+static void gc_full(VM *L, int cause) {
+    double t0 = vm_gc_clock ? vm_gc_clock() : 0;
+    size_t before = G.total;
+    if (G.state != GCS_PAUSE) while (!gc_work(L, 1L << 20)) { }      /* a running cycle keeps what died after it was marked: finish it, then do a whole one */
+    while (!gc_work(L, 1L << 20)) { }
+    G.cyc_before = before; G.freed_last = before > G.total ? before - G.total : 0;
+    double dt = vm_gc_clock ? vm_gc_clock() - t0 : 0;
+    G.seconds += dt; if (dt > G.longest) G.longest = dt;
+    gc_event(L, cause, dt);
+}
+void vm_gc_collect(VM *L) { gc_full(L, 'H'); }
+int vm_gc_state(void) { return G.state; }
+/* A slice of incremental work: until `budget_s` seconds have passed (vm_gc_clock set; looked at every GC_CHUNK units) or, without a clock, GC_NOCLOCK_UNITS.
+ * Starts a cycle when none is running. Returns 1 when a cycle was completed by this call. Call it where nothing from C is in flight (between frames). */
+int vm_gc_step(VM *L, double budget_s) {
+    double t0 = vm_gc_clock ? vm_gc_clock() : 0, dt = 0;
+    int done = 0;
+    if (vm_gc_clock) { do { done = gc_work(L, GC_CHUNK); dt = vm_gc_clock() - t0; } while (!done && dt < budget_s); }
+    else done = gc_work(L, GC_NOCLOCK_UNITS);
+    G.nsteps++; G.step_s += dt; G.cyc_s += dt; if (dt > G.step_longest) G.step_longest = dt;
+    if (done) { G.ninc++; gc_event(L, 'I', G.cyc_s); }
+    return done;
+}
+int vm_gc_events(VMGCEvent *out, int max) {
+    int n = (int)(G.nev < VM_GC_EVENTS ? G.nev : VM_GC_EVENTS); if (n > max) n = max;
+    for (int i = 0; i < n; i++) out[i] = G.ev[(G.nev - (unsigned long)n + (unsigned long)i) % VM_GC_EVENTS];
+    return n;
 }
 size_t vm_gc_headroom;
 void vm_gc_set_headroom(size_t bytes) { vm_gc_headroom = bytes; if (G.threshold < G.total + bytes) G.threshold = G.total + bytes; }
@@ -169,7 +283,7 @@ size_t vm_gc_bytes(void) { return G.total; }
 size_t vm_gc_frozen_bytes(void) { return G.frozen_bytes; }
 int vm_gc_soft_due(size_t headroom) { return G.total >= G.live_last + headroom; }
 size_t vm_gc_freeze(VM *L) {
-    vm_gc_collect(L);                                    /* only live prototypes may become permanent */
+    gc_full(L, 'F');                                     /* only live prototypes may become permanent; leaves the collector paused */
     size_t before = G.frozen_bytes;
     GCHdr **pp = &G.all;
     while (*pp) {
@@ -178,8 +292,8 @@ size_t vm_gc_freeze(VM *L) {
         Proto *p = (Proto *)o;
         *pp = o->gcnext; o->gcnext = G.frozen; G.frozen = o; o->frozen = 1; G.nfrozen++;
         G.frozen_bytes += proto_bytes(p);
-        if (p->src && p->src->marked != 2) { p->src->marked = 2; G.frozen_bytes += sizeof(Str) + (size_t)p->src->len; }
-        for (int i = 0; i < p->nk; i++) if (p->k[i].t == T_STR && p->k[i].v.s->marked != 2) { p->k[i].v.s->marked = 2; G.frozen_bytes += sizeof(Str) + (size_t)p->k[i].v.s->len; }
+        if (p->src && p->src->marked != GC_SFROZEN) { p->src->marked = GC_SFROZEN; G.frozen_bytes += sizeof(Str) + (size_t)p->src->len; }
+        for (int i = 0; i < p->nk; i++) if (p->k[i].t == T_STR && p->k[i].v.s->marked != GC_SFROZEN) { p->k[i].v.s->marked = GC_SFROZEN; G.frozen_bytes += sizeof(Str) + (size_t)p->k[i].v.s->len; }
     }
     /* the threshold now ignores the frozen part */
     size_t base = G.total - G.frozen_bytes, next = G.total + base / 100 * (size_t)G.pause - base;
@@ -197,11 +311,11 @@ int vm_gc_setparam(int stepmul, int value) {
 void vm_free(VM *L) {
     while (G.all) { GCHdr *o = G.all; G.all = o->gcnext; gc_free(o); }
     while (G.frozen) { GCHdr *o = G.frozen; G.frozen = o->gcnext; gc_free(o); }
-    G.frozen_bytes = 0; G.nfrozen = 0;
     for (int b = 0; b < STRTAB; b++) while (strtab[b]) { Str *x = strtab[b]; strtab[b] = x->next; free(x); }
-    free(G.gray); G.gray = NULL; G.ngray = G.capgray = 0;
-    G.ntab = G.nclo = G.nstr = 0;
-    G.total = 0; G.threshold = GC_FIRST_THRESHOLD; G.live_last = G.freed_last = G.peak = 0; G.ncollect = G.nauto = 0; G.seconds = G.longest = 0;
+    free(G.gray);
+    int pause = G.pause, stepmul = G.stepmul;
+    memset(&G, 0, sizeof G);
+    G.threshold = GC_FIRST_THRESHOLD; G.pause = pause; G.stepmul = stepmul; G.white = 1;
     free(L->stack); free(L);
 }
 VMObjCounts vm_obj_counts(void) { VMObjCounts c; c.tables = G.ntab; c.closures = G.nclo; c.strings = G.nstr; return c; }
@@ -209,6 +323,8 @@ VMGCStats vm_gc_stats(void) {
     VMGCStats s;
     s.collections = G.ncollect; s.automatic = G.nauto; s.live_after_last = G.live_last; s.freed_last = G.freed_last;
     s.peak = G.peak; s.threshold = G.threshold; s.seconds = G.seconds; s.longest = G.longest;
+    s.steps = G.nsteps; s.incremental = G.ninc; s.step_seconds = G.step_s; s.step_longest = G.step_longest;
+    s.atomic_longest = G.atomic_longest; s.atomic_units = G.atomic_units;
     return s;
 }
 
@@ -221,27 +337,19 @@ static uint32_t hash_bytes(const char *s, size_t n) {
 Str *vm_str(const char *s, size_t len) {
     uint32_t h = hash_bytes(s, len);
     for (Str *p = strtab[h & (STRTAB - 1)]; p; p = p->next)
-        if (p->hash == h && (size_t)p->len == len && memcmp(p->s, s, len) == 0) return p;
+        if (p->hash == h && (size_t)p->len == len && memcmp(p->s, s, len) == 0) {
+            if (G.state >= GCS_SWEEPSTR && (p->marked & (G.white ^ GC_WHITES))) p->marked = G.white;   /* dead but not swept yet: it is in use again */
+            return p;
+        }
     Str *n = (Str *)malloc(sizeof(Str) + len);
     if (!n) { fprintf(stderr, "lvm: out of memory\n"); abort(); }
-    n->hash = h; n->len = (int)len; n->marked = 0; memcpy(n->s, s, len); n->s[len] = 0;
+    n->hash = h; n->len = (int)len; n->marked = G.white; memcpy(n->s, s, len); n->s[len] = 0;
     n->next = strtab[h & (STRTAB - 1)]; strtab[h & (STRTAB - 1)] = n;
     gc_account((long)(sizeof(Str) + len));
     G.nstr++;
     return n;
 }
 Str *vm_cstr(const char *s) { return vm_str(s, strlen(s)); }
-static void gc_sweep_strings(void) {
-    for (int b = 0; b < STRTAB; b++) {
-        Str **pp = &strtab[b];
-        while (*pp) {
-            Str *x = *pp;
-            if (x->marked == 2) pp = &x->next;                    /* frozen */
-            else if (x->marked) { x->marked = 0; pp = &x->next; }
-            else { *pp = x->next; gc_account(-(long)(sizeof(Str) + (size_t)x->len)); G.nstr--; free(x); }
-        }
-    }
-}
 
 /* ----------------------------------------------------------------- tables */
 /* The game's Lua dialect is 0-based (constructors, varargs, #t, t[#t] = v appends; see docs/natives.md),
@@ -249,6 +357,7 @@ static void gc_sweep_strings(void) {
  * open-addressing hash part for everything else. Invariant: the hash never holds an integer key in
  * [0, asize] (a key equal to asize grows the array instead), which keeps table_len() trivial. */
 Table *vm_newtable(void) { return (Table *)gc_new(sizeof(Table), GCT_TABLE); }
+void vm_setmeta(Table *t, Table *mt) { t->meta = mt; if (mt) gc_barrier(&t->gc, vtab(mt)); }
 
 static uint32_t hashval(Value k) {
     switch (k.t) {
@@ -343,6 +452,7 @@ void table_set(VM *L, Table *t, Value k, Value v) {
     if (k.t == T_NIL) vm_error(L, "table index is nil");
     if (t->icase && k.t == T_STR && table_get(t, k).t == T_NIL) t->icase_dirty = 1;   /* a NEW key: rebuild the lowercase index before its next use (updates of existing keys, like gUpdateCnt every tick, change nothing) */
     if (k.t == T_NUM && k.v.n != k.v.n) vm_error(L, "table index is NaN");
+    if (G.state == GCS_PROPAGATE && t->gc.marked == GC_BLACK) { gc_markvalue(k); gc_markvalue(v); }   /* forward barrier: a black table must not point at white */
     int i = intkey(k);
     if (i >= 0) {
         if (i < t->asize) { t->arr[i] = v; return; }
@@ -485,7 +595,7 @@ static UpVal *findupval(VM *L, Value *level) {
 }
 static void closeupvals(VM *L, Value *level) {
     UpVal *uv;
-    while ((uv = L->openup) != NULL && uv->v >= level) { uv->closed = *uv->v; uv->v = &uv->closed; L->openup = uv->next; }
+    while ((uv = L->openup) != NULL && uv->v >= level) { uv->closed = *uv->v; uv->v = &uv->closed; L->openup = uv->next; gc_barrier(&uv->gc, uv->closed); }   /* the stack slot it pointed at is about to die */
 }
 
 /* ------------------------------------------------------------ metatables */
@@ -773,7 +883,7 @@ static int luaV_exec_inner(VM *L, Closure *cl, Value *base, int nargs) {
             break;
         }
         case 7: case 37: case 39: vm_setindex(L, vtab(L->globals), k[GBX(ins)], *ra); break;  /* SETGLOBAL; 37 = the second form for ALLCAPS names (WORD_MASTER_TT = 0) */
-        case 8: *cl->up[GB(ins)]->v = *ra; break;                            /* SETUPVAL */
+        case 8: { UpVal *uv = cl->up[GB(ins)]; *uv->v = *ra; gc_barrier(&uv->gc, *ra); break; }   /* SETUPVAL */
         case 9: case 38: case 40: { Value key = *RKB(ins), val = *RKC(ins); vm_setindex(L, *ra, key, val); break; } /* SETTABLE */
         case 10: *ra = vtab(vm_newtable()); GC_STEP(L); break;   /* NEWTABLE (safepoint) */
         case 11: { Value obj = base[GB(ins)]; Value key = *RKC(ins); ra[1] = obj; *ra = vm_index(L, obj, key); break; } /* SELF */
@@ -959,7 +1069,7 @@ static int b_rawset(VM *L, Value *a, int n) { (void)n; table_set(L, a[0].v.h, a[
 static int b_rawequal(VM *L, Value *a, int n) { (void)n; return vm_ret(L, vbool(rawequal(a[0], a[1]))); }
 static int b_setmetatable(VM *L, Value *a, int n) {
     if (n < 1 || a[0].t != T_TABLE) vm_error(L, "bad argument #1 to 'setmetatable' (table expected)");
-    a[0].v.h->meta = (n > 1 && a[1].t == T_TABLE) ? a[1].v.h : NULL;
+    vm_setmeta(a[0].v.h, (n > 1 && a[1].t == T_TABLE) ? a[1].v.h : NULL);
     return vm_ret(L, a[0]);
 }
 static int b_getmetatable(VM *L, Value *a, int n) {
@@ -1175,7 +1285,7 @@ static int b_collectgarbage(VM *L, Value *a, int n) {
     int arg = (n > 1 && a[1].t == T_NUM) ? (int)a[1].v.n : 0;
     if (!strcmp(opt, "count")) return vm_ret(L, vnum((double)vm_gc_bytes() / 1024.0));
     if (!strcmp(opt, "setstepmul") || !strcmp(opt, "setpause")) return vm_ret(L, vnum(vm_gc_setparam(opt[3] == 's' && opt[4] == 't', arg)));
-    vm_gc_collect(L);                       /* "collect", "step", a 5.0-style numeric limit, or nothing */
+    gc_full(L, 'S');                        /* "collect", "step", a 5.0-style numeric limit, or nothing */
     return vm_ret(L, vnum(0));
 }
 
@@ -1302,7 +1412,7 @@ static int io_open(VM *L, Value *a, int n) {
     Table *f = vm_newtable(); Value u; u.t = T_UDATA; u.v.u = vf;
     table_sets(L, f, "__file", u);
     if (strchr(mode, 'b')) table_sets(L, f, "__binary", vbool(1));
-    f->meta = table_gets(L->registry, "FILE*").v.h;
+    vm_setmeta(f, table_gets(L->registry, "FILE*").v.h);
     return vm_ret(L, vtab(f));
 }
 static int io_close(VM *L, Value *a, int n) { return f_close(L, a, n); }

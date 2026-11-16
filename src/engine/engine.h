@@ -70,8 +70,14 @@ typedef struct {
 EngLive eng_live_counts(void);
 #define EngSoftHeadroom ((size_t)8 << 20)         /* collect at a safe point when the collectable heap has grown by this much since the last collection */
 void eng_gc_set_freeze(int on);                    /* before eng_battle_preload; default on */
-int eng_gc_step(void);                              /* call between frames: collects if the soft limit is due; returns 1 if it did */
-void eng_gc_step_stats(unsigned long *n, double *total_s, double *worst_s);
+#define EngGcSlice 0.002                          /* seconds of collector work per frame while a cycle runs */
+int eng_gc_step(void);                              /* call between frames: one time slice of the incremental collector when a cycle is due or running; returns 1 when a cycle completed */
+void eng_gc_configure(int incremental, double slice_s, size_t soft_headroom);   /* 0 values keep the current slice / headroom; incremental 0 = one full collection at the soft limit (the old way) */
+#define ENG_GC_HIST 7                             /* pause lengths: <0.5, 0.5-1, 1-2, 2-4, 4-8, 8-16, >=16 ms */
+typedef struct { unsigned long slices, cycles, hist[ENG_GC_HIST], cur_slices, last_cycle_slices, most_slices; double total_s, worst_s, cur_s, last_cycle_s; } EngGcStats;
+EngGcStats eng_gc_stats(void);                      /* every eng_gc_step call that did work is one pause */
+int eng_gc_stats_text(char *out, int outsz);       /* the histogram as text */
+void eng_gc_step_stats(unsigned long *n, double *total_s, double *worst_s);   /* cycles completed, time in all slices, the longest slice */
 int eng_test_set_color_table(int r, int g, int b, int a, unsigned char out[4]);   /* test hook: Graphics:SetColor(Color table) and the resulting state */
 int eng_attack_fx_state(int *frame, int *stopped, int *nframes);                  /* test hook: the Attack glow PAM (0 if not created yet) */
 /* Heap report (debugging; tests/soak.c and the Vita debug mode): one full collection, then what is alive. cls[] = the biggest groups of tables by class

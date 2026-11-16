@@ -13,7 +13,7 @@ static double now_s(void) { return (double)clock() / CLOCKS_PER_SEC; }   /* CPU 
 #endif
 /* --- stubs standing in for the C++ engine --- */
 static Table *stubmeta;
-static Value newstub(VM *L) { Table *t = vm_newtable(); t->meta = stubmeta; (void)L; return vtab(t); }
+static Value newstub(VM *L) { Table *t = vm_newtable(); vm_setmeta(t, stubmeta); (void)L; return vtab(t); }
 static int stub_index(VM *L, Value *a, int n) {
     (void)n; Value s = newstub(L);
     if (a[0].t == T_TABLE) table_set(L, a[0].v.h, a[1], s);
@@ -102,7 +102,7 @@ int main(int argc, char **argv) {
     stubmeta = vm_newtable();
     table_sets(L, stubmeta, "__index", vcf(stub_index)); table_sets(L, stubmeta, "__call", vcf(stub_call));
     table_sets(L, L->registry, "stubmeta", vtab(stubmeta));   /* held from C: must be rooted for the GC */
-    Table *gm = vm_newtable(); table_sets(L, gm, "__index", vcf(stub_index)); L->globals->meta = gm;
+    Table *gm = vm_newtable(); table_sets(L, gm, "__index", vcf(stub_index)); vm_setmeta(L->globals, gm);
     vm_register(L, "RegisterLinkedClass", stub_noop);   /* real one comes from ClassLink.lua once loaded */
     FILE *lf = plist ? NULL : fopen(argv[2], "r"); char line[1024];
     if (!lf && !plist) { printf("cannot open %s\n", argv[2]); vm_free(L); return 2; }

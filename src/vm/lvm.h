@@ -130,8 +130,24 @@ int vm_gc_setparam(int stepmul, int value);
 typedef struct {
     unsigned long collections, automatic;
     size_t live_after_last, freed_last, peak, threshold;
-    double seconds, longest;            /* time spent collecting, and the longest single collection (needs vm_gc_clock) */
+    double seconds, longest;            /* full (stop-the-world) collections: time spent, and the longest single one (needs vm_gc_clock) */
+    unsigned long steps, incremental;   /* vm_gc_step calls; cycles completed by them */
+    double step_seconds, step_longest;  /* time in vm_gc_step, and the longest single call */
+    double atomic_longest; unsigned long atomic_units;   /* the one indivisible part of a cycle: longest, and the most work units it had to drain */
 } VMGCStats;
+/* Incremental collection (see "garbage collector" in lvm.c). vm_gc_step does one slice of work: until budget_s seconds have passed (needs vm_gc_clock;
+ * without it a fixed amount of work) and starts a cycle if none is running; returns 1 when that call completed a cycle. vm_gc_state: 0 = no cycle running.
+ * Call it where nothing from C is in flight (between frames). vm_gc_collect stays a full collection. */
+int vm_gc_step(VM *L, double budget_s);
+int vm_gc_state(void);
+void vm_setmeta(Table *t, Table *mt);    /* sets t's metatable (with the collector's write barrier: never assign t->meta directly) */
+/* One record per completed collection. cause: 'A' automatic (hard threshold, at a safepoint), 'S' a script called collectgarbage(), 'H' the host called
+ * vm_gc_collect, 'F' vm_gc_freeze, 'I' an incremental cycle finished in vm_gc_step. src/line: the Lua function running at that moment ("" = none).
+ * The hook is called at the end of each collection and must not call into the VM; vm_gc_events copies the last ones (oldest first). */
+#define VM_GC_EVENTS 16
+typedef struct { unsigned long seq; char cause; size_t before, after; double seconds; unsigned long long insn; char src[48]; int line; } VMGCEvent;
+extern void (*vm_gc_event_hook)(const VMGCEvent *e);
+int vm_gc_events(VMGCEvent *out, int max);
 /* optional: a host clock in seconds; when set, collections are timed (the VM itself has no clock dependency) */
 extern double (*vm_gc_clock)(void);
 VMGCStats vm_gc_stats(void);

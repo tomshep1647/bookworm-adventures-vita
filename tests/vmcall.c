@@ -8,7 +8,7 @@
 
 /* --- stubs standing in for the C++ engine: any unknown global/field is a callable stub table --- */
 static Table *stubmeta;
-static Value newstub(void) { Table *t = vm_newtable(); t->meta = stubmeta; return vtab(t); }
+static Value newstub(void) { Table *t = vm_newtable(); vm_setmeta(t, stubmeta); return vtab(t); }
 static int stub_index(VM *L, Value *a, int n) {
     (void)n; Value s = newstub();
     if (a[0].t == T_TABLE) table_set(L, a[0].v.h, a[1], s);
@@ -139,7 +139,7 @@ int main(int argc, char **argv) {
     VM *L = vm_new(); vm_openlibs(L);
     stubmeta = vm_newtable(); table_sets(L, stubmeta, "__index", vcf(stub_index)); table_sets(L, stubmeta, "__call", vcf(stub_call));
     table_sets(L, L->registry, "stubmeta", vtab(stubmeta));
-    Table *gm = vm_newtable(); table_sets(L, gm, "__index", vcf(stub_index)); L->globals->meta = gm;
+    Table *gm = vm_newtable(); table_sets(L, gm, "__index", vcf(stub_index)); vm_setmeta(L->globals, gm);
     vm_register(L, "RegisterLinkedClass", stub_noop);
     if (!run_script(L, "scripts/common.luc")) return 1;
     printf("boot ok (common.luc + Common.luc executed)\n");
@@ -168,7 +168,7 @@ int main(int argc, char **argv) {
     expect(L, "table.contains", "{a=false};\"a\"", "true");
     {   Table *base = vm_newtable(); table_sets(L, base, "inherited", vnum(1));
         Table *mt = vm_newtable(); table_sets(L, mt, "__index", vtab(base));
-        Table *obj = vm_newtable(); obj->meta = mt;
+        Table *obj = vm_newtable(); vm_setmeta(obj, mt);
         Value a[2] = {vtab(obj), vstr(vm_cstr("inherited"))}; Buf o = {0}; put(&o, "");
         callv(L, getpath(L, "table.contains"), a, 2, &o); check("table.contains follows __index", o.b, "true"); free(o.b);
         a[0] = vtab(obj); a[1] = vstr(vm_cstr("inherited")); o = (Buf){0}; put(&o, "");

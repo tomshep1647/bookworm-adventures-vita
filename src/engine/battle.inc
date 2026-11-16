@@ -647,7 +647,7 @@ static void battle_register(void) {
         Table *ct = vm_newtable(), *cmt = new_class("convpanel", NULL, cp);
         for (int i = 0; cp[i]; i++) table_sets(L, ct, cp[i], vcf(c_stub_logged));
         table_sets(L, ct, "Active", vcf(c_false));
-        ct->meta = cmt;
+        vm_setmeta(ct, cmt);
         table_sets(L, L->globals, "convpanel", vtab(ct));
     }
     static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_false}, {"IsHilited", c_IsHilited}, {"LuaSetScale", c_noop}, {"IsSelected", c_false}, {"ValidateWord", c_ValidateWord}, {"DeselectAllTiles", c_DeselectAllTiles}, {"RehupMouse", c_RehupMouse}, {"CursorIsOverGrid", c_false}, {NULL, NULL}};
@@ -1025,18 +1025,34 @@ int eng_heap_report_text(const EngHeapReport *r, char *out, int outsz) {
     return o;
 }
 
-/* Collection at a safe point: the main loop calls this between frames (after present). The VM's own threshold (live + 24 MB, vm_gc_set_headroom) stays as a backstop that
- * can fire in the middle of a tick; this soft limit (what can be collected + EngSoftHeadroom) normally fires first, at a place where nothing from C is in flight. */
-static unsigned long g_gc_safe_n; static double g_gc_safe_s, g_gc_safe_worst;
+/* Collection at a safe point: the main loop calls this between frames (after present), where nothing from C is in flight. When the heap has grown by the soft
+ * headroom since the last collection a cycle starts, and every call then gives the incremental collector one time slice (vm_gc_step) until the cycle is done,
+ * so no frame pays for a whole collection. The VM's own threshold (live + 24 MB, vm_gc_set_headroom) stays as a backstop: a full collection in the middle of a tick.
+ * eng_gc_configure(0, ...) gives the old behaviour (one full collection when the soft limit is due) for comparisons. Measurements: docs/gc.md. */
+static EngGcStats g_gcs;
+static int g_gc_inc = 1; static double g_gc_slice = EngGcSlice; static size_t g_gc_soft = EngSoftHeadroom;
+void eng_gc_configure(int incremental, double slice_s, size_t soft_headroom) { g_gc_inc = incremental; if (slice_s > 0) g_gc_slice = slice_s; if (soft_headroom) g_gc_soft = soft_headroom; }
 int eng_gc_step(void) {
-    if (!vm_gc_soft_due(EngSoftHeadroom)) return 0;
+    if (vm_gc_state() == 0 && !vm_gc_soft_due(g_gc_soft)) return 0;
     double t0 = vm_gc_clock ? vm_gc_clock() : 0;
-    vm_gc_collect(L);
+    int done = 1;
+    if (g_gc_inc) done = vm_gc_step(L, g_gc_slice); else vm_gc_collect(L);
     double dt = vm_gc_clock ? vm_gc_clock() - t0 : 0;
-    g_gc_safe_n++; g_gc_safe_s += dt; if (dt > g_gc_safe_worst) g_gc_safe_worst = dt;
-    return 1;
+    static const double edge[ENG_GC_HIST - 1] = {0.0005, 0.001, 0.002, 0.004, 0.008, 0.016};
+    int hb = 0; while (hb < ENG_GC_HIST - 1 && dt >= edge[hb]) hb++;
+    g_gcs.hist[hb]++; g_gcs.slices++; g_gcs.total_s += dt; g_gcs.cur_s += dt; g_gcs.cur_slices++;
+    if (dt > g_gcs.worst_s) g_gcs.worst_s = dt;
+    if (done) { g_gcs.cycles++; g_gcs.last_cycle_s = g_gcs.cur_s; g_gcs.last_cycle_slices = g_gcs.cur_slices; if (g_gcs.cur_slices > g_gcs.most_slices) g_gcs.most_slices = g_gcs.cur_slices; g_gcs.cur_s = 0; g_gcs.cur_slices = 0; }
+    return done;
 }
-void eng_gc_step_stats(unsigned long *n, double *total_s, double *worst_s) { *n = g_gc_safe_n; *total_s = g_gc_safe_s; *worst_s = g_gc_safe_worst; }
+EngGcStats eng_gc_stats(void) { return g_gcs; }
+void eng_gc_step_stats(unsigned long *n, double *total_s, double *worst_s) { *n = g_gcs.cycles; *total_s = g_gcs.total_s; *worst_s = g_gcs.worst_s; }
+int eng_gc_stats_text(char *out, int outsz) {
+    static const char *nm[ENG_GC_HIST] = {"<0.5", "0.5-1", "1-2", "2-4", "4-8", "8-16", ">=16"};
+    int o = 0; out[0] = 0;
+    for (int i = 0; i < ENG_GC_HIST && o < outsz - 24; i++) o += snprintf(out + o, (size_t)(outsz - o), "%s%s ms: %lu", i ? ", " : "", nm[i], g_gcs.hist[i]);
+    return o;
+}
 
 /* ---- test hooks (tests/ and build/battle --script): what the draw natives and the Attack glow are doing ---- */
 int eng_test_set_color_table(int r, int g, int b, int a, unsigned char out[4]) {     /* Graphics:SetColor(Color) on the screen Graphics, then read the state */

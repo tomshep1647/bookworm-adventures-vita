@@ -93,3 +93,40 @@ Battle soak, 4.3 MB live (1.6 MB of it loaded code), ~3 KB of garbage per frame,
   protos, so nothing can hide from the collector. 1.6 MB of the 4.3 MB live heap. Effect on PC: mean pause 3.7 -> 3.5 ms (-5%), because marking was never the main cost; the garbage's sweep is. Frozen bytes
   do not count towards the 2x growth rule. `make test` / `make test-gc` run the churn on frozen code (GC at every safepoint under ASan).
 - Freezing the **tables** too is not safe without a write barrier (a frozen class table can be given a new object), so it is not done.
+
+## Incremental collector (PC measurements; Vita pending)
+Why: on the Vita (build 2c7fea8) one stop-the-world collection took 43 ms with almost no garbage and 111 ms at the 8 MB soft limit. Marking alone is far over a frame, so sweeping lazily would not have been enough.
+- **Design** (lvm.c, "garbage collector"): tri-colour mark & sweep with two whites, as Lua 5.1. A cycle is mark (a few objects per step), one atomic step (roots again, flip the white),
+  string sweep (64 buckets at a time), object sweep (a few objects per step). Forward write barriers in `table_set` (key and value), `vm_setmeta`, SETUPVAL and when an upvalue closes.
+  The stack, `rbuf` and open upvalues have no barrier; the atomic step marks them again. Objects made during the mark are white (freed by the same cycle if dead); `vm_str` revives a dead string it finds again.
+- **Rule for C code (new):** never assign `t->meta` directly: `vm_setmeta(t, mt)`. All other table writes already go through `table_set`.
+- **Who drives it:** `eng_gc_step()` between frames (after present). A cycle starts when the heap has grown `EngSoftHeadroom` (8 MB, unchanged) since the last one; each frame then gets one slice of
+  `EngGcSlice` = 2 ms (`vm_gc_step(L, seconds)`: 64 work units, look at the clock, repeat). A slice is bounded by time, not by work, so a slower CPU gets more slices, not longer ones.
+  What cannot be split: one chunk of 64 units plus the atomic step.
+- **Unchanged:** `vm_gc_collect`, `collectgarbage()`, the freeze and the hard threshold (live + 24 MB, at a VM safepoint) are full stop-the-world collections. If a cycle is running they finish it and run a whole one.
+- **Pause distribution, PC, 20,000 soak frames, 17 cycles, no forced collections** (`build/soak --soft --no-collect [--stw] [--slice-ms N]`):
+
+| collector | pauses | longest | mean | total | <0.5 | 0.5-1 | 1-2 | 2-4 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| stop-the-world at 8 MB (before) | 17 | 3.54 ms | 2.96 ms | 50 ms | 0 | 0 | 0 | 17 |
+| incremental, 2 ms slice (chosen) | 43 | 2.05 ms | 1.64 ms | 71 ms | 1 | 8 | 8 | 26 (all 2.00-2.05) |
+| incremental, 1 ms slice | 82 | 1.07 ms | 0.90 ms | 74 ms | 10 | 7 | 65 | 0 |
+| incremental, 0.5 ms slice | 138 | 0.71 ms | 0.47 ms | 65 ms | 17 | 121 | 0 | 0 |
+
+  Atomic step: 0.003-0.016 ms, 0 units drained in the soak (315 units, 0.7 ms under ASan with a collector step at every safepoint). Overshoot past the slice: 0.05-0.2 ms (one 64-unit chunk).
+  Total collector time is 1.3-1.4x the stop-the-world total (the clock is read every chunk, and a cycle that spans frames also marks what was made meanwhile).
+- **Expected on the Vita (projection, not measured):** the same 111 ms of work becomes ~55 slices of 2 ms over about one second, every ~27 s. A slice should be 2 ms plus one chunk; with the device 15-30x slower
+  than this PC for collector work, a chunk is 1-4 ms, so slices of 3-6 ms. If the log shows slices over 8 ms, lower `GC_CHUNK` (lvm.c) or `EngGcSlice`. TODO(verify) with the log lines below.
+- **Tests:** `make test-gc` now also builds vmtest, vmcall and the soak with `-DLVM_GC_STRESS_INC=7` (7 units of collector work at every safepoint, ASan/UBSan): 2902 cycles interleaved with 5000 soak frames,
+  no use-after-free. The soak fails if a 2 ms slice takes more than 8 ms. The existing full-collection stress (`LVM_GC_STRESS`) is unchanged.
+- **Found by that run:** `eng_battle_draw` kept a pointer into the Graphics slot array across script calls that can realloc it (fixed in its own commit).
+
+## Which collections run, and the "4th collection" of the 2c7fea8 log
+Every collection now leaves a record (`VMGCEvent`: cause, heap before/after, time, the Lua function running), and the Vita log gets one line each: `gc #N: <cause>, in file:line; heap A -> B KB, T ms`.
+Reproduced on PC through the Vita loop (`build/vitamenu DATA --battle-debug`):
+1. `collectgarbage()` in BookManager.lua:1018 (StartGame), 2. `collectgarbage()` in BattleEngine.lua:3109 (InitChapterStart), 3. the freeze after the preload.
+- Those three are in every run before the first battle frame. None is "automatic": that counter only counts the VM's own hard threshold.
+- **The 4th collection of the 2c7fea8 log was the 8 MB soft limit firing in `eng_gc_step`** (also not "automatic"). Nothing else in that build calls the collector. It went unexplained because the
+  per-window log lines stop after 24 windows, and its time fits: 43 ms + 8 MB at 8.5 ms/MB = 111 ms (the "11 ms per MB" figure assumed it ran at the 10.1 MB exit heap; it ran at ~12 MB,
+  and the heap then grew back to 10.1 MB by exit). Inferred from the code and the PC run; the device log itself was not available. TODO(verify): the next log shows `gc #4: incremental cycle ...`.
+- Log lines to read on the device: `gc #N`, `battle: gc pauses between frames: N slices in M cycles, longest X ms ... <0.5 ms: a, 0.5-1 ms: b, ...` (also at exit).

@@ -82,12 +82,15 @@ static void click(int x, int y, int button) { eng_battle_mouse_move(x, y); eng_b
 
 int main(int argc, char **argv) {
     const char *data = "input/main.pak";
-    int frames = 20000, draw_every = 4, verbose = 1, collect = 1, headroom_mb = 24, soft = 0, freeze = 1;
+    int frames = 20000, draw_every = 4, verbose = 1, collect = 1, headroom_mb = 24, soft = 0, freeze = 1, stw = 0, soft_mb = 8; double slice_ms = EngGcSlice * 1000;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--draw-every") && i + 1 < argc) draw_every = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--headroom") && i + 1 < argc) headroom_mb = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--soft")) soft = 1;                      /* collect at the soft limit between frames (eng_gc_step), like the Vita loop */
+        else if (!strcmp(argv[i], "--stw")) stw = 1;                        /* with --soft: one full collection at the soft limit (the collector before the incremental one) */
+        else if (!strcmp(argv[i], "--slice-ms") && i + 1 < argc) slice_ms = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--soft-mb") && i + 1 < argc) soft_mb = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--no-freeze")) freeze = 0;
         else if (!strcmp(argv[i], "--quiet")) verbose = 0;
         else if (!strcmp(argv[i], "--no-collect")) collect = 0;      /* no forced collections, like the Vita loop of build 2c7fea8: the heap column is then live + garbage (the sawtooth) */
@@ -109,11 +112,13 @@ int main(int argc, char **argv) {
     eng_battle_preload(&cp.base);
     unsigned long heap_preload_kb = (unsigned long)(vm_gc_bytes() / 1024);
     vm_gc_set_headroom((size_t)headroom_mb << 20);
+    eng_gc_configure(!stw, slice_ms / 1000, (size_t)soft_mb << 20);
     static Win w[MAXW]; int nw = 0;
     static PhAcc acc[PH_N];
     vm_stats_reset(); eng_battle_stats(1);
     int attacks = 0, clicks = 0, clears = 0, expect_bad = 0, phase = PH_TRANS;
     unsigned long glow3 = 0, spark3 = 0, glow11 = 0, spark11 = 0, heap_max_kb = 0, heap_min_kb = ~0ul;
+    int slice_bad = 0;
     const int start = 420;        /* the first 6 s are the battle intro: input is refused */
     for (int f = 1; f <= frames; f++) {
         unsigned long long i0 = eng_insn_count(); double t0 = now_s();
@@ -186,8 +191,12 @@ int main(int argc, char **argv) {
     printf("heap: %lu KB after the preload collection; between collections it ranged %lu..%lu KB (live + garbage)\n", heap_preload_kb, heap_min_kb, heap_max_kb);
     printf("word effects drawn: 3-tile word %lu glow quads, %lu sparkles; 11-tile word %lu glow quads, %lu sparkles\n", glow3, spark3, glow11, spark11);
     { VMGCStats g = vm_gc_stats(); printf("gc (hard headroom %d MB, %s, freeze %s, forced collections %s): %lu collections (%lu automatic), longest %.2f ms, mean %.2f ms, total %.0f ms; %lu KB frozen\n", headroom_mb, soft ? "soft 8 MB at safe points" : "no soft limit", freeze ? "on" : "off", collect ? "on" : "off", g.collections, g.automatic, g.longest * 1000, g.collections ? g.seconds * 1000 / (double)g.collections : 0, g.seconds * 1000, (unsigned long)(vm_gc_frozen_bytes() / 1024)); }
+    if (soft) { EngGcStats es = eng_gc_stats(); VMGCStats g = vm_gc_stats(); char ht[200]; eng_gc_stats_text(ht, sizeof ht);
+        printf("gc pauses at safe points (%s, soft %d MB%s): %lu pauses in %lu cycles, longest %.3f ms, mean %.3f ms, total %.1f ms; most slices in one cycle %lu; atomic step longest %.3f ms (%lu units)\n  distribution: %s\n",
+               stw ? "stop-the-world" : "incremental", soft_mb, stw ? "" : ", time-sliced", es.slices, es.cycles, es.worst_s * 1000, es.slices ? es.total_s * 1000 / (double)es.slices : 0, es.total_s * 1000, es.most_slices, g.atomic_longest * 1000, g.atomic_units, ht);
+        if (!stw && slice_ms <= 2.0 && es.worst_s * 1000 > slice_ms + 6.0) { printf("FAIL soak: a collector slice took %.2f ms (slice %.1f ms)\n", es.worst_s * 1000, slice_ms); slice_bad = 1; } }
     printf("soak: %d frames, %d cycles, %d clicks, %d attacks, %d clears/removals, %d missing native(s)\n", frames, nw, clicks, attacks, clears, eng_missing_count());
-    int bad = expect_bad;
+    int bad = expect_bad + slice_bad;
     if (nw >= 2 && (!glow3 || !spark3 || !glow11 || !spark11 || attacks < nw)) { printf("FAIL soak: the glow/sparkle path did not run (see 'word effects drawn', %d attacks)\n", attacks); bad++; }
     if (!collect) { printf("soak: no forced collections, growth checks skipped (%d)\n", bad); canvas_free(&c); eng_shutdown(); return bad ? 1 : 0; }
 #define GROW(field, slack_abs, slack_pct) do { unsigned long base = w[1].field, last = w[nw - 1].field; \

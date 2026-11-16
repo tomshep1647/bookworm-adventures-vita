@@ -131,6 +131,7 @@ test: all
 # Same tests with a collection at every safepoint, under AddressSanitizer/UBSan: any GC rooting bug shows up as
 # a use-after-free here. Slow (minutes); run it after touching the GC, the stack discipline or a native that calls Lua.
 GCFLAGS := -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer -DLVM_GC_STRESS
+GCIFLAGS := $(subst -DLVM_GC_STRESS,-DLVM_GC_STRESS_INC=7,$(GCFLAGS))
 soak: $(B)/soak
 	$(B)/soak --soft
 
@@ -148,6 +149,13 @@ test-gc: | $(B)
 	$(CC) $(GCFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) tests/pamscripts.c -o $(B)/pamscripts-gc -lm
 	PAMSCRIPTS=$(B)/pamscripts-gc PAMNATIVE=$(B)/pamnative-gc VMTEST=$(B)/vmtest-gc VMCALL=$(B)/vmcall-gc RESTEST=$(B)/restest-gc PAKTEST=$(B)/paktest-gc VMTESTPAK=$(B)/vmtest-pak-gc LOGTEST=$(B)/logtest-gc FONTTEST=$(B)/fonttest-gc BOOT=$(B)/boot-gc CHURN=1 \
 	  scripts/run_vmtest.sh
+	@echo "incremental collector: a slice of collector work at every safepoint, so cycles interleave with every script instruction and a missing write barrier is a use-after-free (vmtest, vmcall, 5000 soak frames)"
+	$(CC) $(GCIFLAGS) -std=c99 -Isrc/vm $(VMSRC) tests/vmtest.c -o $(B)/vmtest-gci -lm
+	$(CC) $(GCIFLAGS) -std=gnu99 -Isrc/vm $(VMSRC) tests/vmcall.c -o $(B)/vmcall-gci -lm
+	$(CC) $(GCIFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) tests/soak.c -o $(B)/soak-gci -lm
+	$(B)/vmtest-gci $(B)/extracted $(B)/filelist.txt | grep -E '^files='
+	$(B)/vmcall-gci $(B)/extracted | tail -1
+	$(if $(wildcard input/main.pak),$(B)/soak-gci --frames 5000 --soft --quiet > $(B)/soak-gci.out 2>&1 || { grep -E 'ERROR|FAIL|#[0-5] ' $(B)/soak-gci.out | head -20; exit 1; }; grep -E '^(gc|soak:)' $(B)/soak-gci.out | cut -c1-260)
 
 clean:
 	rm -rf $(B)
