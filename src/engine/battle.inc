@@ -292,6 +292,26 @@ static void set_hover(int i) {
     g_hover = i;
     if (i >= 0) { Value t = tile_lua(i); Value a = vbool(1); table_sets(L, g_grid[i].v.h, "_hil", vbool(1)); if (t.t == T_TABLE) call_m(t, "Hilited", &a, 1, NULL); }
 }
+/* the D-pad cursor (rules: src/engine/gridcur.c). It rests only on tiles still on the board. g_cur_dir: the last direction pressed; g_cur_hidden: the board
+ * ran out of tiles under an active cursor (it comes back when tiles return); g_cur_pad: the last input was the pad, so the hover glow follows the cursor. */
+static int g_cur_dir, g_cur_hidden, g_cur_last, g_cur_pad;
+static void board_occ(unsigned char *occ) { for (int i = 0; i < GRID_N * GRID_N; i++) occ[i] = in_word(i) < 0; }
+/* after the word changed: the cursor's own tile left the board -> the nearest tile; no tiles -> hidden; tiles back -> shown again. A returning tile leaves it alone. */
+static void cursor_fix(void) {
+    unsigned char occ[GRID_N * GRID_N];
+    board_occ(occ);
+    int c = g_cursor;
+    if (c >= 0 && !occ[c]) {
+        c = gridcur_nearest(occ, GRID_N, GRID_N, c, g_cur_dir);
+        if (c < 0) { g_cur_hidden = 1; g_cur_last = g_cursor; }
+    } else if (c < 0 && g_cur_hidden) {
+        c = gridcur_nearest(occ, GRID_N, GRID_N, g_cur_last, g_cur_dir);
+        if (c >= 0) g_cur_hidden = 0;
+    }
+    if (c == g_cursor) return;
+    g_cursor = c;
+    if (g_cur_pad) set_hover(c);
+}
 static void select_tile(int i) {
     if (in_word(i) >= 0 || g_nword >= GRID_N * GRID_N) return;
     double x, y;
@@ -304,6 +324,7 @@ static void select_tile(int i) {
     if (t.t == T_TABLE) call_m(t, "Selected", &a, 1, NULL);
     layout();
     word_changed();
+    cursor_fix();
 }
 /* remove word position k and everything to its right (readme: left-click on a spelled letter) */
 static void deselect_from(int k) {
@@ -313,6 +334,7 @@ static void deselect_from(int k) {
     g_nword = k;
     layout();
     word_changed();
+    cursor_fix();
     if (all) call_global_m("gTileEngine", "DeselectedAllTiles", NULL, 0, NULL);
 }
 static int c_DeselectAllTiles(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; deselect_from(0); return 0; }
@@ -339,7 +361,8 @@ static void do_attack(void) {
     g_attack_fired++;
     eng_log("attack pressed with %s: damage, the word display and the enemy's turn come with M5 (nothing happens yet)", w);
 }
-void eng_battle_mouse_move(int x, int y) { g_mx = x; g_my = y; if (g_cursor < 0 || 1) set_hover(hit_grid(x, y)); }
+void eng_battle_mouse_move(int x, int y) { g_mx = x; g_my = y; g_cur_pad = 0; set_hover(hit_grid(x, y)); }
+int eng_battle_cursor(void) { return g_cursor; }
 void eng_battle_mouse(int x, int y, int button, int down) {
     g_mx = x; g_my = y;
     if (global_v("gBattleEngine").t != T_TABLE) return;
@@ -361,21 +384,23 @@ void eng_battle_key(int key) {
     case GFX_KEY_BACKSPACE: case GFX_KEY_CIRCLE: if (g_nword) deselect_from(g_nword - 1); break;  /* the last tile */
     case GFX_KEY_TRIANGLE: if (g_nword) deselect_from(0); break;
     case GFX_KEY_L: eng_log("scramble (L): comes with a later milestone (it costs a turn)"); break;
-    case GFX_KEY_LEFT: case GFX_KEY_RIGHT: case GFX_KEY_UP: case GFX_KEY_DOWN: {   /* D-pad cursor over the grid; the hover glow is the cursor */
-        int c = g_cursor < 0 ? 0 : g_cursor;
-        if (g_cursor >= 0) {
-            int cx = c % GRID_N, cy = c / GRID_N;
-            if (key == GFX_KEY_LEFT) cx = (cx + GRID_N - 1) % GRID_N;
-            if (key == GFX_KEY_RIGHT) cx = (cx + 1) % GRID_N;
-            if (key == GFX_KEY_UP) cy = (cy + GRID_N - 1) % GRID_N;
-            if (key == GFX_KEY_DOWN) cy = (cy + 1) % GRID_N;
-            c = cy * GRID_N + cx;
+    case GFX_KEY_LEFT: case GFX_KEY_RIGHT: case GFX_KEY_UP: case GFX_KEY_DOWN: {   /* D-pad cursor over the grid's tiles; the hover glow and our frame (cursor_draw) show it */
+        unsigned char occ[GRID_N * GRID_N];
+        board_occ(occ);
+        int dir = key == GFX_KEY_LEFT ? GC_LEFT : key == GFX_KEY_RIGHT ? GC_RIGHT : key == GFX_KEY_UP ? GC_UP : GC_DOWN;
+        g_cur_pad = 1;
+        if (g_cursor < 0) {                                   /* the first press shows the cursor (top-left tile first) */
+            int c = gridcur_nearest(occ, GRID_N, GRID_N, g_cur_hidden ? g_cur_last : 0, GC_NONE);
+            if (c < 0) { if (!g_cur_hidden) { g_cur_hidden = 1; g_cur_last = 0; } break; }   /* no tiles: it appears when one returns */
+            g_cur_hidden = 0; g_cursor = c;
+        } else {
+            g_cur_dir = dir;
+            g_cursor = gridcur_move(occ, GRID_N, GRID_N, g_cursor, dir);
         }
-        g_cursor = c;
-        set_hover(in_word(c) < 0 ? c : -1);
+        set_hover(g_cursor);
         break; }
     case GFX_KEY_CROSS: case GFX_KEY_SPACE:
-        if (g_cursor >= 0 && in_word(g_cursor) < 0) { int c = g_cursor; select_tile(c); (void)n; }
+        if (g_cursor >= 0 && in_word(g_cursor) < 0) { g_cur_pad = 1; select_tile(g_cursor); (void)n; }
         break;
     default: break;
     }
@@ -402,7 +427,7 @@ static int board_setup(const char *letters) {
         Value xy[3] = {cobj, vnum(x), vnum(y)};
         call_global_m("gTileEngine", "TileXYChanged", xy, 3, NULL);
     }
-    g_nword = 0; g_valid = 0; g_hover = -1; g_cursor = -1;
+    g_nword = 0; g_valid = 0; g_hover = -1; g_cursor = -1; g_cur_dir = GC_NONE; g_cur_hidden = 0; g_cur_last = 0; g_cur_pad = 0;
     return 0;
 }
 /* Button positions: findpos on reference/native/battle.png, FINDPOS_SHOT=1 (docs/battle_plan.md). Cels: 0 normal, 1 hover, 2 pressed, 3 disabled

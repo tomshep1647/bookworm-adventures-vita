@@ -40,7 +40,8 @@ src/res/          fs.c (data access: overlay, then main.pak, then loose files), 
                   resources.c (resources.xml), image.c (JPG/PNG/GIF + mask -> RGBA)
 src/gfx/          gfx.h drawing/input interface; gfx_sdl.c PC backend
 src/engine/       engine.c - natives the exe gave the scripts (resource globals, profile, sexy, app, image, font, graphics);
-                  fastpath.c - Particle/AnimationClass:Update in C with guards (docs/fastpath.md); ticksched.c - 100 Hz schedule (docs/ticks.md)
+                  fastpath.c - Particle/AnimationClass:Update in C with guards (docs/fastpath.md); ticksched.c - 100 Hz schedule (docs/ticks.md);
+                  gridcur.c - D-pad cursor movement over the grid's tiles (docs/battle_plan.md)
 src/anim/         pam.c/pam.h - .pam player: parse, draw list, quad drawing, PamAnim instances (ticks, commands/STOPPED events, labels, mod files), portable C99
 src/screens/      mainmenu.c - the main menu (C++ in the original), canvas drawing + input, portable
 src/pc/           game.c (SDL2 window), boot.c, menushot.c, findpos.c, fontsheet.c, resview.c (needs libsdl2-dev)
@@ -49,7 +50,7 @@ src/vita/         Vita test app: main.c (SceDisplay/SceCtrl), swfb.c + viewer.c 
 third_party/stb/  stb_image.h (vendored decoder, public domain)
 tests/            vmtest.c (load all scripts + run main chunks against stubs), vmcall.c (call real script functions),
                   restest.c (manifest parse + decode every manifest image), paktest.c (pak reader + fs mount),
-                  logtest.c (app logger), fasttest.c (C fast path vs the original Lua, field by field), schedtest.c (update schedule), pamtest_c.c / pamnative.c / pamscripts.c / pamplayer_test.py (PAM player, natives, real PAMAnimator.luc);
+                  logtest.c (app logger), fasttest.c (C fast path vs the original Lua, field by field), schedtest.c (update schedule), gridcurtest.c (cursor rules), pamtest_c.c / pamnative.c / pamscripts.c / pamplayer_test.py (PAM player, natives, real PAMAnimator.luc);
                   with input/main.pak present, make test reruns restest and vmtest from the pak and diffs the results
 tools/            unpak.py (pak extractor), luac50.py (bytecode parser module), dis.py (disassembler),
                   pseudo.py (rough pseudo-Lua; `make pseudo` -> build/pseudo), exe_api.py (`make exe-api`),

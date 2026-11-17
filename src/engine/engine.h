@@ -51,6 +51,7 @@ int eng_battle_start(void);
 void eng_battle_mouse_move(int x, int y);
 void eng_battle_mouse(int x, int y, int button, int down);
 void eng_battle_key(int gfx_key);
+int eng_battle_cursor(void);                         /* the D-pad cursor's cell (0..15), -1 when hidden (not used yet, or no tiles on the board) */
 extern int eng_cursor_overlay;                     /* 1: draw our D-pad cursor frame over the board (the Vita app); 0 by default */
 void eng_battle_fix_board(const char *letters16);   /* tests and screenshots: use these 16 letters instead of the placeholder draw */
 /* word state for the checks: number of selected tiles, the word (Qu spelled QU), valid, Attack lit */

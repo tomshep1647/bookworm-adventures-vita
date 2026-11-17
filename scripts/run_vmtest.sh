@@ -149,6 +149,14 @@ if [ -f input/main.pak ]; then
     expect "dict: QUAIL => 1" "dictionary: case-insensitive"
     run "key right;key right;key cross;wait 0.5;key down;key cross;wait 0.5;key circle;wait 0.4;word;key triangle;wait 0.4;word"
     expect "tiles=0 text= valid=0 attack_lit=0" "D-pad cursor: cross adds, circle removes the last, triangle clears all"
+    run "key right;key cross;key cross;key left;key cross;wait 0.5;word;cursor"
+    expect "tiles=3 text=DSB" "D-pad cursor: after each pick it jumps to the nearest tile; left from an emptied row goes to the nearest column's closest tile"
+    expect "cursor: 4" "D-pad cursor: after moving left and picking, the tile to the left of the gap"
+    run "key right;$(printf 'key cross;%.0s' $(seq 16))wait 0.5;cursor;key circle;cursor;key triangle;wait 0.5;cursor;key down;cursor"
+    [ "$(grep '^cursor:' build/battle_input.out | tr '\n' ' ')" = "cursor: -1 cursor: 12 cursor: 12 cursor: 12 " ] || { echo "FAIL: D-pad cursor: hidden on an empty board, back on the returned tile, left alone when the rest return, stays at the bottom edge"; grep '^cursor' build/battle_input.out; exit 1; }
+    echo "grid cursor rules: gaps, empty rows, last tile, empty board (tests/gridcurtest.c)"
+    ./build/gridcurtest > build/gridcurtest.out 2>&1 || { grep -E '^FAIL' build/gridcurtest.out; tail -1 build/gridcurtest.out; exit 1; }
+    tail -1 build/gridcurtest.out
     echo "update schedule: 100 Hz over 60 Hz frames, jitter, 59.94 Hz, ms clocks, drops (tests/schedtest.c)"
     ./build/schedtest > build/schedtest.out 2>&1 || { grep -E '^FAIL' build/schedtest.out; tail -1 build/schedtest.out; exit 1; }
     grep -E '^schedtest' build/schedtest.out

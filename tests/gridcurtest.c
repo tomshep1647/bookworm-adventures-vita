@@ -1,0 +1,77 @@
+/* gridcurtest.c - the D-pad cursor's movement rules (src/engine/gridcur.c) on a 4x4 board. No game data needed. Exit status = number of failed checks.
+ * Boards are written row by row, '#' = a tile on the board, '.' = an empty cell (its tile is in the word row). Cells: 0 1 2 3 / 4 5 6 7 / 8 9 10 11 / 12 13 14 15. */
+#include "gridcur.h"
+#include <stdio.h>
+#include <string.h>
+
+static int pass, fail;
+static unsigned char occ[16];
+static void board(const char *rows) { int n = 0; for (const char *p = rows; *p && n < 16; p++) if (*p == '#' || *p == '.') occ[n++] = *p == '#'; }
+static void eq(int got, int want, const char *what) { if (got == want) pass++; else { fail++; printf("FAIL %s: got %d, want %d\n", what, got, want); } }
+static int mv(int cur, int dir) { return gridcur_move(occ, 4, 4, cur, dir); }
+static int near(int from, int dir) { return gridcur_nearest(occ, 4, 4, from, dir); }
+
+int main(void) {
+    board("#### #### #### ####");
+    eq(mv(0, GC_RIGHT), 1, "full board: right moves one cell");
+    eq(mv(0, GC_DOWN), 4, "full board: down moves one cell");
+    eq(mv(3, GC_RIGHT), 3, "full board: right at the right edge stays (no wrap)");
+    eq(mv(0, GC_UP), 0, "full board: up at the top edge stays");
+    eq(mv(15, GC_LEFT), 14, "full board: left");
+    eq(mv(15, GC_UP), 11, "full board: up");
+
+    board("#..# #### #### ####");
+    eq(mv(0, GC_RIGHT), 3, "gaps in the row are skipped");
+    eq(mv(3, GC_LEFT), 0, "gaps in the row are skipped, leftwards");
+    board("#### .... .... ####");
+    eq(mv(1, GC_DOWN), 13, "two empty rows are skipped");
+    eq(mv(13, GC_UP), 1, "two empty rows are skipped, upwards");
+    board("##.# #.## #### ####");
+    eq(mv(1, GC_DOWN), 9, "a gap in the column is skipped");
+
+    /* nothing further along the row: the nearest column on that side, the tile closest to the cursor's row in it */
+    board("#... .... ..#. .#..");
+    eq(mv(0, GC_RIGHT), 13, "row empty to the right: column 1 is nearer than column 2, even with its tile 3 rows away");
+    board("#... #... ##.. .#..");
+    eq(mv(4, GC_RIGHT), 9, "row empty to the right: in column 1 the tile one row away beats the one two rows away");
+    board(".#.. #... .#.. ....");
+    eq(mv(4, GC_RIGHT), 1, "equal distance up and down: the upper tile (reading order)");
+    board("#.#. .... .#.. ....");
+    eq(mv(9, GC_UP), 0, "row above, equal distance left and right: the left tile");
+    board("#... .... .... ...#");
+    eq(mv(0, GC_DOWN), 15, "column empty below: the rows below by distance, the nearest tile in the first row that has one");
+    eq(mv(15, GC_UP), 0, "and back up");
+
+    board("#... #... #... #...");
+    eq(mv(4, GC_RIGHT), 4, "nothing to the right at all: stays");
+    eq(mv(4, GC_LEFT), 4, "nothing to the left (edge): stays");
+    board(".... .#.. .... ....");
+    eq(mv(5, GC_LEFT), 5, "last tile: left stays");
+    eq(mv(5, GC_RIGHT), 5, "last tile: right stays");
+    eq(mv(5, GC_UP), 5, "last tile: up stays");
+    eq(mv(5, GC_DOWN), 5, "last tile: down stays");
+    eq(near(5, GC_NONE), 5, "nearest from an occupied cell is the cell itself");
+
+    /* the cursor's tile was selected: jump to the nearest, preferring the last direction moved, then reading order */
+    board("#### #.## #### ####");
+    eq(near(5, GC_RIGHT), 6, "tile under the cursor selected after moving right: the next one to the right");
+    eq(near(5, GC_LEFT), 4, "after moving left: the one to the left");
+    eq(near(5, GC_DOWN), 9, "after moving down: the one below");
+    eq(near(5, GC_UP), 1, "after moving up: the one above");
+    eq(near(5, GC_NONE), 1, "no direction yet: reading order among the four at distance 1 (the one above)");
+    board("#.#. .... #.#. ....");
+    eq(near(5, GC_RIGHT), 2, "only diagonals: the right-hand ones first, then reading order (2 before 10)");
+    board(".... ..#. .... .#..");
+    eq(near(5, GC_LEFT), 6, "a straight neighbour beats a further tile in the last direction");
+    board("#... .... .... ....");
+    eq(near(15, GC_DOWN), 0, "the only tile anywhere");
+
+    board(".... .... .... ....");
+    eq(near(5, GC_RIGHT), -1, "empty board: no cell (the cursor hides)");
+    eq(mv(5, GC_RIGHT), 5, "empty board: a move leaves the position alone");
+    board(".... .... .... ..#.");
+    eq(near(5, GC_RIGHT), 14, "a tile comes back to an empty board: the cursor reappears on it");
+
+    printf("gridcurtest: %d passed, %d failed\n", pass, fail);
+    return fail;
+}
