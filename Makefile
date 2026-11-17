@@ -7,7 +7,7 @@ RESSRC := src/res/fs.c src/res/pak.c src/res/resources.c src/res/image.c src/res
 RESHDR := src/res/fs.h src/res/pak.h src/res/resources.h src/res/image.h src/res/font.h
 GFXSRC := src/gfx/canvas.c src/gfx/painter.c
 ANIMSRC := src/anim/pam.c
-ENGSRC = src/engine/engine.c $(VMSRC) $(RESSRC) $(GFXSRC) $(ANIMSRC)
+ENGSRC = src/engine/engine.c src/engine/fastpath.c $(VMSRC) $(RESSRC) $(GFXSRC) $(ANIMSRC)
 SCRSRC = src/screens/mainmenu.c
 src/engine/engine.c: src/engine/battle.inc   # included into engine.c: no recipe, only the dependency
 ENGINC = -Isrc/anim -Isrc/engine -Isrc/vm -Isrc/gfx -Isrc/screens $(RESINC)
@@ -27,10 +27,12 @@ pseudo:
 # exe names vs script calls (needs the owner's build/exe_strings_ascii.txt; never commit it)
 exe-api:
 	python3 tools/exe_api.py $(B)/exe_strings_ascii.txt $(B)/pseudo
-all: $(B)/pamscripts $(B)/pamnative $(B)/pamtest_c $(B)/pamdump $(B)/vitamenu $(B)/menuinput $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot $(B)/battle $(B)/soak $(B)/fxtest $(if $(SDL_LIBS),$(B)/game)
+all: $(B)/pamscripts $(B)/pamnative $(B)/pamtest_c $(B)/pamdump $(B)/vitamenu $(B)/menuinput $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot $(B)/battle $(B)/soak $(B)/fxtest $(B)/fasttest $(if $(SDL_LIBS),$(B)/game)
 
 $(B)/vmtest: $(VMSRC) src/vm/lvm.h tests/vmtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -Isrc/vm $(VMSRC) tests/vmtest.c -o $@ -lm
+$(B)/fasttest: $(VMSRC) src/vm/lvm.h src/engine/fastpath.c src/engine/fastpath.h tests/fasttest.c | $(B)
+	$(CC) $(CFLAGS) -std=gnu99 -Isrc/vm -Isrc/engine $(VMSRC) src/engine/fastpath.c tests/fasttest.c -o $@ -lm
 $(B)/vmcall: $(VMSRC) src/vm/lvm.h tests/vmcall.c | $(B)
 	$(CC) $(CFLAGS) -std=gnu99 -Isrc/vm $(VMSRC) tests/vmcall.c -o $@ -lm
 $(B)/restest: $(RESSRC) $(RESHDR) tests/restest.c | $(B)
@@ -155,6 +157,8 @@ test-gc: | $(B)
 	$(CC) $(GCIFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) tests/soak.c -o $(B)/soak-gci -lm
 	$(B)/vmtest-gci $(B)/extracted $(B)/filelist.txt | grep -E '^files='
 	$(B)/vmcall-gci $(B)/extracted | tail -1
+	$(CC) $(GCFLAGS) -std=gnu99 -Isrc/vm -Isrc/engine $(VMSRC) src/engine/fastpath.c tests/fasttest.c -o $(B)/fasttest-gc -lm && $(B)/fasttest-gc $(B)/extracted 400 | tail -1
+	$(CC) $(GCIFLAGS) -std=gnu99 -Isrc/vm -Isrc/engine $(VMSRC) src/engine/fastpath.c tests/fasttest.c -o $(B)/fasttest-gci -lm && $(B)/fasttest-gci $(B)/extracted 1000 | tail -1
 	$(if $(wildcard input/main.pak),$(B)/soak-gci --frames 5000 --soft --quiet > $(B)/soak-gci.out 2>&1 || { grep -E 'ERROR|FAIL|#[0-5] ' $(B)/soak-gci.out | head -20; exit 1; }; grep -E '^(gc|soak:)' $(B)/soak-gci.out | cut -c1-260)
 
 clean:
@@ -175,7 +179,7 @@ BUILD_ID     := $(shell git describe --always --dirty 2>/dev/null || echo nogit)
 VCFLAGS  := -O2 -Wall -Wextra -std=gnu99 -D_DEFAULT_SOURCE -DBUILD_ID='"$(BUILD_ID)"' -DTITLE_ID='"$(VITA_TITLEID)"' \
             -Isrc/vm -Isrc/res -Isrc/vita -Isrc/anim -Isrc/engine -Isrc/gfx -Isrc/screens -Ithird_party/stb -I$(VFONT_DIR) \
             -I$(VITASDK)/arm-vita-eabi/include/SDL2
-VITA_SRC := $(VMSRC) $(RESSRC) $(ANIMSRC) src/engine/engine.c $(GFXSRC) $(SCRSRC) src/gfx/painter_gfx.c src/gfx/gfx_sdl.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/applog.c src/vita/texprobe.c src/vita/main.c tests/vmtest.c
+VITA_SRC := $(VMSRC) $(RESSRC) $(ANIMSRC) src/engine/engine.c src/engine/fastpath.c $(GFXSRC) $(SCRSRC) src/gfx/painter_gfx.c src/gfx/gfx_sdl.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/applog.c src/vita/texprobe.c src/vita/main.c tests/vmtest.c
 VITA_OBJ := $(patsubst %.c,$(VB)/obj/%.o,$(VITA_SRC))
 # SDL2 (vdpm install sdl2) with the system stubs it needs (sdl2-config --libs lists them)
 VITA_LIBS := $(shell $(VITASDK)/arm-vita-eabi/bin/sdl2-config --libs 2>/dev/null) -lSceDisplay_stub -lSceCtrl_stub -lSceTouch_stub -lScePower_stub -lSceSysmem_stub -lSceLibKernel_stub -lm

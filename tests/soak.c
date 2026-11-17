@@ -7,6 +7,7 @@
  * (Lua tables/closures/strings, PAM instances and the clone/delete balance, Graphics and image slots, registry, linked objects, list sizes),
  * the live heap after the collection, the tick cost and the icase fallback calls. FAILS if, comparing the last windows to the second one, a live
  * count or the heap grew beyond a small allowance, or the cost per tick (instructions-free: wall time, so a wide factor) grew. */
+#include "fastpath.h"
 #include "engine.h"
 #include "fs.h"
 #include "gfx.h"
@@ -82,12 +83,14 @@ static void click(int x, int y, int button) { eng_battle_mouse_move(x, y); eng_b
 
 int main(int argc, char **argv) {
     const char *data = "input/main.pak";
-    int frames = 20000, draw_every = 4, verbose = 1, collect = 1, headroom_mb = 24, soft = 0, freeze = 1, stw = 0, soft_mb = 8; double slice_ms = EngGcSlice * 1000;
+    int frames = 20000, draw_every = 4, verbose = 1, collect = 1, headroom_mb = 24, soft = 0, freeze = 1, stw = 0, soft_mb = 8, prof = 0; double slice_ms = EngGcSlice * 1000;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--draw-every") && i + 1 < argc) draw_every = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--headroom") && i + 1 < argc) headroom_mb = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--soft")) soft = 1;                      /* collect at the soft limit between frames (eng_gc_step), like the Vita loop */
+        else if (!strcmp(argv[i], "--no-fast")) fast_enabled = 0;          /* every Particle/AnimationClass:Update runs the original Lua (src/engine/fastpath.c) */
+        else if (!strcmp(argv[i], "--prof")) prof = 1;                      /* profile the update of the valid 11-tile phase: self time, instructions and calls per Lua function */
         else if (!strcmp(argv[i], "--stw")) stw = 1;                        /* with --soft: one full collection at the soft limit (the collector before the incremental one) */
         else if (!strcmp(argv[i], "--slice-ms") && i + 1 < argc) slice_ms = atof(argv[++i]);
         else if (!strcmp(argv[i], "--soft-mb") && i + 1 < argc) soft_mb = atoi(argv[++i]);
@@ -123,7 +126,9 @@ int main(int argc, char **argv) {
     for (int f = 1; f <= frames; f++) {
         unsigned long long i0 = eng_insn_count(); double t0 = now_s();
         size_t hb0 = vm_gc_bytes(); int ph0 = phase;
+        if (prof) vm_prof_on = phase == PH_VALID11;
         eng_battle_update(1.0 / 60);
+        vm_prof_on = 0;
         acc[phase].frames++; acc[phase].insn += eng_insn_count() - i0; acc[phase].s += now_s() - t0;
         if (soft) eng_gc_step();
         {   unsigned long g0 = cp.glow, s0 = cp.sparkle;
@@ -188,6 +193,13 @@ int main(int argc, char **argv) {
             for (int i = 0; i < z->hr.ncls; i++) for (int j = 0; j < y->hr.ncls; j++) if (z->hr.cls[i].id == y->hr.cls[j].id && z->hr.cls[i].n != y->hr.cls[j].n)
                 printf("  class %s: %lu after the cycle before, %lu after the last\n", z->hr.cls[i].name, y->hr.cls[j].n, z->hr.cls[i].n); }
     }
+    if (prof) { VMProfRow rows[14]; int pn = vm_prof_top(rows, 14); VMStats vs = vm_stats(); unsigned long long ti = 0; double tt = 0; unsigned long fr = 0;
+        for (int i = 0; i < nw; i++) fr += w[i].ph[PH_VALID11].frames;
+        VMProfRow all[400]; int an = vm_prof_top(all, 400); for (int i = 0; i < an; i++) { ti += all[i].insn; tt += all[i].self_s; }
+        printf("profile of the update while the valid 11-tile word is up (%lu frames; self time includes natives called and the profiler's own overhead): %llu insn and %.3f ms per frame; %lu native calls, icase fallback %lu calls (%lu found)\n",
+               fr, fr ? ti / fr : 0, fr ? tt * 1000 / (double)fr : 0, vs.native_calls, vs.icase_calls, vs.icase_found);
+        for (int i = 0; i < pn; i++) printf("  #%-2d %-34.34s:%-5d %5.1f%% insn %5.1f%% time  %8.0f insn/frame  %7.1f calls/frame  %5.1f insn/call\n", i + 1, rows[i].src, rows[i].line, 100.0 * (double)rows[i].insn / (double)(ti ? ti : 1), 100.0 * rows[i].self_s / (tt > 0 ? tt : 1),
+               (double)rows[i].insn / (double)(fr ? fr : 1), (double)rows[i].calls / (double)(fr ? fr : 1), (double)rows[i].insn / (double)(rows[i].calls ? rows[i].calls : 1)); }
     printf("heap: %lu KB after the preload collection; between collections it ranged %lu..%lu KB (live + garbage)\n", heap_preload_kb, heap_min_kb, heap_max_kb);
     printf("word effects drawn: 3-tile word %lu glow quads, %lu sparkles; 11-tile word %lu glow quads, %lu sparkles\n", glow3, spark3, glow11, spark11);
     { VMGCStats g = vm_gc_stats(); printf("gc (hard headroom %d MB, %s, freeze %s, forced collections %s): %lu collections (%lu automatic), longest %.2f ms, mean %.2f ms, total %.0f ms; %lu KB frozen\n", headroom_mb, soft ? "soft 8 MB at safe points" : "no soft limit", freeze ? "on" : "off", collect ? "on" : "off", g.collections, g.automatic, g.longest * 1000, g.collections ? g.seconds * 1000 / (double)g.collections : 0, g.seconds * 1000, (unsigned long)(vm_gc_frozen_bytes() / 1024)); }
@@ -197,6 +209,9 @@ int main(int argc, char **argv) {
         if (!stw && slice_ms <= 2.0 && es.worst_s * 1000 > slice_ms + 6.0) { printf("FAIL soak: a collector slice took %.2f ms (slice %.1f ms)\n", es.worst_s * 1000, slice_ms); slice_bad = 1; } }
     printf("soak: %d frames, %d cycles, %d clicks, %d attacks, %d clears/removals, %d missing native(s)\n", frames, nw, clicks, attacks, clears, eng_missing_count());
     int bad = expect_bad + slice_bad;
+    {   FastStats fs = fast_stats(0);   /* the C fast path (src/engine/fastpath.c): it must run, and on the real objects no guard should fail */
+        printf("fast path %s: Particle:Update %lu in C, %lu in Lua (guard); AnimationClass:Update %lu in C, %lu in Lua (guard)\n", fast_enabled ? "on" : "off (--no-fast)", fs.part_fast, fs.part_slow, fs.anim_fast, fs.anim_slow);
+        if (fast_enabled && nw >= 2 && (!fs.part_fast || !fs.anim_fast)) { printf("FAIL soak: the fast path did not run\n"); bad++; } }
     if (nw >= 2 && (!glow3 || !spark3 || !glow11 || !spark11 || attacks < nw)) { printf("FAIL soak: the glow/sparkle path did not run (see 'word effects drawn', %d attacks)\n", attacks); bad++; }
     if (!collect) { printf("soak: no forced collections, growth checks skipped (%d)\n", bad); canvas_free(&c); eng_shutdown(); return bad ? 1 : 0; }
 #define GROW(field, slack_abs, slack_pct) do { unsigned long base = w[1].field, last = w[nw - 1].field; \

@@ -52,7 +52,7 @@ Read from the code and reproduced on PC. The device log itself was not available
 - The cost returns to the idle value as soon as the word is cleared or stops being valid (`Tile:Selected(false)` clears the flag), and it is the same in cycle 17 as in cycle 2.
 - 1.5 -> 2.4 ms on the device is x1.6: between the 3-tile and the 11-tile figure, i.e. a valid word of middling length. TODO(verify) with the debug lines below.
 - **Not a leak, but a real cost:** an 11-tile valid word is 8.7x the idle update in instructions (4.3x in PC wall time). From the device's 1.5 ms idle tick that predicts
-  6-13 ms per tick, at 1.67 ticks per frame: over the 16.7 ms frame. Long valid words will drop frames on the Vita until the VM or that path is faster. Not changed here.
+  6-13 ms per tick, at 1.67 ticks per frame: over the 16.7 ms frame. Long valid words will drop frames on the Vita until the VM or that path is faster. Since then: docs/fastpath.md (23,534 -> 4,580 insn/frame).
 
 **Leak hunt result (PC): none found, nothing to fix.** Over 17 cycles with the extended script (below), after a full collection at the end of each cycle:
 - Tables 4023/4027 (alternating by 4 between odd and even cycles, no trend), closures 1748, strings 12444/12445, live heap 4298/4299 KB.

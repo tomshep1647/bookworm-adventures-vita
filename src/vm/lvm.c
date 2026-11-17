@@ -343,13 +343,21 @@ Str *vm_str(const char *s, size_t len) {
         }
     Str *n = (Str *)malloc(sizeof(Str) + len);
     if (!n) { fprintf(stderr, "lvm: out of memory\n"); abort(); }
-    n->hash = h; n->len = (int)len; n->marked = G.white; memcpy(n->s, s, len); n->s[len] = 0;
+    n->hash = h; n->len = (int)len; n->marked = G.white; n->ci = 0; memcpy(n->s, s, len); n->s[len] = 0;
     n->next = strtab[h & (STRTAB - 1)]; strtab[h & (STRTAB - 1)] = n;
     gc_account((long)(sizeof(Str) + len));
     G.nstr++;
     return n;
 }
 Str *vm_cstr(const char *s) { return vm_str(s, strlen(s)); }
+/* Names the VM itself looks up all the time: interned once (vm_new) and permanent, so a metamethod lookup is one pointer-keyed probe instead of
+ * hashing and interning "__index" again on every miss. */
+static Str *S_index, *S_newindex, *S_call, *S_n, *S_next, *S_string;
+static Str *perm_str(const char *s) { Str *x = vm_cstr(s); x->marked = GC_SFROZEN; return x; }
+static void perm_names(void) {
+    S_index = perm_str("__index"); S_newindex = perm_str("__newindex"); S_call = perm_str("__call");
+    S_n = perm_str("n"); S_next = perm_str("next"); S_string = perm_str("string");
+}
 
 /* ----------------------------------------------------------------- tables */
 /* The game's Lua dialect is 0-based (constructors, varargs, #t, t[#t] = v appends; see docs/natives.md),
@@ -398,6 +406,17 @@ Value table_get(Table *t, Value k) {
     int i = intkey(k);
     if (i >= 0 && i < t->asize) return t->arr[i];
     Node *n = tfind(t, k); return n ? n->v : NILV;
+}
+/* the slot of a string key (strings are interned: a pointer comparison), or NULL. The common case of every field, method and global access. */
+static inline Value *tget_str(const Table *t, const Str *s) {
+    if (!t->cap) return NULL;
+    uint32_t m = (uint32_t)t->cap - 1, i = s->hash & m;
+    for (;;) {
+        Node *n = &t->node[i];
+        if (n->k.t == T_STR) { if (n->k.v.s == s) return &n->v; }
+        else if (n->k.t == T_NIL) return NULL;
+        i = (i + 1) & m;
+    }
 }
 Value table_gets(Table *t, const char *k) { return table_get(t, vstr(vm_cstr(k))); }
 
@@ -464,8 +483,8 @@ void table_sets(VM *L, Table *t, const char *k, Value v) { table_set(L, t, vstr(
 /* element count for the 0-based dialect: an explicit numeric "n" field wins (5.0's getn convention, used by
  * vararg tables); otherwise a border j with t[j-1] ~= nil and t[j] == nil, found by binary search. */
 int table_len(Table *t) {
-    Value nf = table_get(t, vstr(vm_cstr("n")));
-    if (nf.t == T_NUM) return (int)nf.v.n;
+    const Value *nf = tget_str(t, S_n);
+    if (nf && nf->t == T_NUM) return (int)nf->v.n;
     int n = t->asize;
     if (n == 0 || t->arr[0].t == T_NIL) return 0;
     if (t->arr[n - 1].t != T_NIL) return n;          /* t[asize] is never in the hash (invariant) */
@@ -599,7 +618,7 @@ static void closeupvals(VM *L, Value *level) {
 }
 
 /* ------------------------------------------------------------ metatables */
-static Value gettm(Table *mt, const char *name) { return mt ? table_gets(mt, name) : NILV; }
+static Value gettm(Table *mt, Str *name) { const Value *v = mt ? tget_str(mt, name) : NULL; return v ? *v : NILV; }
 /* safe scratch area above both L->top and the running frame's registers */
 static Value *scratch(VM *L) {
     Value *lim = L->depth ? L->fr[L->depth - 1].limit : L->stack;
@@ -643,7 +662,14 @@ static void spell_note(const char *s, size_t len) {
     low[len] = 0;
     int mixed = upper && lower;                                /* two spellings count as a collision only if one of them has mixed case (words like "awful"/"AWFUL" are not names) */
     Spell *e = spell_find(low);
-    if (e) { if (mixed) e->mixed = 1; if (e->mixed && strcmp(e->first, s) != 0) e->collide = 1; return; }
+    if (e) {
+        if (mixed) e->mixed = 1;
+        if (e->mixed && strcmp(e->first, s) != 0 && !e->collide) {
+            e->collide = 1;                                    /* a name just became two-spelled: forget every string's cached answer (rare: only while scripts load) */
+            for (int b = 0; b < STRTAB; b++) for (Str *x = strtab[b]; x; x = x->next) x->ci = 0;
+        }
+        return;
+    }
     if ((spell_n + 1) * 2 > spell_cap) {
         int nc = spell_cap ? spell_cap * 2 : 1024; Spell *nt = (Spell *)calloc((size_t)nc, sizeof *nt);
         for (int i = 0; i < spell_cap; i++) if (spell_tab[i].low) {
@@ -664,6 +690,8 @@ static int spell_collides(const Str *k) {
     Spell *e = spell_find(low);
     return e && e->collide;
 }
+/* the same answer, remembered in the string (ci: 0 = not asked yet, 1 = no, 2 = yes): the lowercase copy and its hash were computed on every missed lookup */
+static inline int str_collides(Str *k) { if (!k->ci) k->ci = spell_collides(k) ? 2 : 1; return k->ci == 2; }
 static VMStats g_stats;
 VMStats vm_stats(void) { return g_stats; }
 void vm_stats_reset(void) { memset(&g_stats, 0, sizeof g_stats); }
@@ -702,17 +730,36 @@ static Value icase_get(VM *L, Table *t, Str *key) {
     return real.t == T_STR ? table_get(t, real) : NILV;
 }
 
-static Value vm_index(VM *L, Value obj, Value key) {
+static Value vm_index_gen(VM *L, Value obj, Value key);
+/* table[string]: own field, then the case fallback, then the __index chain while it consists of tables (the scripts' class pattern). Anything else: vm_index_gen. */
+static inline Value vm_index(VM *L, Value obj, Value key) {
+    if (obj.t == T_TABLE && key.t == T_STR) {
+        Table *t = obj.v.h; Str *s = key.v.s;
+        for (int loop = 0; loop < 100; loop++) {
+            const Value *p = tget_str(t, s);
+            if (p && p->t != T_NIL) return *p;
+            if ((t->icase && t != L->globals) || str_collides(s)) { Value v = icase_get(L, t, s); if (v.t != T_NIL) return v; }
+            if (!t->meta) return NILV;
+            p = tget_str(t->meta, S_index);
+            if (!p || p->t == T_NIL) return NILV;
+            if (p->t != T_TABLE) break;                        /* a function handler (or an error): the general path repeats this table's lookup and goes on */
+            t = p->v.h;
+        }
+        obj = vtab(t);
+    }
+    return vm_index_gen(L, obj, key);
+}
+static Value vm_index_gen(VM *L, Value obj, Value key) {
     for (int loop = 0; loop < 100; loop++) {
         Value h;
         if (obj.t == T_TABLE) {
             Value v = table_get(obj.v.h, key);
             if (v.t != T_NIL) return v;
-            if (key.t == T_STR && ((obj.v.h->icase && obj.v.h != L->globals) || spell_collides(key.v.s))) { v = icase_get(L, obj.v.h, key.v.s); if (v.t != T_NIL) return v; }
-            h = gettm(obj.v.h->meta, "__index");
+            if (key.t == T_STR && ((obj.v.h->icase && obj.v.h != L->globals) || str_collides(key.v.s))) { v = icase_get(L, obj.v.h, key.v.s); if (v.t != T_NIL) return v; }
+            h = gettm(obj.v.h->meta, S_index);
             if (h.t == T_NIL) return NILV;
         } else if (obj.t == T_STR) {
-            Value st = table_gets(L->globals, "string");
+            Value st = table_get(L->globals, vstr(S_string));
             if (st.t != T_TABLE) return NILV;
             return table_get(st.v.h, key);
         } else {
@@ -729,13 +776,22 @@ static Value vm_index(VM *L, Value obj, Value key) {
     vm_error(L, "loop in gettable");
     return NILV;
 }
-static void vm_setindex(VM *L, Value obj, Value key, Value val) {
+static void vm_setindex_gen(VM *L, Value obj, Value key, Value val);
+/* table[string] = v where the field already holds a value: overwrite the slot (what table_set would do after two more lookups). Everything else: vm_setindex_gen. */
+static inline void vm_setindex(VM *L, Value obj, Value key, Value val) {
+    if (obj.t == T_TABLE && key.t == T_STR) {
+        Value *p = tget_str(obj.v.h, key.v.s);
+        if (p && p->t != T_NIL) { gc_barrier(&obj.v.h->gc, val); *p = val; return; }
+    }
+    vm_setindex_gen(L, obj, key, val);
+}
+static void vm_setindex_gen(VM *L, Value obj, Value key, Value val) {
     for (int loop = 0; loop < 100; loop++) {
         Value h;
         if (obj.t == T_TABLE) {
             Table *t = obj.v.h;
             if (t->meta == NULL || table_get(t, key).t != T_NIL) { table_set(L, t, key, val); return; }
-            h = gettm(t->meta, "__newindex");
+            h = gettm(t->meta, S_newindex);
             if (h.t == T_NIL) { table_set(L, t, key, val); return; }
         } else {
             char kb[64]; const char *ks = key.t == T_STR ? key.v.s->s : vm_tostr(L, key, kb, sizeof kb);
@@ -764,6 +820,15 @@ static int member_is_self(VM *L, Value self, Value key) {
     return s[0] == 'm' && s[1] >= 'A' && s[1] <= 'Z';
 }
 
+/* public forms of the two lookups (for C fast paths that must behave exactly like the bytecode): GETTABLE and GETMEMBER (op 42) */
+Value vm_gettable(VM *L, Value obj, Value key) { return vm_index(L, obj, key); }
+Value vm_getmember(VM *L, Value self, Value key) { Value v = vm_index(L, self, key); return v.t != T_NIL ? v : vm_index(L, vtab(L->globals), key); }
+void vm_setmember(VM *L, Value self, Value key, Value v) {   /* op 41 */
+    if (self.t == T_TABLE && key.t == T_STR) { Value *slot = tget_str(self.v.h, key.v.s); if (slot && slot->t != T_NIL) { gc_barrier(&self.v.h->gc, v); *slot = v; return; } }
+    if (member_is_self(L, self, key)) vm_setindex(L, self, key, v); else vm_setindex(L, vtab(L->globals), key, v);
+}
+Value *vm_rawslot(Table *t, Str *key) { Value *p = tget_str(t, key); return p && p->t != T_NIL ? p : NULL; }
+
 static int rawequal(Value a, Value b) { return keyeq(a, b); }
 static int isfalse(Value v) { return v.t == T_NIL || (v.t == T_BOOL && !v.v.b); }
 
@@ -790,7 +855,7 @@ static int luaV_exec(VM *L, Closure *cl, Value *base, int nargs) {
 int vm_call(VM *L, Value *f, int nargs) {
     touch(L, f + 2 + nargs);
     if (f->t == T_TABLE) {
-        Value h = gettm(f->v.h->meta, "__call");
+        Value h = gettm(f->v.h->meta, S_call);
         if (h.t == T_NIL) vm_error(L, "attempt to call a table value");
         memmove(f + 2, f + 1, (size_t)nargs * sizeof(Value)); f[1] = f[0]; f[0] = h; nargs++;
     }
@@ -846,7 +911,8 @@ static int luaV_exec_inner(VM *L, Closure *cl, Value *base, int nargs) {
     int i;
     if (L->depth >= MAXFR - 1) vm_error(L, "stack overflow (call depth)");
     if (base + p->maxstack + 64 >= L->stack + STACKSZ) vm_error(L, "stack overflow");
-    L->fr[L->depth].cl = cl; L->fr[L->depth].p = p; L->fr[L->depth].pc = pc; L->fr[L->depth].limit = base + p->maxstack; L->depth++;
+    Frame *const fr = &L->fr[L->depth];
+    fr->cl = cl; fr->p = p; fr->pc = pc; fr->limit = base + p->maxstack; L->depth++;
     touch(L, base + p->maxstack);
     if (p->is_vararg) {
         Table *arg = vm_newtable();
@@ -859,7 +925,7 @@ static int luaV_exec_inner(VM *L, Closure *cl, Value *base, int nargs) {
 
     for (;;) {
         uint32_t ins = *pc++;
-        L->fr[L->depth - 1].pc = pc;
+        fr->pc = pc;                                     /* for error messages, debug.getinfo and the collector's event records */
         L->insn_count++;
         Value *ra = base + GA(ins);
         switch (ins & 63) {
@@ -966,7 +1032,7 @@ static int luaV_exec_inner(VM *L, Closure *cl, Value *base, int nargs) {
             break;
         }
         case 32:                                                              /* TFORPREP */
-            if (ra->t == T_TABLE) { ra[1] = *ra; *ra = table_gets(L->globals, "next"); }
+            if (ra->t == T_TABLE) { ra[1] = *ra; *ra = table_get(L->globals, vstr(S_next)); }
             pc += GSBX(ins); break;
         case 31: {                                                            /* TFORLOOP */
             /* Lua 5.0: R(A+2..A+2+C) := R(A)(R(A+1), R(A+2)); C+1 loop variables, R(A+2) is also the control */
@@ -1003,6 +1069,10 @@ static int luaV_exec_inner(VM *L, Closure *cl, Value *base, int nargs) {
         /* --- LuaPlus extensions: member access relative to `self` (R0) --- */
         case 41: {                                                            /* SETMEMBER (bare name in a method) */
             Value key = k[GBX(ins)];
+            if (base[0].t == T_TABLE && key.t == T_STR) {                     /* a live field of self: member_is_self would say yes and vm_setindex would overwrite it */
+                Value *slot = tget_str(base[0].v.h, key.v.s);
+                if (slot && slot->t != T_NIL) { gc_barrier(&base[0].v.h->gc, *ra); *slot = *ra; break; }
+            }
             if (member_is_self(L, base[0], key)) vm_setindex(L, base[0], key, *ra);
             else vm_setindex(L, vtab(L->globals), key, *ra);
             break;
@@ -1053,7 +1123,7 @@ static int b_next(VM *L, Value *a, int n) {
 }
 static int b_pairs(VM *L, Value *a, int n) {
     if (n < 1 || a[0].t != T_TABLE) vm_error(L, "bad argument #1 to 'pairs' (table expected)");
-    L->rbuf[0] = table_gets(L->globals, "next"); L->rbuf[1] = a[0]; L->rbuf[2] = NILV; return 3;
+    L->rbuf[0] = table_get(L->globals, vstr(S_next)); L->rbuf[1] = a[0]; L->rbuf[2] = NILV; return 3;
 }
 static int ipairs_aux(VM *L, Value *a, int n) {
     (void)n; double i = a[1].v.n + 1; Value v = table_get(a[0].v.h, vnum(i));   /* starts at 0 (control -1) */
@@ -1856,6 +1926,7 @@ VM *vm_new(void) {
     VM *L = (VM *)calloc(1, sizeof(VM));
     L->stack = (Value *)calloc(STACKSZ, sizeof(Value));
     L->top = L->stack + 1; L->hw = L->top;
+    perm_names();
     L->globals = vm_newtable();
     L->registry = vm_newtable();
     table_sets(L, L->globals, "_G", vtab(L->globals));

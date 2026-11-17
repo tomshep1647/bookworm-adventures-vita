@@ -440,6 +440,7 @@ static int a_true(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return 
 
 int eng_battle_start(void) {
     Value args[4], out;
+    {   char m[256]; fast_install(L, m, sizeof m); eng_log("%s", m); }   /* Particle/AnimationClass:Update in C (src/engine/fastpath.c) */
     /* a new profile: the keys the battle reads without a default. The C++ created them with the profile; the values are the minimum a level-1 start needs
      * (docs/battle_questions.md, "new profile defaults"). Each one is logged. */
     {

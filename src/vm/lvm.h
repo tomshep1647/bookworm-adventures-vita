@@ -28,7 +28,7 @@ typedef struct Value {
 /* header shared by collectable objects (strings live in the intern table instead) */
 typedef struct GCHdr { struct GCHdr *gcnext; uint8_t gctype, marked, frozen; } GCHdr;
 
-struct Str { Str *next; uint32_t hash; int len; uint8_t marked; char s[1]; };
+struct Str { Str *next; uint32_t hash; int len; uint8_t marked, ci; char s[1]; };   /* ci: cached answer of the two-spellings test (lvm.c str_collides) */
 
 typedef struct { Value k, v; } Node;
 struct Table { GCHdr gc; Value *arr; int asize; Node *node; int cap, used; Table *meta;   /* arr: keys 0..asize-1 */
@@ -97,6 +97,13 @@ Proto *vm_compile(VM *L, const char *src, size_t len, const char *chunkname, cha
 /* call value f with nargs args already placed at f+1..; results copied to f[0..]; returns count */
 int vm_call(VM *L, Value *f, int nargs);
 /* protected call; returns result count or -1 on error (message in L->errmsg) */
+/* exact bytecode semantics for C fast paths: GETTABLE (obj[key] with __index and the case fallback), GETMEMBER (op 42: self's field, else the global);
+ * vm_rawslot: the slot of a live (non-nil) string key in t's own hash part, or NULL. A store through it is what SETTABLE/SETMEMBER do for a live field
+ * (store numbers and booleans only: other values need the collector's barrier). The pointer is valid until the next insertion into t. */
+Value vm_gettable(VM *L, Value obj, Value key);
+Value vm_getmember(VM *L, Value self, Value key);
+void vm_setmember(VM *L, Value self, Value key, Value v);   /* SETMEMBER (op 41) */
+Value *vm_rawslot(Table *t, Str *key);
 int vm_pcall(VM *L, Value *f, int nargs);
 void vm_register(VM *L, const char *name, CFn fn);
 void vm_openlibs(VM *L);

@@ -4,6 +4,7 @@
 #include "applog.h"
 #include "canvas.h"
 #include "engine.h"
+#include "fastpath.h"
 #include "fs.h"
 #include "gfx.h"
 #include "painter.h"
@@ -248,9 +249,11 @@ int menuapp_run(const MenuAppCfg *cfg) {
                         for (int li = 0; li < el.nlist && li < 4; li++) { size_t o = strlen(lst); snprintf(lst + o, sizeof lst - o, " %s=%lu", el.list[li].name, el.list[li].n); }
                         if (lst[0]) log_line("battle lists:%s", lst);
                     }
-                    log_line("battle ticks: %.2f per frame (cap 3), %lu dropped, cost per tick avg %.2f ms worst %.2f ms; icase fallback %lu calls %lu map builds; gc %lu automatic, longest %.1f ms, total %.0f ms, heap %lu KB",
+                    FastStats fst = fast_stats(0);
+                    log_line("battle ticks: %.2f per frame (cap 3), %lu dropped, cost per tick avg %.2f ms worst %.2f ms; icase fallback %lu calls %lu map builds; gc %lu automatic, longest %.1f ms, total %.0f ms, heap %lu KB; fast path: particles %lu C / %lu Lua, anims %lu C / %lu Lua",
                              bs.frames ? (double)bs.ticks / (double)bs.frames : 0, bs.dropped, bs.ticks ? bs.tick_s * 1000 / (double)bs.ticks : 0, bs.tick_worst_s * 1000,
-                             vs.icase_calls, vs.icase_map_builds, gs.automatic, gs.longest * 1000, gs.seconds * 1000, (unsigned long)(vm_gc_bytes() / 1024));
+                             vs.icase_calls, vs.icase_map_builds, gs.automatic, gs.longest * 1000, gs.seconds * 1000, (unsigned long)(vm_gc_bytes() / 1024),
+                             fst.part_fast, fst.part_slow, fst.anim_fast, fst.anim_slow);
                 }
                 if (bstat_lines == 3) {      /* one profile window: frames ~120..180, then off */
                     vm_prof_reset(); vm_stats_reset(); vm_prof_on = 1;

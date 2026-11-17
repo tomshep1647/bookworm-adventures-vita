@@ -876,6 +876,7 @@ int eng_call(const char *path, Value *out) {
     return 0;
 }
 
+#include "fastpath.h"
 #include "battle.inc"
 
 int eng_boot(void) {
