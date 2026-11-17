@@ -149,6 +149,9 @@ if [ -f input/main.pak ]; then
     expect "dict: QUAIL => 1" "dictionary: case-insensitive"
     run "key right;key right;key cross;wait 0.5;key down;key cross;wait 0.5;key circle;wait 0.4;word;key triangle;wait 0.4;word"
     expect "tiles=0 text= valid=0 attack_lit=0" "D-pad cursor: cross adds, circle removes the last, triangle clears all"
+    echo "update schedule: 100 Hz over 60 Hz frames, jitter, 59.94 Hz, ms clocks, drops (tests/schedtest.c)"
+    ./build/schedtest > build/schedtest.out 2>&1 || { grep -E '^FAIL' build/schedtest.out; tail -1 build/schedtest.out; exit 1; }
+    grep -E '^schedtest' build/schedtest.out
     echo "fast path: C Particle/AnimationClass:Update against the original Lua on random object pairs, every field after every call (tests/fasttest.c)"
     ${FASTTEST:-./build/fasttest} build/extracted > build/fasttest.out 2>&1 || { grep -E '^FAIL' build/fasttest.out | head; tail -1 build/fasttest.out; exit 1; }
     grep -E '^fasttest' build/fasttest.out

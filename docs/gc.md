@@ -62,7 +62,7 @@ If it is too long, the options in order are:
 ## Battle on the Vita, build 08659b7: diagnosis and fix (PC measurements; device numbers pending)
 Owner's log: menu 60 fps, battle Lua update ~261 ms per frame (worst 272), draw 8.5 ms, frame ~275 ms, first battle frame 735 ms, 119 automatic collections (longest 37 ms, 4.4 s total).
 - **Spiral.** `eng_battle_update` ran `floor(dt / 10 ms)` ticks with `dt` capped at 0.25 s: a 275 ms frame owed 25 ticks, 25 ticks of ~10 ms made the next frame 250+ ms. Not a loading accumulator (the clock was reset after load), a plain
-  fixed-timestep catch-up. **Fix:** at most 3 ticks per frame, the rest of the owed time is dropped (`g_tick_acc = 0`), the clock is reset after the load and the preload.
+  fixed-timestep catch-up. **Fix:** at most 3 ticks per frame, the rest of the owed time is dropped (`g_tick_acc = 0`), the clock is reset after the load and the preload. (The accumulator is now in whole 1/300 s units with 60 Hz frames snapped: docs/ticks.md.)
 - **The real cost: one tick took ~10 ms.** Profile on PC (instruction counter plus a per-function timer, `build/battle --prof`): `Tile:Update` was 88% of a 0.272 ms tick with only 528 instructions per tick, so the time was in
   natives: the case-insensitive name fallback. Every write to `_G` (`gUpdateCnt`, once per tick) marked the lowercase index of `_G` dirty, and the next missed global read rebuilt it for ~3000 globals:
   **802 index rebuilds in 802 ticks, 0 successful finds**, allocating a table of thousands of entries each time (that is also where the 119 collections came from).

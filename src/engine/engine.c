@@ -877,6 +877,7 @@ int eng_call(const char *path, Value *out) {
 }
 
 #include "fastpath.h"
+#include "ticksched.h"
 #include "battle.inc"
 
 int eng_boot(void) {

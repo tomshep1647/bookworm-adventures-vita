@@ -61,7 +61,7 @@ static Value new_cobj(const char *kind) {
 
 /* ---- the battle ---- */
 static Value g_bm_c, g_board_c, g_te_c, g_be_c;
-static double g_tick_acc;
+static TickSched g_ts;                 /* the 100 Hz schedule (eng_battle_update) */
 static Value g_screen_g = {0};
 static void set_global_from_linked(const char *glob, Value cobj) {
     Value tab = global_v("gLinkedObjectTable");
@@ -671,16 +671,15 @@ static void tiles_update(void) { for (int i = 0; i < GRID_N * GRID_N; i++) if (g
  * runs slower than real time while a tick costs more than 1/3 of a frame; the stats below show how often. */
 #define BATTLE_MAX_TICKS 3
 static EngBattleStats g_bst;
-void eng_battle_reset_clock(void) { g_tick_acc = 0; }
+void eng_battle_reset_clock(void) { ticksched_reset(&g_ts); }
 EngBattleStats eng_battle_stats(int reset) { EngBattleStats s = g_bst; if (reset) memset(&g_bst, 0, sizeof g_bst); return s; }
 void eng_battle_update(double dt) {
     if (global_v("gBattleEngine").t != T_TABLE) return;
     double t0 = vm_gc_clock ? vm_gc_clock() : 0;
-    if (dt < 0) dt = 0;
-    g_tick_acc += dt;
-    int due = (int)(g_tick_acc / 0.01), run = due > BATTLE_MAX_TICKS ? BATTLE_MAX_TICKS : due;
-    if (due > run) { g_bst.dropped += (unsigned long)(due - run); g_tick_acc = 0; }
-    else g_tick_acc -= run * 0.01;
+    unsigned long dropped0 = g_ts.dropped, snapped0 = g_ts.snapped;
+    int run = ticksched_advance(&g_ts, dt, BATTLE_MAX_TICKS);              /* whole 1/300 s units, 60 Hz frames snapped: 1,2,2 updates per frame (src/engine/ticksched.c) */
+    g_bst.dropped += g_ts.dropped - dropped0;
+    g_bst.snapped += g_ts.snapped - snapped0;
     for (int n = 0; n < run; n++) {
         double a = vm_gc_clock ? vm_gc_clock() : 0;
         for (int i = 0; g_upd_objs[i]; i++) call_global_m(g_upd_objs[i], "Update", NULL, 0, NULL);

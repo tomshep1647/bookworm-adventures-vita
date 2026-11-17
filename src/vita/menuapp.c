@@ -250,8 +250,8 @@ int menuapp_run(const MenuAppCfg *cfg) {
                         if (lst[0]) log_line("battle lists:%s", lst);
                     }
                     FastStats fst = fast_stats(0);
-                    log_line("battle ticks: %.2f per frame (cap 3), %lu dropped, cost per tick avg %.2f ms worst %.2f ms; icase fallback %lu calls %lu map builds; gc %lu automatic, longest %.1f ms, total %.0f ms, heap %lu KB; fast path: particles %lu C / %lu Lua, anims %lu C / %lu Lua",
-                             bs.frames ? (double)bs.ticks / (double)bs.frames : 0, bs.dropped, bs.ticks ? bs.tick_s * 1000 / (double)bs.ticks : 0, bs.tick_worst_s * 1000,
+                    log_line("battle ticks: %.2f per frame (cap 3), %lu of %lu frames on the 60 Hz grid, %lu dropped, cost per tick avg %.2f ms worst %.2f ms; icase fallback %lu calls %lu map builds; gc %lu automatic, longest %.1f ms, total %.0f ms, heap %lu KB; fast path: particles %lu C / %lu Lua, anims %lu C / %lu Lua",
+                             bs.frames ? (double)bs.ticks / (double)bs.frames : 0, bs.snapped, bs.frames, bs.dropped, bs.ticks ? bs.tick_s * 1000 / (double)bs.ticks : 0, bs.tick_worst_s * 1000,
                              vs.icase_calls, vs.icase_map_builds, gs.automatic, gs.longest * 1000, gs.seconds * 1000, (unsigned long)(vm_gc_bytes() / 1024),
                              fst.part_fast, fst.part_slow, fst.anim_fast, fst.anim_slow);
                 }
