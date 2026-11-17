@@ -85,8 +85,28 @@ int main(int argc, char **argv) {
     log_line("timed");
     { struct timespec ts = {0, 5000000}; nanosleep(&ts, NULL); }
     log_tick();
+    log_sync();
     s = slurp(path);
     CHECK(s && strstr(s, "] timed\n") && log_pending() <= 1, "timer flush");
+    /* a slow card: the timer flush returns at once, the write happens on the writer thread, the next tick does not wait for it */
+    log_test_write_delay = 0.2;
+    log_line("slow one");
+    { struct timespec ts = {0, 5000000}; nanosleep(&ts, NULL); }
+    double sp0 = log_spent();
+    log_tick();
+    double handoff = log_spent() - sp0;
+    log_line("slow two");
+    { struct timespec ts = {0, 5000000}; nanosleep(&ts, NULL); }
+    log_tick();                                           /* the first write is still in flight: skipped, not waited for */
+    double second = log_spent() - sp0 - handoff;
+    s = slurp(path);
+    CHECK(s && !strstr(s, "] slow one\n"), "slow card: nothing on disk yet while the writer sleeps");
+    CHECK(handoff < 0.02 && second < 0.02, "slow card: the timer flushes cost the caller %.2f and %.2f ms, not the 200 ms write", handoff * 1000, second * 1000);
+    log_sync();
+    log_test_write_delay = 0;
+    log_flush("after slow");
+    s = slurp(path);
+    CHECK(s && strstr(s, "] slow one\n") && strstr(s, "] slow two\n") && strstr(s, "(background thread)") && log_ok(), "slow card: every line landed, flush reports name the background thread");
     /* more than the buffer holds: flushed by itself, nothing lost */
     log_set_buffered(3600);
     for (int i = 0; i < 400; i++) log_line("fill %d %s", i, "................................................................................................");

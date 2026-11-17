@@ -16,7 +16,10 @@
 #define W 800
 #define H 600
 #define STAT_FRAMES 300
-#define MAX_STAT_LINES 24      /* one line per 300 frames; stop logging after this many (the log is size-checked) */
+#define MAX_STAT_LINES 24      /* menu: one line per 300 frames; stop logging after this many */
+#define BATTLE_EARLY_WINDOWS 6 /* battle: the first windows are 60 frames (1 s: profile, gc and texture reports hang off them), then one every BATTLE_STAT_SECS */
+#define BATTLE_STAT_SECS 10.0
+#define SLOW_MENU_FRAME 0.05   /* menu frames whose work takes longer than this get a breakdown line */
 #define TEX_BUDGET (64ul * 1024 * 1024)   /* SDL gives textures all free CDRAM, about 106 MB (docs/vita.md, Texture memory); the menu needs about 9 MB */
 
 static int g_quit;
@@ -174,6 +177,35 @@ static void bframe_close(BWin *w, const BFrame *f, double now0, int frameno) {
     if (c.total > w->worst.total) { w->worst = c; w->worst_no = frameno; }
 }
 
+/* the update schedule as the frames saw it (docs/ticks.md): frame-time spread and sliding 3-frame windows holding exactly 5 updates (a steady 60 Hz display
+ * gives 1,2,2: every window holds 5; a window with 4 or 6 is a visible uneven step, unless a frame really took two vblanks) */
+typedef struct { double dt_min, dt_max; int r[3], n, even, windows; } BEven;
+static void ev_reset(BEven *e) { memset(e, 0, sizeof *e); }
+static void ev_add(BEven *e, double dt, int ran) {
+    if (dt > 0) { if (e->dt_min == 0 || dt < e->dt_min) e->dt_min = dt; if (dt > e->dt_max) e->dt_max = dt; }
+    e->r[e->n % 3] = ran; e->n++;
+    if (e->n >= 3) { e->windows++; if (e->r[0] + e->r[1] + e->r[2] == 5) e->even++; }
+}
+
+/* while a valid word is on screen (the expensive phase: glow, sparkles, particles): one extra line per 60 frames, or when the word changes or goes */
+typedef struct { int frames, first; double up_sum, up_worst; unsigned long ticks; FastStats f0; char word[64]; int tiles; } VWord;
+static void vw_emit(VWord *v, int last) {
+    FastStats f = fast_stats(0);
+    log_line("valid word %s (%d tiles) on screen, battle frames %d..%d: update avg %.2f worst %.2f ms per frame, %.2f updates per frame (%.2f ms each); fast path in these frames: particles %lu C / %lu Lua, anims %lu C / %lu Lua",
+             v->word, v->tiles, v->first, last, v->up_sum * 1000 / v->frames, v->up_worst * 1000, (double)v->ticks / v->frames, v->ticks ? v->up_sum * 1000 / (double)v->ticks : 0,
+             f.part_fast - v->f0.part_fast, f.part_slow - v->f0.part_slow, f.anim_fast - v->f0.anim_fast, f.anim_slow - v->f0.anim_slow);
+    v->frames = 0;
+}
+static void vw_frame(VWord *v, double up, int ran, int frameno) {
+    char w[64]; int valid = 0;
+    int n = eng_battle_word(w, sizeof w, &valid, NULL);
+    if (v->frames && (!valid || strcmp(w, v->word))) vw_emit(v, frameno - 1);
+    if (!valid) return;
+    if (!v->frames) { v->f0 = fast_stats(0); snprintf(v->word, sizeof v->word, "%s", w); v->tiles = n; v->first = frameno; v->up_sum = v->up_worst = 0; v->ticks = 0; }
+    v->frames++; v->up_sum += up; if (up > v->up_worst) v->up_worst = up; v->ticks += (unsigned long)(ran > 0 ? ran : 0);
+    if (v->frames == 60) vw_emit(v, frameno);
+}
+
 int menuapp_run(const MenuAppCfg *cfg) {
     g_cfg = cfg;
     g_quit = 0;
@@ -216,18 +248,24 @@ int menuapp_run(const MenuAppCfg *cfg) {
     int worst_work_at = 0, frames = 0, win_frames = 0, stat_lines = 0, win_start = 1;
     double frame_start = cfg->now(), last_anim = frame_start;
     log_line("menu loop: start");
+    log_flush("menu loop");
+    log_set_buffered(5.0);        /* the menu too: lines go to the card from the writer thread (applog.c), so no menu frame waits on the card */
     int in_battle = 0, bframes = 0, bwin = 0, bstat_lines = 0;
     double dbg_gc_t = 0;
     double bwin_start_t = 0;
     BFrame pf; memset(&pf, 0, sizeof pf);
     BWin bw; memset(&bw, 0, sizeof bw);
+    BEven bev; ev_reset(&bev);
+    VWord vw; memset(&vw, 0, sizeof vw);
+    double pres_prev = 0, pres_prev2 = 0;
     while (!g_quit && (cfg->max_frames == 0 || frames < cfg->max_frames)) {
         double lg_top = log_spent();
         if (in_battle && pf.valid) {      /* close the previous frame: top of loop to top of loop, so the tail (stat lines, log flush) is counted */
             double now0 = cfg->now();
             bframe_close(&bw, &pf, now0, bframes);
-            if (bw.n == 60 || bframes == 1) {
-                if (bstat_lines++ < MAX_STAT_LINES) {
+            if (bframes == 1 || (bstat_lines < BATTLE_EARLY_WINDOWS && bw.n == 60) || now0 - bwin_start_t >= BATTLE_STAT_SECS) {
+                bstat_lines++;
+                {
                     EngBattleStats bs = eng_battle_stats(1);
                     VMStats vs = vm_stats();
                     VMGCStats gs = vm_gc_stats();
@@ -250,8 +288,9 @@ int menuapp_run(const MenuAppCfg *cfg) {
                         if (lst[0]) log_line("battle lists:%s", lst);
                     }
                     FastStats fst = fast_stats(0);
-                    log_line("battle ticks: %.2f per frame (cap 3), %lu of %lu frames on the 60 Hz grid, %lu dropped, cost per tick avg %.2f ms worst %.2f ms; icase fallback %lu calls %lu map builds; gc %lu automatic, longest %.1f ms, total %.0f ms, heap %lu KB; fast path: particles %lu C / %lu Lua, anims %lu C / %lu Lua",
-                             bs.frames ? (double)bs.ticks / (double)bs.frames : 0, bs.snapped, bs.frames, bs.dropped, bs.ticks ? bs.tick_s * 1000 / (double)bs.ticks : 0, bs.tick_worst_s * 1000,
+                    log_line("battle ticks: %.2f per frame (cap 3), %lu dropped, cost per tick avg %.2f ms worst %.2f ms; frame clock (read after present): dt %.2f..%.2f ms, %lu of %lu frames snapped to whole 60 Hz frames, %d of %d 3-frame windows with exactly 5 updates; icase fallback %lu calls %lu map builds; gc %lu automatic, longest %.1f ms, total %.0f ms, heap %lu KB; fast path: particles %lu C / %lu Lua, anims %lu C / %lu Lua",
+                             bs.frames ? (double)bs.ticks / (double)bs.frames : 0, bs.dropped, bs.ticks ? bs.tick_s * 1000 / (double)bs.ticks : 0, bs.tick_worst_s * 1000,
+                             bev.dt_min * 1000, bev.dt_max * 1000, bs.snapped, bs.frames, bev.even, bev.windows,
                              vs.icase_calls, vs.icase_map_builds, gs.automatic, gs.longest * 1000, gs.seconds * 1000, (unsigned long)(vm_gc_bytes() / 1024),
                              fst.part_fast, fst.part_slow, fst.anim_fast, fst.anim_slow);
                 }
@@ -267,14 +306,18 @@ int menuapp_run(const MenuAppCfg *cfg) {
                     vm_prof_reset();
                 }
                 if (bstat_lines == 2 || bstat_lines == 6) { log_gc_mem(bstat_lines == 2 ? "battle after 60 frames" : "battle after 300 frames"); log_tex("battle", &gp); }
-                if (bstat_lines <= MAX_STAT_LINES && eng_gc_stats().slices) log_gc_pauses("battle");
+                if (eng_gc_stats().slices) log_gc_pauses("battle");
                 bwin = 0;
                 bw_reset(&bw);
+                ev_reset(&bev);
+                bwin_start_t = now0;
             }
             pf.valid = 0;
             frame_start = now0;
         }
+        double t_top = cfg->now(), lg_frame0 = log_spent();
         cfg->poll();
+        double t_poll = cfg->now();
         GfxEvent ev;
         if (in_battle) {
             while (gfx_poll(&ev) != GFX_EV_NONE) {
@@ -310,15 +353,21 @@ int menuapp_run(const MenuAppCfg *cfg) {
             log_set_buffered(5.0);
             bw_reset(&bw);
             frame_start = cfg->now(); last_anim = frame_start; bwin_start_t = frame_start;
+            pres_prev = pres_prev2 = frame_start;
+            ev_reset(&bev); memset(&vw, 0, sizeof vw);
             continue;
         }
         if (in_battle) {
             double a = cfg->now();
             double lg_a = log_spent();
-            eng_battle_update(a - last_anim);
-            last_anim = a;
+            /* the frame clock: the time between the last two returns from present (vblank-locked), not "now" at the start of the update, which moves with
+             * whatever ran since the vblank (a 2 ms gc slice, input handling, a log hand-off) and pushed frames off the 60 Hz grid (docs/ticks.md) */
+            double fdt = pres_prev - pres_prev2;
+            int ran = eng_battle_update(fdt);
+            ev_add(&bev, fdt, ran);
             double b = cfg->now();
             double lg_b = log_spent();
+            vw_frame(&vw, b - a - (lg_b - lg_a), ran, bframes + 1);
             gfx_painter_frame(&gp);
             gfx_clear(0, 0, 0);
             eng_battle_draw(&gp.base);
@@ -328,6 +377,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
             gfx_draw_screen(hint, 4, 544 - 20);
             gfx_present();
             double end = cfg->now();
+            pres_prev2 = pres_prev; pres_prev = end;
             double g0 = cfg->now();
             eng_gc_step();               /* safe point: between frames, nothing from C in flight */
             if (g_debug && end - dbg_gc_t >= 10.0) {      /* debug mode (Select): a full collection every 10 s and what is alive after it (docs/leaks.md); the pause counts as this frame's gc */
@@ -342,8 +392,10 @@ int menuapp_run(const MenuAppCfg *cfg) {
         }
 
         double a = cfg->now();
+        PgStats ps0 = gfx_painter_stats(&gp);
         mm_update(&m, a - last_anim);
         last_anim = a;
+        double t_upd = cfg->now();
         gfx_painter_frame(&gp);
         gfx_clear(0, 0, 0);
         mm_paint(&m, &gp.base);
@@ -359,6 +411,12 @@ int menuapp_run(const MenuAppCfg *cfg) {
         frames++; win_frames++;
         /* "work" = input + painting + submitting; "frame" = loop to loop including the vblank wait */
         double work = work_end - frame_start, frame = end - frame_start;
+        if (work > SLOW_MENU_FRAME) {      /* which part: the f44779c log had one 291 ms menu frame (frame 1509) and nothing to say why (docs/ticks.md) */
+            PgStats ps1 = gfx_painter_stats(&gp);
+            log_line("slow menu frame %d: work %.1f ms = since last frame %.1f (stat lines, log) + pad/touch poll %.1f + events %.1f + Lex update %.1f + paint %.1f (texture uploads %lu, %.1f ms) + compose %.1f; log calls in it %.1f ms; present %.1f ms",
+                     frames, work * 1000, (t_top - frame_start) * 1000, (t_poll - t_top) * 1000, (a - t_poll) * 1000, (t_upd - a) * 1000, (b - t_upd) * 1000,
+                     ps1.uploads - ps0.uploads, ps1.upload_ms - ps0.upload_ms, (work_end - b) * 1000, (log_spent() - lg_frame0) * 1000, (end - work_end) * 1000);
+        }
         sum_work += work; sum_frame += frame; sum_draw += b - a;
         if (work > worst_work) { worst_work = work; worst_work_at = frames; }
         if (frame > worst_frame) worst_frame = frame;
@@ -375,6 +433,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
             sum_work = sum_frame = sum_draw = worst_work = worst_frame = 0; worst_work_at = 0;
         }
         frame_start = end;
+        log_tick();
     }
     log_line("loop: end after %d menu frames and %d battle frames", frames, bframes);
     log_set_buffered(0);          /* flushes the rest */

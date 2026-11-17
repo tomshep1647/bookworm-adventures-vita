@@ -6,6 +6,7 @@
  * This runs on PC only; nothing here says anything about the device. */
 #include "applog.h"
 #include "canvas.h"
+#include "engine.h"
 #include "fs.h"
 #include "gfx.h"
 #include "gfx_sw.h"
@@ -176,6 +177,11 @@ static void poll_battle(void) {
     g_frame++; g_fake_t = g_frame / 60.0;
     if (g_frame >= 5 && g_frame < 10) gfxsw_touch(1, g_px_lib[0], g_px_lib[1]); else gfxsw_touch(0, 0, 0);   /* 10: lifted, Adventure -> the battle */
     if (g_frame == 15) menuapp_toggle_debug();                                                                  /* Select */
+    /* D-pad spells BUD on the fixed board DSBT/UBRR/AOJU/UTIA once the battle has settled: right (shows the cursor on D), right, right, cross (B; the cursor
+     * jumps right to T), down, left x3 (R, R, U), cross (U; it jumps to D above), cross (D) */
+    static const int keys[] = {GFX_KEY_RIGHT, GFX_KEY_RIGHT, GFX_KEY_RIGHT, GFX_KEY_CROSS, GFX_KEY_DOWN, GFX_KEY_LEFT, GFX_KEY_LEFT, GFX_KEY_LEFT, GFX_KEY_CROSS, GFX_KEY_CROSS};
+    if (g_frame >= 700 && g_frame < 700 + 20 && (g_frame - 700) % 2 == 0) gfxsw_key(keys[(g_frame - 700) / 2]);
+    if (g_frame == 1100) gfxsw_key(GFX_KEY_TRIANGLE);                                                            /* clear: the valid word goes */
     if (g_frame == 1500) gfxsw_quit();
 }
 static void present_none(void *u, const uint32_t *px) { (void)u; (void)px; }
@@ -188,6 +194,13 @@ static long line_value(const char *path, const char *needle, int nth, const char
     return v;
 }
 
+static int first_line(const char *path, const char *needle) {   /* 1-based line number of the first line containing needle, 1 << 30 if none */
+    FILE *f = fopen(path, "r"); char buf[1600]; int n = 0;
+    if (!f) return 1 << 30;
+    while (fgets(buf, sizeof buf, f)) { n++; if (strstr(buf, needle)) { fclose(f); return n; } }
+    fclose(f);
+    return 1 << 30;
+}
 static int count_lines(const char *path, const char *needle) {
     FILE *f = fopen(path, "r"); char buf[1200]; int n = 0;
     if (!f) return -1;
@@ -217,7 +230,16 @@ int main(int argc, char **argv) {
         gfxsw_set_present(present_none, NULL);
         MenuAppCfg bcfg = {data, "test-build-id-0123456789", fake_now, memtext, poll_battle, "build/overlay", 0};
         g_pass = g_fail = 0;
+        eng_battle_fix_board("DSBTUBRRAOJUUTIA");
         check(menuapp_run(&bcfg) == 0, "menuapp_run returned 0");
+        check(count_lines(lg, "word: BUD (3 tiles) -> valid") == 1, "the D-pad spelled BUD (cursor skips picked tiles)");
+        int vwl = count_lines(lg, "valid word BUD (3 tiles) on screen");
+        check(vwl >= 6 && count_lines(lg, "/ 0 Lua, anims") >= vwl, "valid-word lines: one per 60 frames while BUD is up, particles and anims in C, none in Lua");
+        check(count_lines(lg, "battle frames 302..") == 1 && count_lines(lg, "battle frames 903..") == 0, "after the first 6 windows of 60 frames, one stats window per 10 s");
+        check(count_lines(lg, "3-frame windows with exactly 5 updates") >= 7, "the schedule's evenness is in every battle ticks line");
+        check(count_lines(lg, "log flush (timer)") >= 1 && count_lines(lg, "log flush (") == count_lines(lg, "bytes in") && count_lines(lg, "log flush (") == count_lines(lg, "(background thread)"),
+              "every flush is written by the background thread");
+        check(count_lines(lg, "dictionary: ") == 1 && first_line(lg, "dictionary: ") < first_line(lg, "battle: preload took"), "the dictionary is decoded during the preload, before the first frame");
         int n = count_lines(lg, "debug gc (battle frame");
         check(n >= 2, "debug mode: a full collection and a census at least twice in 24 s of battle");
         check(count_lines(lg, "debug gc classes:") == n, "debug mode: a class line per census");

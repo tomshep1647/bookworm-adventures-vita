@@ -31,6 +31,15 @@ If writes fail and a later one succeeds, the log gets a note saying how many lin
 The VM check's report (`vmtest_main`) goes through `log_printf` (`-DVMTEST_LOG`). Not captured: the VM's
 `fprintf(stderr)` just before `abort()` on out-of-memory, and Lua `print`. Both go to newlib's stdout/stderr.
 PC test: `tests/logtest.c` (same code, stdio backend).
+- **Buffered mode (menu loop and battle, since the f44779c log):** lines collect in a 32 KB buffer; every 5 s `log_tick` hands the buffer to a writer thread
+  (`applog_writer`, priority below the main thread, woken by a semaphore) that does the same open/append/close and size check. The f44779c log showed timer
+  flushes on the main thread growing from 7 to 19 ms with the file size (FAT append walks the cluster chain on every open); the frame now pays only for a
+  memcpy. Error lines, scene changes and exit still wait until the write has landed. The file is not kept open: a crash must not leave a stale directory size.
+  Flush reports end in "(background thread)". `tests/logtest.c` checks a 200 ms write costs the caller under 20 ms (PC; TSan-clean). Not run on the Vita yet.
+- **Battle stat lines (menuapp.c):** the first frame, six 60-frame windows (the profile, gc and texture reports hang off them), then one window per 10 s for
+  the whole battle (the f44779c build stopped after 24 windows, ~86 s into the log). While a valid word is on screen there is an extra `valid word ...` line per
+  60 frames (and when the word changes or goes): update ms per frame and per update, and the particle/animation updates run in C vs Lua in those frames.
+  The dictionary is decoded during the battle preload (`dictionary: ... in N ms`), not at the first 3-letter word (a 0.4 s freeze in the f44779c log).
 
 **Why build 1d2d405 left a 0-byte log** (owner report: images shown, VM check OK, `log.txt` 0 bytes after a clean quit,
 twice). Device behaviour is not confirmed; only the analysis is.

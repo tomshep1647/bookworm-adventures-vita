@@ -93,7 +93,7 @@ EngHeapReport eng_heap_report(void);
 int eng_heap_report_text(const EngHeapReport *r, char *out, int outsz);   /* the classes as " Name=count ..." */
 unsigned long long eng_insn_count(void);          /* VM instructions executed so far (deterministic cost measure) */
 void eng_gc_collect(void);                         /* a full collection between frames (nothing from C is held outside the registry/stack then) */
-void eng_battle_update(double dt);          /* game time passes (100 updates/s inside) */
+int eng_battle_update(double dt);           /* game time passes (100 updates/s inside); returns the updates run */
 void eng_battle_draw(struct Painter *pt);   /* one frame through the painter */
 
 /* counts for reports */

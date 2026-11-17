@@ -145,6 +145,7 @@ static int c_SetAttackDisabled(VM *Lx, Value *a, int n) { (void)Lx; g_attack_dis
 static char *g_dpool; static unsigned *g_doff; static unsigned g_dn; static int g_dict_state;   /* 0 not loaded, 1 loaded, -1 failed */
 static int dict_load(void) {
     if (g_dict_state) return g_dict_state > 0;
+    double t0 = vm_gc_clock ? vm_gc_clock() : 0;
     size_t len = 0;
     unsigned char *raw = fs_read("data/compressed.txt", &len);
     if (!raw) { g_dict_state = -1; eng_log("dictionary: data/compressed.txt not found, no word is valid"); return 0; }
@@ -170,7 +171,7 @@ static int dict_load(void) {
     }
     free(raw);
     g_dn = n; g_dict_state = 1;
-    eng_log("dictionary: %u words decoded (%lu KB), %u out of order", n, (unsigned long)(o / 1024), unsorted);
+    eng_log("dictionary: %u words decoded (%lu KB) in %.0f ms, %u out of order", n, (unsigned long)(o / 1024), vm_gc_clock ? (vm_gc_clock() - t0) * 1000 : 0.0, unsorted);
     return 1;
 }
 int eng_dict_check(const char *word) {
@@ -742,8 +743,8 @@ static void tiles_update(void) { for (int i = 0; i < GRID_N * GRID_N; i++) if (g
 static EngBattleStats g_bst;
 void eng_battle_reset_clock(void) { ticksched_reset(&g_ts); }
 EngBattleStats eng_battle_stats(int reset) { EngBattleStats s = g_bst; if (reset) memset(&g_bst, 0, sizeof g_bst); return s; }
-void eng_battle_update(double dt) {
-    if (global_v("gBattleEngine").t != T_TABLE) return;
+int eng_battle_update(double dt) {
+    if (global_v("gBattleEngine").t != T_TABLE) return 0;
     double t0 = vm_gc_clock ? vm_gc_clock() : 0;
     unsigned long dropped0 = g_ts.dropped, snapped0 = g_ts.snapped;
     int run = ticksched_advance(&g_ts, dt, BATTLE_MAX_TICKS);              /* whole 1/300 s units, 60 Hz frames snapped: 1,2,2 updates per frame (src/engine/ticksched.c) */
@@ -765,6 +766,7 @@ void eng_battle_update(double dt) {
     Value fr = vnum(run > 0 ? run : 0);       /* UpdateF(frac): the number of updates this frame made (SexyApp passes the fraction of an update; TODO(verify)) */
     call_global_m("gBattleEngine", "UpdateF", &fr, 1, NULL);
     if (vm_gc_clock) g_bst.update_s += vm_gc_clock() - t0;
+    return run;
 }
 /* the bottom panel (ui_bottom1/2) was drawn by the C++ board; positions measured on reference/native/battle.png with `make findpos` (FINDPOS_SHOT=1):
  * ui_bottom1 at y 267 (69.6% of its pixels within 12 levels), ui_bottom2 at y 310 (41.9%, the rest is covered by the grid, items and text); it ends at the screen's
@@ -1028,6 +1030,7 @@ int eng_battle_preload(Painter *pt) {
         if (pt) pt->blit(pt, ids[i], im, 0, 0, 1, 1, 0, 0, NULL);          /* a 1 px draw uploads the whole texture */
     }
     attack_fx_start();                                                       /* loads the glow pam's parts */
+    dict_load();                                                             /* the dictionary is decoded here, not at the first word of 3+ letters (0.4 s freeze on the Vita) */
     if (pt) { eng_battle_draw(pt); eng_log("preload: %d listed images, one full frame drawn", n); }
     double t1 = vm_gc_clock ? vm_gc_clock() : 0;
     size_t frozen = g_no_freeze ? (vm_gc_collect(L), 0) : vm_gc_freeze(L);        /* one collection, then the loaded code is skipped by marking and sweeping (docs/gc.md) */

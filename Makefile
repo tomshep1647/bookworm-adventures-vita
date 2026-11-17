@@ -100,11 +100,11 @@ findpos: $(B)/findpos
 
 # menu input rules on PC (mapping, touch snapping, D-pad navigation, key repeat): tests/menuinput.c
 $(B)/menuinput: $(ENGSRC) $(SCRSRC) src/vita/gfx_sw.c src/vita/applog.c tests/menuinput.c $(wildcard src/vita/*.h src/gfx/*.h src/screens/*.h src/engine/*.h) | $(B)
-	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) -Isrc/vita $(ENGSRC) $(SCRSRC) src/vita/gfx_sw.c src/vita/applog.c tests/menuinput.c -o $@ -lm
+	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) -Isrc/vita $(ENGSRC) $(SCRSRC) src/vita/gfx_sw.c src/vita/applog.c tests/menuinput.c -o $@ -lm -pthread
 
 # the Vita menu mode on PC: touch mapping checks, then the real menu loop on the software backend (tests/vitamenu.c)
 $(B)/vitamenu: $(ENGSRC) $(SCRSRC) src/gfx/painter_gfx.c src/vita/gfx_sw.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/applog.c tests/vitamenu.c $(wildcard src/vita/*.h src/gfx/*.h src/screens/*.h src/engine/*.h) | $(B)
-	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) -Isrc/vita -I$(VFONT_DIR) $(ENGSRC) $(SCRSRC) src/gfx/painter_gfx.c src/vita/gfx_sw.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/applog.c tests/vitamenu.c -o $@ -lm
+	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) -Isrc/vita -I$(VFONT_DIR) $(ENGSRC) $(SCRSRC) src/gfx/painter_gfx.c src/vita/gfx_sw.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/applog.c tests/vitamenu.c -o $@ -lm -pthread
 
 # the Vita app's line logger, PC backend
 $(B)/fxtest: $(ENGSRC) $(SCRSRC) src/engine/battle.inc tests/fxtest.c | $(B)
@@ -112,7 +112,7 @@ $(B)/fxtest: $(ENGSRC) $(SCRSRC) src/engine/battle.inc tests/fxtest.c | $(B)
 $(B)/soak: $(ENGSRC) $(SCRSRC) src/engine/battle.inc tests/soak.c | $(B)
 	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) tests/soak.c -o $@ -lm
 $(B)/logtest: src/vita/applog.c src/vita/applog.h tests/logtest.c | $(B)
-	$(CC) $(CFLAGS) -std=c99 -D_DEFAULT_SOURCE -Isrc/vita src/vita/applog.c tests/logtest.c -o $@
+	$(CC) $(CFLAGS) -std=c99 -D_DEFAULT_SOURCE -Isrc/vita src/vita/applog.c tests/logtest.c -o $@ -pthread
 
 # PC viewer: shows one image from resources.xml in an SDL2 window
 resview: $(B)/resview
@@ -147,7 +147,7 @@ test-gc: | $(B)
 	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) $(RESSRC) tests/restest.c -o $(B)/restest-gc -lm
 	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) $(RESSRC) tests/paktest.c -o $(B)/paktest-gc -lm
 	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE -DVMTEST_PAK -Isrc/vm $(RESINC) $(VMSRC) $(RESSRC) tests/vmtest.c -o $(B)/vmtest-pak-gc -lm
-	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE -Isrc/vita src/vita/applog.c tests/logtest.c -o $(B)/logtest-gc
+	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE -Isrc/vita src/vita/applog.c tests/logtest.c -o $(B)/logtest-gc -pthread
 	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) -Isrc/gfx $(RESSRC) $(GFXSRC) tests/fonttest.c -o $(B)/fonttest-gc -lm
 	$(CC) $(GCFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) src/pc/boot.c -o $(B)/boot-gc -lm
 	$(CC) $(GCFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) -Isrc/gfx -Isrc/anim $(RESSRC) $(GFXSRC) src/anim/pam.c tests/pamtest_c.c -o $(B)/pamtest_c-gc -lm && $(B)/pamtest_c-gc | tail -1
