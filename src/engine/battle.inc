@@ -435,6 +435,50 @@ static void board_draw_tiles(Value g) {
     for (int w = 0; w < g_nword; w++) { int i = g_word[w]; args[k++] = g_grid[i]; args[k++] = vnum(g_tm[i].x); args[k++] = vnum(g_tm[i].y); }
     if (k > 2) call_global_m("gTileEngine", "Draw", args, k, NULL);
 }
+/* ---- the D-pad cursor overlay (ours, not the game's: the original was played with a mouse). Drawn over the board after the tiles: a soft additive glow, a
+ * dark 2 px outline and a bright 4 px frame around the tile's edge, pulsing between 70 and 100% alpha at 2 Hz on the battle's update clock (100 per second, so
+ * the pulse is the same at any frame rate). The glow is a generated image (no image in the pak has a tile-sized ring: the GLOW images are word-power and
+ * altar shapes). Only while the cursor is on a tile; eng_cursor_overlay turns it on (the Vita app). The debug crosshair is separate (menuapp). ---- */
+int eng_cursor_overlay;
+#define CUR_TILE 50
+#define CUR_GLOW 14          /* glow reach outside (and inside) the tile edge */
+static Image g_glow_img;
+static const Image *cursor_glow(void) {
+    if (g_glow_img.rgba) return &g_glow_img;
+    int s = CUR_TILE + 2 * CUR_GLOW;
+    unsigned char *px = (unsigned char *)malloc((size_t)s * s * 4);
+    if (!px) return NULL;
+    for (int y = 0; y < s; y++) for (int x = 0; x < s; x++) {
+        /* signed distance to the tile's edge (a 50x50 box), soft on both sides */
+        double dx = fabs(x + 0.5 - s / 2.0) - CUR_TILE / 2.0, dy = fabs(y + 0.5 - s / 2.0) - CUR_TILE / 2.0;
+        double out = sqrt((dx > 0 ? dx * dx : 0) + (dy > 0 ? dy * dy : 0)), in = dx > dy ? dx : dy, d = out > 0 ? out : -in;
+        double v = 1 - fabs(d) / CUR_GLOW; v = v < 0 ? 0 : v * v;
+        unsigned char *p = px + ((size_t)y * s + x) * 4;
+        p[0] = p[1] = p[2] = 255; p[3] = (unsigned char)(v * 255 + 0.5);
+    }
+    g_glow_img.w = g_glow_img.h = s; g_glow_img.rgba = px;
+    return &g_glow_img;
+}
+static void ring(Painter *pt, int x, int y, int s, int th, Rgba c) {   /* a square ring s wide, th thick, top-left x,y */
+    pt->fill(pt, x, y, s, th, c); pt->fill(pt, x, y + s - th, s, th, c); pt->fill(pt, x, y + th, th, s - 2 * th, c); pt->fill(pt, x + s - th, y + th, th, s - 2 * th, c);
+}
+static unsigned long g_cur_ticks;    /* updates run in this battle: the pulse clock */
+static void cursor_draw(Painter *pt) {
+    if (!eng_cursor_overlay || g_cursor < 0 || in_word(g_cursor) >= 0) return;
+    int x = (int)floor(g_tm[g_cursor].x + 0.5), y = (int)floor(g_tm[g_cursor].y + 0.5), t = CUR_TILE;
+    double pulse = 0.85 + 0.15 * sin(g_cur_ticks * (2 * 3.14159265358979 * 2 / 100.0));   /* 70..100%, 2 Hz */
+    const Image *gl = cursor_glow();
+    if (gl && pt->draw_quad) {
+        GfxQuad q; memset(&q, 0, sizeof q);
+        q.sw = gl->w; q.sh = gl->h; q.dx = (float)(x - CUR_GLOW); q.dy = (float)(y - CUR_GLOW); q.dw = (float)gl->w; q.dh = (float)gl->h;
+        q.r = 255; q.g = 220; q.b = 90; q.a = (unsigned char)(150 * pulse); q.blend = GFX_BLEND_ADD;
+        pt->draw_quad(pt, "eng_cursor_glow", gl, &q);
+    }
+    unsigned char a = (unsigned char)(255 * pulse + 0.5);
+    ring(pt, x - 4, y - 4, t + 8, 2, (Rgba){16, 10, 0, a});       /* dark outline, outside the frame: contrast on light tiles and on the dark panel */
+    ring(pt, x - 2, y - 2, t + 4, 4, (Rgba){255, 214, 0, a});      /* bright frame, straddling the tile's edge (2 px out, 2 px in): saturated, so it
+                                                                     * does not read as the cream tile border or the game's own hover tint */
+}
 static int a_false(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(0)); }
 static int a_true(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(1)); }
 
@@ -692,7 +736,7 @@ void eng_battle_update(double dt) {
         double c = vm_gc_clock ? vm_gc_clock() - a : 0;
         g_bst.tick_s += c; if (c > g_bst.tick_worst_s) g_bst.tick_worst_s = c;
     }
-    g_bst.ticks += (unsigned long)run; g_bst.frames++;
+    g_bst.ticks += (unsigned long)run; g_bst.frames++; g_cur_ticks += (unsigned long)run;
     Value fr = vnum(run > 0 ? run : 0);       /* UpdateF(frac): the number of updates this frame made (SexyApp passes the fraction of an update; TODO(verify)) */
     call_global_m("gBattleEngine", "UpdateF", &fr, 1, NULL);
     if (vm_gc_clock) g_bst.update_s += vm_gc_clock() - t0;
@@ -731,6 +775,7 @@ void eng_battle_draw(Painter *pt) {
     SCREEN_GX->depth = 0;
     board_draw_tiles(g);
     SCREEN_GX->depth = 0;
+    cursor_draw(pt);
     call_global_m("gBattleEngine", "DrawTopmostLayer", &g, 1, NULL);
     call_global_m("gBattleEngine", "DrawOverlay", &g, 1, NULL);
 }

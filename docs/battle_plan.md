@@ -195,7 +195,9 @@ Selection, the word row, the dictionary, the sparkle and the Attack button. No d
   (placement guessed, not yet seen in the window: TODO(verify)).
 - **Letters:** the board is a **placeholder** draw (Scrabble tile weights, at least 5 vowels counting the scripts' `VOWELS` list A E I O U **Y**), TODO(verify); tests fix the board.
 - **PC input:** left/right mouse, Enter or 4, Backspace (removes the last), Esc quits. **Vita input (not on a device yet):** tap a tile to add, tap a spelled letter to remove it and the ones after,
-  D-pad moves a cursor over the grid (the tile's hover glow is the cursor) and ✕ adds, ○ removes the last, △ clears all, □ attacks only when lit, L logs "scramble later";
+  D-pad moves a cursor over the grid (the tile's hover glow, plus our overlay: a saturated yellow 4 px frame around the tile's edge with a dark 2 px outline outside it
+  and a soft additive glow, pulsing 70-100% alpha at 2 Hz on the update clock; `cursor_draw` in battle.inc, on in the Vita app via `eng_cursor_overlay`, `build/battle --cursor`
+  on PC; the game's scripts and art are unchanged) and ✕ adds, ○ removes the last, △ clears all, □ attacks only when lit, L logs "scramble later";
   touch on empty space does nothing. The finger counts as a left click on touch-down (taps).
 - **Checks (`make test`):** add three tiles, valid word, Attack lit; click the 2nd and the 1st spelled letter; an invalid word keeps Attack dim; right-click clears; a tile is not added twice;
   Enter, 4 and □ each attack once on a valid word and never on an invalid one; Qu spells QUAIL; dictionary: 3-letter minimum, case-insensitive; the D-pad cursor path.

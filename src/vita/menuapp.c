@@ -293,6 +293,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
             log_line("battle: starting (menu textures are dropped, scene 'battle')");
             gfx_painter_scene(&gp, "battle", TEX_BUDGET);        /* TODO: base the budget on the texprobe measurement (docs/vita.md) */
             eng_set_painter(&gp.base);
+            eng_cursor_overlay = 1;                             /* the D-pad cursor frame over the board (ours; the original had a mouse) */
             int rc = eng_battle_start();
             log_line("battle: start %s in %.2f s, %d missing native(s)", rc == 0 ? "ok" : "FAILED", cfg->now() - bs, eng_missing_count());
             log_gc_mem("after battle start");

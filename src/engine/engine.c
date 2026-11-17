@@ -5,6 +5,7 @@
 #include "painter.h"
 #include "resources.h"
 #include <ctype.h>
+#include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdio.h>
