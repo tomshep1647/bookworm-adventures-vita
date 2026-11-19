@@ -1,16 +1,13 @@
-# T3: a decision for the owner (2026-11-19)
+# Needs the owner (2026-11-19, overnight)
 
-Ran on the Vita (driven by the agent), the kill window now: the kill itself has no slow frame (the refill went from ~40 ms to 4.8 ms with a
-pool of tiles made ahead). Still over 50 ms:
-1. ~105 ms draw ~3.3 s after the stage change (was 459): the scripts re-render the arena into the cached image !__ARENA_STATIC_BG_CACHED_IMAGE,
-   which we rasterize in software (DrawPopAnim 63 ms, DrawImageCel ~35 ms, Clear). The per-pixel loops are already division-free.
-2. ~87 ms frame at DYING -> RESTART_BATTLE (was 78-109): EndBattle's Lua, ~59 ms, mostly creating ~260 AnimationClass and ~160 Particle
-   objects for the gravestone (plain table construction in our VM), plus a catch-up update in the same frame.
+## The Vita dropped off the network
+During a diagnostic device run the Vita stopped answering: no ping reply at its address, every vita-agent command times out. It is either
+asleep (Wi-Fi off) or the app/console hung. Nothing was pressed or rebooted. Please wake it (or check the screen for an error/crash dialog
+and tell me what it says), make sure the agent plugin is back, and I will rerun the device loop.
 
-Two ways forward for 1 (pick one):
- a. Draw created images on the GPU: record what the scripts draw into a created image and replay it through the GPU painter when it is
-    drawn to the screen (rasterize in software only if the pixels are read). Removes the cost entirely; touches the image/painter design.
- b. Keep software, make it ~2x faster with NEON blending. Smaller change; may still land near 50 ms.
-For 2: speed up table construction in the VM (preallocate field storage for constructor-like functions), which changes pairs() order for
-those objects (already different from the original game's), or split work across frames (changes game timing). Recommendation: 1a, then VM
-table preallocation for 2.
+## T3 status
+Ran on the Vita (driven by the agent), last good run: the kill has no slow frame; the arena cache redraw no longer makes a slow frame;
+the stage change frame was 60 ms (EndBattle update 47.7 ms + a second update + the draw).
+Committed after that, verified on PC and in the test suites only (c4c00f5): engine method calls without a C lookup, cached hidden-field keys
+(PC: object creation ~25% faster), and a frame stops after an update over 25 ms (the rest of its updates run in the next frames).
+Expected on the Vita: the stage change frame around 50 ms or just under. Not measured yet.
