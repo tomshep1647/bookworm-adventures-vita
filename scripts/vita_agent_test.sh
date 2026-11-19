@@ -1,0 +1,31 @@
+#!/bin/sh
+# vita_agent_test.sh - build, install and start the game on the real Vita through vita-agent-use (~/vita-agent-use), enter the battle,
+# then collect a screenshot and the log. Needs a paired Vita (see docs/vita_agent.md) and VITA_AGENT_CONFIG_DIR set.
+# First run passed on the owner's Vita on 2026-11-19 (build 41442db). Results go to build/device/ (git-ignored). Leaves `serve` running.
+set -e
+cd "$(dirname "$0")/.."
+VA=${VITA_AGENT:-$HOME/vita-agent-use/vita-agent}
+# the client's config: $VITA_AGENT_CONFIG_DIR, or by default ~/vita-agent-use/agent/vita-agent-use/ (config.json and pc/)
+[ -n "$VITA_AGENT_CONFIG_DIR" ] || [ -f "$(dirname "$VA")/agent/vita-agent-use/config.json" ] || { echo "no vita-agent config: run bootstrap or set VITA_AGENT_CONFIG_DIR"; exit 2; }
+OUT=build/device; mkdir -p "$OUT"
+make vita
+# runs need the persistent server (crash dumps, log watches and runs live there); it prints already_running if one is up
+"$VA" serve > "$OUT/serve.log" 2>&1 &
+sleep 3
+# 1. install the VPK, launch it and wait until the menu loop is up (the run leaves the app running)
+"$VA" run start scripts/vita_agent/run_boot.json --yes > "$OUT/run_start.json"
+phase() { "$VA" run status > "$OUT/run_status.json"; python3 -c "import json,sys; d=json.load(open(sys.argv[1])); r=d.get('result', d); print((r or {}).get('phase', 'none'))" "$OUT/run_status.json"; }
+while :; do p=$(phase); case "$p" in completed|failed|cancelled|connection_lost|none) break;; esac; sleep 2; done
+[ "$p" = completed ] || { echo "run ended '$p': $OUT/run_status.json"; exit 1; }
+"$VA" screen capture --output "$OUT/menu.jpg" > /dev/null
+# 2. Cross on the menu's default focus (Adventure) starts the first battle; wait for it (the battle logs 'battle 4/4: ready')
+"$VA" input submit scripts/vita_agent/press_cross.json > /dev/null
+for i in $(seq 1 60); do
+    "$VA" fs download ux0:data/bookworm/log.txt "$OUT/log.txt" --live > /dev/null
+    grep -q "battle 4/4: ready" "$OUT/log.txt" && break; sleep 2
+done
+sleep 15                                                    # 10 s of battle stats, one timer flush (5 s)
+"$VA" screen capture --output "$OUT/battle.jpg" > /dev/null
+"$VA" fs download ux0:data/bookworm/log.txt "$OUT/log.txt" --live > /dev/null
+echo "device run: $OUT/menu.jpg, $OUT/battle.jpg, $OUT/log.txt"
+grep -E "MISSING native|FAIL|battle ticks:" "$OUT/log.txt" | tail -5

@@ -1,0 +1,8 @@
+{
+  "title_id": "BKWM00001",
+  "timeout_s": 120,
+  "performance_interval_ms": 1000,
+  "close_on_completion": false,
+  "prepare": {"install": {"source": "./build/vita/bookworm-test.vpk"}},
+  "completion": {"log": {"path": "ux0:data/bookworm/log.txt", "literal": "menu loop: start"}}
+}
