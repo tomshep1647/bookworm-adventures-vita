@@ -177,3 +177,13 @@ LuaPlus-style **Lua 5.0** dialect. Summary:
 - The scripts' error messages include the original source file and line (debug info is intact), which makes engine/stub
   mismatches easy to locate.
 - Keep a short log of decisions and findings in `docs/` as you go (new formats, engine call semantics you verified).
+
+## AUTONOMOUS RULES
+- Work only from TASKS.md, in order. Commit after each finished task with tests passing.
+- Never change the Vita's system config, plugins or ur0:tai. Only deploy the VPK and
+  files under ux0:data/bookworm.
+- Never edit input/, reference/, build/, or any .pak/.exe/.vpk/.dll file.
+- If a task needs a reference clip, a config change or a decision, write NEEDS_HUMAN.md
+  with what you need and stop.
+- Label results "ran on the Vita (driven by the agent)" only when you actually ran them.
+- Keep reports short.
