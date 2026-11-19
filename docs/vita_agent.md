@@ -45,7 +45,8 @@ only to forget the PC. Uploads leave staged copies in `ux0:data/vita-agent-use/t
 ```sh
 cd ~/vita-agent-use
 ./vita-agent bootstrap                # a terminal UI: config directory, the Vita's IP, a name; reads config.txt over VitaShell FTP, writes nothing to the Vita
-export VITA_AGENT_CONFIG_DIR=...      # the directory bootstrap chose (put it in ~/.bashrc)
+export VITA_AGENT_CONFIG_DIR=...      # the directory bootstrap chose; scripts/vita_agent_test.sh finds it by itself when it is the only one under agent/.
+                                      # Never rename it after pairing: pc/pairing.json and pc/credentials.json hold absolute paths into it
 ./vita-agent session pair             # then press OK on the Vita
 ./vita-agent system snapshot          # check: firmware, free space, foreground app
 ```

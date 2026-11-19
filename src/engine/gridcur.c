@@ -43,15 +43,30 @@ int gridcur_nearest(const unsigned char *occ, int w, int h, int from, int lastdi
     return best;
 }
 
-int gridcur_focus_move(const unsigned char *occ, int w, int h, int focus, int dir, int *grid_col) {
+int gridcur_focus_enabled(int focus, int en) {
+    if (focus >= 0) return 1;
+    return (en & (focus == GC_FOCUS_SCRAMBLE ? GC_EN_SCRAMBLE : focus == GC_FOCUS_ATTACK ? GC_EN_ATTACK : focus == GC_FOCUS_MENU ? GC_EN_MENU : 0)) != 0;
+}
+
+int gridcur_focus_move(const unsigned char *occ, int w, int h, int focus, int dir, int *grid_col, int en) {
+    static const int order[3] = {GC_FOCUS_SCRAMBLE, GC_FOCUS_ATTACK, GC_FOCUS_MENU};
     if (focus >= 0) {
         int m = gridcur_move(occ, w, h, focus, dir);
-        if (dir == GC_DOWN && m == focus) { if (grid_col) *grid_col = focus % w; return GC_FOCUS_ATTACK; }
-        return m;
+        if (dir != GC_DOWN || m != focus) return m;
+        int left = focus % w < w / 2;
+        int pick = gridcur_focus_enabled(GC_FOCUS_ATTACK, en) ? GC_FOCUS_ATTACK
+                 : gridcur_focus_enabled(left ? GC_FOCUS_SCRAMBLE : GC_FOCUS_MENU, en) ? (left ? GC_FOCUS_SCRAMBLE : GC_FOCUS_MENU)
+                 : gridcur_focus_enabled(left ? GC_FOCUS_MENU : GC_FOCUS_SCRAMBLE, en) ? (left ? GC_FOCUS_MENU : GC_FOCUS_SCRAMBLE) : focus;
+        if (pick != focus && grid_col) *grid_col = focus % w;
+        return pick;
     }
-    if (focus != GC_FOCUS_SCRAMBLE && focus != GC_FOCUS_ATTACK && focus != GC_FOCUS_MENU) return focus;
-    if (dir == GC_LEFT) return focus == GC_FOCUS_MENU ? GC_FOCUS_ATTACK : GC_FOCUS_SCRAMBLE;
-    if (dir == GC_RIGHT) return focus == GC_FOCUS_SCRAMBLE ? GC_FOCUS_ATTACK : GC_FOCUS_MENU;
+    int k = focus == GC_FOCUS_SCRAMBLE ? 0 : focus == GC_FOCUS_ATTACK ? 1 : focus == GC_FOCUS_MENU ? 2 : -1;
+    if (k < 0) return focus;
+    if (dir == GC_LEFT || dir == GC_RIGHT) {
+        int step = dir == GC_LEFT ? -1 : 1;
+        for (int j = k + step; j >= 0 && j < 3; j += step) if (gridcur_focus_enabled(order[j], en)) return order[j];
+        return focus;
+    }
     if (dir != GC_UP) return focus;
     int col = focus == GC_FOCUS_SCRAMBLE ? 0 : focus == GC_FOCUS_MENU ? w - 1 : grid_col ? *grid_col : w / 2;
     if (col < 0) col = 0;

@@ -356,6 +356,19 @@ static int g_cur_dir, g_cur_hidden, g_cur_last, g_cur_pad;
 /* T2: the pad focus can also rest on a button below the grid (gridcur_focus_move): g_focus = 0 on the grid (g_cursor), or GC_FOCUS_SCRAMBLE/ATTACK/MENU.
  * g_focus_col: the column the focus left the grid from (Up from Attack returns there). g_cursor keeps its tile while a button has the focus. */
 static int g_focus, g_focus_col;
+static int attack_lit(void);
+static int focus_en(void) {                     /* the buttons that can take the focus: grey ones are skipped (the owner's choice) */
+    return (attack_lit() ? GC_EN_ATTACK : 0) | (g_scramble_visible && !g_scramble_disabled ? GC_EN_SCRAMBLE : 0) | GC_EN_MENU;
+}
+static void set_hover(int i);
+/* the focused button turned grey (Attack after the submit, or the word stopped being valid): the focus goes back to the grid */
+static void cursor_fix(void);
+static void focus_check(void) {
+    if (!g_focus || gridcur_focus_enabled(g_focus, focus_en())) return;
+    g_focus = 0;
+    cursor_fix();
+    if (g_cur_pad && g_cursor >= 0) set_hover(g_cursor);
+}
 const char *eng_battle_focus_name(void) { return g_focus == GC_FOCUS_ATTACK ? "attack" : g_focus == GC_FOCUS_SCRAMBLE ? "scramble" : g_focus == GC_FOCUS_MENU ? "menu" : "grid"; }
 static void board_occ(unsigned char *occ) { for (int i = 0; i < GRID_N * GRID_N; i++) occ[i] = on_board(i); }
 /* after the word changed: the cursor's own tile left the board -> the nearest tile; no tiles -> hidden; tiles back -> shown again. A returning tile leaves it alone. */
@@ -507,11 +520,10 @@ static void refill(void) {
     if (nf) call_global_m("gBattleEngine", "CreateBonusTiles", fresh, nf, NULL);
     eng_log("refill: %d tile(s) fell into gaps, %d new tile(s) (placeholder letters) fell in from the top; CreateBonusTiles(%d tiles)", fell, nf, nf);
 }
-/* The word leaves the display on Attack (TASKS.md T1): from the frame after the submit, board_draw_tiles no longer draws the word row. No script draws or keeps
- * the submitted tiles: BattleEngine:SubmitTiles only copies them into mSubmittedTileTables (for GetWordValue, gem alchemy, LETTER_BONUSES and the profile's
- * EnemyTopWords, which saves letters and attributes); drawing the row was the C++ Board's job and no exe string or script tells how long it kept them.
- * The tile objects stay alive (the scripts hold them in mSubmittedTileTables) until the end of Lex's attack (the BattleEngine leaves BE_ATTACK): then they are
- * deleted and the board refills (M6). Whether the original flew or faded them out is question 4 in docs/battle_questions.md. TODO(verify) */
+/* The submitted word (TASKS.md T1, the owner's answer): it stays in the row while Lex attacks, drawn behind the creatures so it never hides Lex's animation
+ * (eng_battle_draw), and leaves when the attack is over (the BattleEngine leaves BE_ATTACK): its tiles are deleted here and the board refills (M6).
+ * Script evidence: no script draws or keeps the submitted tiles (BattleEngine:SubmitTiles only copies them into mSubmittedTileTables for scoring and the profile's
+ * EnemyTopWords); the row was the C++ Board's. Fly or fade: question 4 in docs/battle_questions.md. TODO(verify) */
 static void refill_after_attack(int from, int to) {
     if (!g_submitted || from != 4 || to == 4) return;
     int n = g_nword, cells[GRID_N * GRID_N];
@@ -601,6 +613,7 @@ static void focus_activate(void) {
 void eng_battle_key(int key) {
     if (global_v("gBattleEngine").t != T_TABLE) return;
     int n = GRID_N * GRID_N;
+    focus_check();
     switch (key) {
     case GFX_KEY_ENTER: case GFX_KEY_4: case GFX_KEY_SQUARE: do_attack(); break;                 /* readme: Enter or 4; Vita: square */
     case GFX_KEY_BACKSPACE: case GFX_KEY_CIRCLE: if (g_nword && !g_submitted) deselect_from(g_nword - 1); break;  /* the last tile */
@@ -612,7 +625,7 @@ void eng_battle_key(int key) {
         int dir = key == GFX_KEY_LEFT ? GC_LEFT : key == GFX_KEY_RIGHT ? GC_RIGHT : key == GFX_KEY_UP ? GC_UP : GC_DOWN;
         g_cur_pad = 1;
         if (g_focus) {                                        /* on a button: along the buttons, or Up back into the grid (gridcur_focus_move) */
-            int f = gridcur_focus_move(occ, GRID_N, GRID_N, g_focus, dir, &g_focus_col);
+            int f = gridcur_focus_move(occ, GRID_N, GRID_N, g_focus, dir, &g_focus_col, focus_en());
             if (f >= 0) { g_focus = 0; g_cur_hidden = 0; g_cur_dir = dir; g_cursor = f; set_hover(f); }
             else g_focus = f;
             break;
@@ -621,13 +634,13 @@ void eng_battle_key(int key) {
             int c = gridcur_nearest(occ, GRID_N, GRID_N, g_cur_hidden ? g_cur_last : 0, GC_NONE);
             if (c < 0) {                                      /* no tiles: it appears when one returns; Down still reaches the buttons */
                 if (!g_cur_hidden) { g_cur_hidden = 1; g_cur_last = 0; }
-                if (dir == GC_DOWN) { g_focus = GC_FOCUS_ATTACK; g_focus_col = g_cur_last % GRID_N; }
+                if (dir == GC_DOWN) { int f = gridcur_focus_move(occ, GRID_N, GRID_N, g_cur_last, GC_DOWN, &g_focus_col, focus_en()); if (f < 0) g_focus = f; }
                 break;
             }
             g_cur_hidden = 0; g_cursor = c;
         } else {
-            int f = gridcur_focus_move(occ, GRID_N, GRID_N, g_cursor, dir, &g_focus_col);
-            if (f < 0) { g_focus = f; set_hover(-1); break; }   /* Down from the bottom row: Attack */
+            int f = gridcur_focus_move(occ, GRID_N, GRID_N, g_cursor, dir, &g_focus_col, focus_en());
+            if (f < 0) { g_focus = f; set_hover(-1); break; }   /* Down from the bottom row: Attack, or the enabled button on that side */
             g_cur_dir = dir;
             g_cursor = f;
         }
@@ -688,8 +701,17 @@ static void board_draw_buttons(Painter *pt) {
     draw_cel(pt, "IMAGE_BUTTON_SCRAMBLE", !g_scramble_visible || g_scramble_disabled ? 3 : 0, 64, 564);
     draw_cel(pt, "IMAGE_BUTTON_MENU", 0, 571, 564);
 }
-static int g_word_drawn;          /* word-row tiles drawn in the last frame (tests: eng_battle_word_drawn) */
-int eng_battle_word_drawn(void) { return g_word_drawn; }
+static int g_word_drawn, g_word_behind;   /* word-row tiles drawn in the last frame, and whether behind the creatures (tests: eng_battle_word_drawn) */
+int eng_battle_word_drawn(int *behind) { if (behind) *behind = g_word_behind; return g_word_drawn; }
+/* the word row. draw_extra_stuff = true draws the word-power sparkles under the tiles. behind: drawn before the creatures (a submitted word, see eng_battle_draw) */
+static void board_draw_word(Value g, int behind) {
+    Value args[2 + GRID_N * GRID_N * 3];
+    int k = 2;
+    args[0] = g; args[1] = vbool(1);
+    g_word_drawn = 0; g_word_behind = behind;
+    for (int w = 0; w < g_nword; w++, g_word_drawn++) { int i = g_word[w]; args[k++] = g_grid[i]; args[k++] = vnum(g_tm[i].x); args[k++] = vnum(g_tm[i].y); }
+    if (k > 2) call_global_m("gTileEngine", "Draw", args, k, NULL);
+}
 static void board_draw_tiles(Value g) {
     Value args[2 + GRID_N * GRID_N * 3];
     int k = 0;
@@ -701,12 +723,7 @@ static void board_draw_tiles(Value g) {
     for (int i = 0; i < GRID_N * GRID_N; i++) if (on_board(i)) { args[k++] = g_grid[i]; args[k++] = vnum(g_tm[i].x); args[k++] = vnum(g_tm[i].y); }
     if (k > 2) call_global_m("gTileEngine", "Draw", args, k, NULL);
     if (falling && g_pt && g_pt->clip) g_pt->clip(g_pt, 0, 0, 0, 0);
-    k = 2;
-    args[0] = g; args[1] = vbool(1);                  /* the word: draw_extra_stuff = true draws the word-power sparkles under the tiles */
-    g_word_drawn = 0;
-    if (g_submitted) return;                          /* T1: a submitted word leaves the display on Attack (see refill_after_attack) */
-    for (int w = 0; w < g_nword; w++, g_word_drawn++) { int i = g_word[w]; args[k++] = g_grid[i]; args[k++] = vnum(g_tm[i].x); args[k++] = vnum(g_tm[i].y); }
-    if (k > 2) call_global_m("gTileEngine", "Draw", args, k, NULL);
+    if (!g_submitted) board_draw_word(g, 0);          /* a submitted word is drawn behind the creatures instead (eng_battle_draw) */
 }
 /* ---- the D-pad cursor overlay (ours, not the game's: the original was played with a mouse). Drawn over the board after the tiles: a soft additive glow, a
  * dark 2 px outline and a bright 4 px frame around the tile's edge, pulsing between 70 and 100% alpha at 2 Hz on the battle's update clock (100 per second, so
@@ -1063,6 +1080,7 @@ int eng_battle_update(double dt) {
         g_bst.tick_s += c; if (c > g_bst.tick_worst_s) g_bst.tick_worst_s = c;
     }
     g_bst.ticks += (unsigned long)run; g_bst.frames++; g_cur_ticks += (unsigned long)run;
+    focus_check();
     Value fr = vnum(run > 0 ? run : 0);       /* UpdateF(frac): the number of updates this frame made (SexyApp passes the fraction of an update; TODO(verify)) */
     call_global_m("gBattleEngine", "UpdateF", &fr, 1, NULL);
     if (vm_gc_clock) g_bst.update_s += vm_gc_clock() - t0;
@@ -1081,6 +1099,8 @@ void eng_battle_draw(Painter *pt) {
     gx->st[0].color = (Rgba){255, 255, 255, 255}; gx->st[0].font = -1;
     Value g = g_screen_g;
     call_global_m("gBattleEngine", "DrawBottomLayer", &g, 1, NULL);
+    g_word_drawn = 0; g_word_behind = 0;
+    if (g_submitted) { board_draw_word(g, 1); SCREEN_GX->depth = 0; }   /* the owner: the word stays while Lex attacks, but must not hide Lex: behind the creatures */
     call_global_m("gBattleEngine", "DrawCreatures", &g, 1, NULL);
     SCREEN_GX->depth = 0;
     {   /* the hearts: no script calls HealthBar:Draw (grep), so the C++ battle widget did, over the top panel; both creatures' bars. TODO(verify) the order. */

@@ -5,8 +5,13 @@
 set -e
 cd "$(dirname "$0")/.."
 VA=${VITA_AGENT:-$HOME/vita-agent-use/vita-agent}
-# the client's config: $VITA_AGENT_CONFIG_DIR, or by default ~/vita-agent-use/agent/vita-agent-use/ (config.json and pc/)
-[ -n "$VITA_AGENT_CONFIG_DIR" ] || [ -f "$(dirname "$VA")/agent/vita-agent-use/config.json" ] || { echo "no vita-agent config: run bootstrap or set VITA_AGENT_CONFIG_DIR"; exit 2; }
+# the client's config: $VITA_AGENT_CONFIG_DIR, or else the one directory under ~/vita-agent-use/agent/ that holds a config.json (bootstrap lets you name it;
+# the owner's is agent/vita-agent-us/). Do not rename that directory: the pairing files store absolute paths into it.
+if [ -z "$VITA_AGENT_CONFIG_DIR" ] && [ ! -f "$(dirname "$VA")/agent/vita-agent-use/config.json" ]; then
+    found=$(ls -d "$(dirname "$VA")"/agent/*/ 2>/dev/null | while read -r d; do [ -f "$d/config.json" ] && echo "${d%/}"; done)
+    [ "$(printf '%s\n' "$found" | grep -c .)" = 1 ] || { echo "no vita-agent config (or several): run bootstrap or set VITA_AGENT_CONFIG_DIR"; exit 2; }
+    export VITA_AGENT_CONFIG_DIR="$found"; echo "vita-agent config: $found"
+fi
 OUT=build/device; mkdir -p "$OUT"; rm -f "$OUT"/attack_*.jpg "$OUT"/stage_*.jpg "$OUT"/word_*.jpg
 make vita
 # runs need the persistent server (crash dumps, log watches and runs live there); it prints already_running if one is up

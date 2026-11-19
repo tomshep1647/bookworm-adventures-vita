@@ -83,7 +83,7 @@ int main(int argc, char **argv) {
             } else if (sscanf(cmd, " setcolor %d %d %d %d", &x, &y, &b, &ca) == 4) { unsigned char o[4]; eng_test_set_color_table(x, y, b, ca, o); printf("setcolor: %d %d %d %d\n", o[0], o[1], o[2], o[3]);
             } else if (!strncmp(cmd + strspn(cmd, " "), "fx", 2)) { int f, st, nf; if (eng_attack_fx_state(&f, &st, &nf)) printf("fx: frame %d of %d stopped %d\n", f, nf, st); else printf("fx: none\n");
             } else if (sscanf(cmd, " dict %31s", nm) == 1) printf("dict: %s => %d\n", nm, eng_dict_check(nm));
-            else if (strstr(cmd, "frame")) { canvas_clear(&c, (Rgba){0, 0, 0, 255}); eng_battle_draw(&cp.base); printf("frame: word row tiles drawn %d\n", eng_battle_word_drawn()); }
+            else if (strstr(cmd, "frame")) { canvas_clear(&c, (Rgba){0, 0, 0, 255}); eng_battle_draw(&cp.base); int bh = 0, nd = eng_battle_word_drawn(&bh); printf("frame: word row tiles drawn %d%s\n", nd, nd && bh ? " behind the creatures" : ""); }
             else if (strstr(cmd, "focus")) printf("focus: %s cell %d\n", eng_battle_focus_name(), eng_battle_cursor());
             else if (strstr(cmd, "cursor")) printf("cursor: %d\n", eng_battle_cursor());
             else if (strstr(cmd, "autoword")) { char aw[16]; int n = eng_battle_autoword(aw, sizeof aw); printf("autoword: %s (%d tiles)\n", n ? aw : "-", n); }

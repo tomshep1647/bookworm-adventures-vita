@@ -221,11 +221,11 @@ Pressing Attack (button, Enter, 4, or □) on a valid word runs the game's own L
   - tile **`GetRow`/`GetCol`/`IsFalling`**, **`gTileEngine.mCObj:CreateTile/DeleteTile`** (scratch tiles for the best-words scroll after an enemy dies; argument meaning unknown),
     **`Image:GetCelRect`**, **`Graphics:GetColorizeImages`**, silent stubs `sexy.PlaySample` and `Tooltip:SlideActivationRegion`.
   - `DeselectAllTiles` is ignored while a submitted word is in play (the death path calls it mid-attack; it used to put the word back).
-- **The word** leaves the display on Attack (TASKS.md T1): from the frame after the submit the word row is not drawn. Script evidence: no script draws or keeps the
-  submitted tiles; `BattleEngine:SubmitTiles` only copies `mSubmittedTilePtrs` into `mSubmittedTileTables` for scoring (GetWordValue, gem alchemy, LETTER_BONUSES)
-  and the profile's `EnemyTopWords` (letters and attributes); the word row was the C++ Board's, and no exe string says how long it stayed. The tile objects live on
-  (the scripts hold them) until the BattleEngine leaves `BE_ATTACK`, then they are deleted and the board refills (M6); their cells show as gaps meanwhile.
-  Fly or fade: question 4. Input is ignored while the word is out; Attack is dim. Test: `attack_test.py` counts the word-row tiles drawn per frame (`frame` command).
+- **The word** (TASKS.md T1, the owner's answer, 2026-11-19): it stays in the row while Lex attacks, drawn **behind the creatures** (before `DrawCreatures`) so it
+  never hides Lex's animation, and leaves when the attack is over (the BattleEngine leaves `BE_ATTACK`: tiles deleted, board refilled, M6). Script evidence: no
+  script draws or keeps the submitted tiles; `BattleEngine:SubmitTiles` only copies `mSubmittedTilePtrs` into `mSubmittedTileTables` for scoring and the profile's
+  `EnemyTopWords`; the row was the C++ Board's. Fly or fade: question 4. Input is ignored while the word is out; Attack is dim. Test: `attack_test.py`
+  (`frame` command: word-row tiles drawn and whether behind the creatures).
 - **Damage is the scripts':** `gDamageByWordLength[round(sum of letter values) - 1]` (`math.round` = half up, so question 10 is settled by the script: 11.5 -> 12),
   plus gem bonuses rounded up to a quarter heart, plus `base x OffenseBonusPct`. **Test (`tests/attack_test.py`, `make test`):** computes the expected damage from the readme's
   tables and checks the log line `attack over: WORD did X damage (enemy health A -> B)`: BUD (3 letters, 3.25 -> 3: 0.5), POINTED (7, 7.25 -> 7: 2), DESCRIPTION
@@ -243,11 +243,12 @@ unlinked) and the board refills (`refill` in battle.inc; no script does this, it
   grid's top edge so the new ones come out from behind it (a new `clip` hook on the painters: canvas, SDL GPU, and the Vita-mode software backend).
 - **Letters:** a **placeholder** draw, one letter at a time from the same Scrabble weights as the first board (question 9). TODO(verify).
 - **Then `gBattleEngine:CreateBonusTiles(new tiles...)`**, as the C++ called it: with the profile's `AllowGems` (not in chapter 1) it puts a gem on one new tile for a long word.
-- **Pad focus on the buttons (TASKS.md T2, ours):** Down from the bottom grid row (or wherever nothing is below) goes to Attack; Left/Right step Scramble - Attack -
-  Menu without wrapping; Up returns to the grid (Attack: the tile nearest the column the focus left; Scramble: bottom-left; Menu: bottom-right). The focused button gets
-  the cursor's pulsing yellow frame (the glow nine-sliced to the button's size) and Attack shows its hover cel. ✕ activates: Attack submits only when lit (a grey
-  Attack logs and does nothing), Scramble logs (disabled in chapter 1; not built), Menu logs (not built). □ still submits directly wherever the focus is. Disabled
-  buttons keep the focus rather than being skipped (a fixed layout; a judgement call, TODO(verify) with the owner). Rules: `gridcur_focus_move` (src/engine/gridcur.h),
+- **Pad focus on the buttons (TASKS.md T2, ours):** grey buttons are skipped (the owner's choice). Down from the bottom grid row (or wherever nothing is below)
+  goes to Attack when it is lit, else to the enabled button on that half (Scramble left, Menu right), else the other; Left/Right go to the next enabled button
+  (no wrap); Up returns to the grid (Attack: the tile nearest the column the focus left; Scramble: bottom-left; Menu: bottom-right). If the focused button turns
+  grey (Attack after the submit, or the word stops being valid) the focus returns to the grid. The focused button gets the cursor's pulsing yellow frame (the
+  glow nine-sliced to the button) and Attack shows its hover cel. ✕ activates (Menu and Scramble only log: not built). □ still submits directly wherever the
+  focus is. In chapter 1 (Scramble grey) Down goes to Attack with a valid word and to Menu without one. Rules: `gridcur_focus_move` (src/engine/gridcur.h);
   tests: `tests/gridcurtest.c`, `tests/attack_test.py` (T2 lines).
 - The D-pad cursor stays on its tile while it falls; with no tiles under it, it moves to the nearest tile (M3 rules).
 - **Log:** `refill: N tile(s) fell into gaps, M new tile(s) ...` and the board after the refill on the `attack over:` line.
