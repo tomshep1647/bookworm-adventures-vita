@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""battle_run.py - play the first battle on the real Vita through vita-agent-use, from the PC (called by scripts/vita_agent_test.sh once the battle is up).
+
+Each turn: read the current board from the game's log (`battle 3/4: the 4x4 board ...` at the start, `refilled: ...` after an attack), pick the word with the
+highest value from the game's own dictionary (build/extracted/data/compressed.txt, decoded as CLAUDE.md describes), tap its tiles on the front panel, press
+Square (Attack), and take screenshots while the attack plays. Stops after the enemy dies and the next stage is up (screenshots of the change), or after
+--turns. Output in build/device/: attack_T_NN.jpg, stage_NN.jpg, battle_run.txt (what happened, from the log). Needs the game in the battle, a paired Vita.
+"""
+import json, math, os, re, subprocess, sys, time
+
+VA = os.environ.get("VITA_AGENT", os.path.expanduser("~/vita-agent-use/vita-agent"))
+OUT = "build/device"
+LOG = OUT + "/log.txt"
+TURNS = int(sys.argv[sys.argv.index("--turns") + 1]) if "--turns" in sys.argv else 4
+LETTER = {**{c: 1.0 for c in "AEIOUDGLNRST"}, **{c: 1.25 for c in "BCFHMP"}, **{c: 1.5 for c in "VWY"}, **{c: 1.75 for c in "JK"}, "X": 2.0, "Z": 2.0, "Q": 2.75}
+report = []
+
+def say(s):
+    print(s); report.append(s)
+
+def agent(*args, check=True):
+    r = subprocess.run([VA, *args], capture_output=True, text=True, timeout=300)
+    last = (r.stdout.strip().splitlines() or ["{}"])[-1]
+    try: d = json.loads(last)
+    except ValueError: d = {"status": "error", "raw": r.stdout + r.stderr}
+    if check and d.get("status") not in ("ok", "accepted"): say("agent %s: %s" % (" ".join(args[:2]), last[:200]))
+    return d
+
+def log_text():
+    agent("fs", "download", "ux0:data/bookworm/log.txt", LOG, "--live", check=False)
+    return open(LOG, errors="replace").read() if os.path.exists(LOG) else ""
+
+def dictionary():
+    words, cur, prefix = [], "", 0
+    for line in open("build/extracted/data/compressed.txt", "rb").read().decode("latin-1").splitlines():
+        if not line: continue
+        m = re.match(r"(\d*)(.*)", line)
+        if m.group(1): prefix = int(m.group(1))
+        cur = cur[:min(prefix, len(cur))] + m.group(2)
+        words.append(cur.upper())
+    return words
+
+def best_word(board, words):
+    """the most valuable word the 16 tiles can spell (any tiles, any order; the Qu tile spells QU). Returns (word, cells)."""
+    tiles = list(board)
+    best = None
+    for w in words:
+        if len(w) < 3 or len(w) > 16: continue
+        need = w.replace("QU", "Q")
+        cells, used, ok = [], set(), True
+        for ch in need:
+            i = next((i for i, c in enumerate(tiles) if c == ch and i not in used), None)
+            if i is None: ok = False; break
+            used.add(i); cells.append(i)
+        if not ok: continue
+        val = sum(LETTER[c] for c in need)
+        if best is None or val > best[0]: best = (val, w, cells)
+    return best
+
+def tap_cells(cells):
+    """front-panel taps on the tiles' centres: game (gx, gy) -> screen (117 + gx*725/800, gy*544/600) -> panel units (x2)"""
+    ev, t = [], 0
+    for i in cells:
+        gx, gy = 301 + (i % 4) * 50 + 25, 309 + (i // 4) * 50 + 25
+        x, y = round((117 + gx * 725 / 800) * 2), round(gy * 544 / 600 * 2)
+        ev.append({"at_us": t, "front": [{"id": 1, "x": x, "y": y, "force": 128}]})
+        ev.append({"at_us": t + 120000, "front": []})
+        t += 450000
+    path = OUT + "/taps.json"
+    json.dump({"events": ev, "duration_us": t + 200000}, open(path, "w"))
+    return agent("input", "submit", path)
+
+def press(button):
+    path = OUT + "/press.json"
+    json.dump({"events": [{"at_us": 0, "buttons": [button]}, {"at_us": 150000, "buttons": []}]}, open(path, "w"))
+    return agent("input", "submit", path)
+
+def captures(prefix, n, gap):
+    got = []
+    for k in range(n):
+        f = "%s/%s_%02d.jpg" % (OUT, prefix, k + 1)
+        if agent("screen", "capture", "--output", f, check=False).get("status") == "ok": got.append(f)
+        time.sleep(gap)
+    return got
+
+def wait_for(pattern, after, timeout):
+    """wait until a log line matching pattern appears after byte offset `after` (the log is written every 5 s)"""
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        txt = log_text()
+        m = re.search(pattern, txt[after:], re.M)
+        if m: return m, txt
+        time.sleep(2)
+    return None, log_text()
+
+def main():
+    words = dictionary()
+    txt = log_text()
+    m = list(re.finditer(r"the 4x4 board ([A-Z]{16})", txt))
+    if not m: say("no board in the log: is the battle up?"); return 1
+    board = m[-1].group(1)
+    for turn in range(1, TURNS + 1):
+        mark = len(txt)
+        b = best_word(board, words)
+        if not b: say("turn %d: no word on %s" % (turn, board)); return 1
+        val, word, cells = b
+        say("turn %d: board %s -> %s (value %.2f) at cells %s" % (turn, board, word, val, cells))
+        tap_cells(cells)
+        time.sleep(1.5)
+        agent("screen", "capture", "--output", "%s/word_%d.jpg" % (OUT, turn), check=False)
+        press("SQUARE")
+        shots = captures("attack_%d" % turn, 8, 0.25)
+        say("turn %d: %d attack screenshots (%s .. %s)" % (turn, len(shots), shots[0] if shots else "-", shots[-1] if shots else "-"))
+        m, txt = wait_for(r"^.*attack over: .*$", mark, 40)
+        if not m: say("turn %d: no 'attack over' line within 40 s" % turn); return 1
+        say("turn %d: %s" % (turn, m.group(0).split("] ", 1)[-1][:220]))
+        if re.search(r"battle state: ATTACK -> DYING", txt[mark:]):
+            say("turn %d: the enemy died; capturing the stage change" % turn)
+            shots = captures("stage", 16, 0.6)
+            m2, txt = wait_for(r"battle state: RESTART_BATTLE -> IDLE", mark, 40)
+            say("stage change: %s; %d screenshots" % ("RESTART_BATTLE -> IDLE seen" if m2 else "no RESTART_BATTLE -> IDLE within 40 s", len(shots)))
+            for l in re.findall(r"^.*(?:refilled|MISSING native|FAIL).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
+            return 0
+        rb = re.findall(r"refilled: ([A-Z]{16})", txt[mark:])
+        if not rb: say("turn %d: no refilled board in the log" % turn); return 1
+        board = rb[-1]
+        t0 = time.time()                                          # the player's turn is back: the second SWAP -> IDLE after the submit (Lex's, then the enemy's)
+        while time.time() - t0 < 40 and len(re.findall(r"battle state: SWAP -> IDLE", txt[mark:])) < 2:
+            time.sleep(2); txt = log_text()
+        time.sleep(3)
+    say("no stage change after %d turns" % TURNS)
+    return 1
+
+if __name__ == "__main__":
+    rc = main()
+    for l in re.findall(r"^.*(?:MISSING native|FAIL).*$", log_text(), re.M): say("log: " + l.split("] ", 1)[-1][:200])
+    open(OUT + "/battle_run.txt", "w").write("\n".join(report) + "\n")
+    sys.exit(rc)

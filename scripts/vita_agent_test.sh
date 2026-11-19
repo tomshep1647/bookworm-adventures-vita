@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 VA=${VITA_AGENT:-$HOME/vita-agent-use/vita-agent}
 # the client's config: $VITA_AGENT_CONFIG_DIR, or by default ~/vita-agent-use/agent/vita-agent-use/ (config.json and pc/)
 [ -n "$VITA_AGENT_CONFIG_DIR" ] || [ -f "$(dirname "$VA")/agent/vita-agent-use/config.json" ] || { echo "no vita-agent config: run bootstrap or set VITA_AGENT_CONFIG_DIR"; exit 2; }
-OUT=build/device; mkdir -p "$OUT"
+OUT=build/device; mkdir -p "$OUT"; rm -f "$OUT"/attack_*.jpg "$OUT"/stage_*.jpg "$OUT"/word_*.jpg
 make vita
 # runs need the persistent server (crash dumps, log watches and runs live there); it prints already_running if one is up
 "$VA" serve > "$OUT/serve.log" 2>&1 &
@@ -27,5 +27,7 @@ done
 sleep 15                                                    # 10 s of battle stats, one timer flush (5 s)
 "$VA" screen capture --output "$OUT/battle.jpg" > /dev/null
 "$VA" fs download ux0:data/bookworm/log.txt "$OUT/log.txt" --live > /dev/null
-echo "device run: $OUT/menu.jpg, $OUT/battle.jpg, $OUT/log.txt"
+# 3. play: spell the best word on the board, attack, screenshots of the attack; until the enemy dies, then screenshots of the stage change
+python3 scripts/vita_agent/battle_run.py || echo "battle run did not finish: see $OUT/battle_run.txt"
+echo "device run: $OUT/menu.jpg, $OUT/battle.jpg, $OUT/attack_*.jpg, $OUT/stage_*.jpg, $OUT/battle_run.txt, $OUT/log.txt"
 grep -E "MISSING native|FAIL|battle ticks:" "$OUT/log.txt" | tail -5

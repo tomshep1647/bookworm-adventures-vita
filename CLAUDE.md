@@ -7,8 +7,9 @@ Evidence: docs/engine_api.md. The original source code is gone. The first milest
 playable battle encounter** on a real Vita, not the whole game. Everything built for that encounter is reused for the rest.
 
 The owner's setup: PC with WSL2, a hacked Vita (HENkaku/taiHEN) with the game data on an SD2Vita card (`ux0:`), and
-`ur0:data/libshacccg.suprx` installed so vitaGL apps work. Claude Code cannot touch the Vita: the owner copies builds over
-and reports results and logs back.
+`ur0:data/libshacccg.suprx` installed so vitaGL apps work. The Vita runs firmware 3.65 and is driven from the PC over Wi-Fi with
+**vita-agent-use** (installed and paired, setup and commands in `docs/vita_agent.md`): Claude Code installs and launches builds, presses
+buttons, taps the screen, takes screenshots and reads the log itself. The owner's hands are needed only for what the agent cannot do (below).
 
 ## Rules (read first)
 - **Assets are not ours.** `input/`, `build/` and `reference/` are git-ignored. Never commit, upload or bundle anything
@@ -16,8 +17,16 @@ and reports results and logs back.
   frames). Docs may cite names and counts as evidence, never bulk text. Only our own code goes in git. This is for the
   owner's personal use on their own device.
 - **No disassembly of the exe** unless the owner asks. Evidence from it so far comes from string dumps only.
-- **Say what is verified.** Distinguish "ran on PC", "ran in the test suite" and "ran on the Vita". Never claim device behaviour
-  you have not seen the owner confirm.
+- **Say what is verified.** Distinguish "ran on PC", "ran in the test suite", "ran on the Vita (driven by the agent)" (what Claude Code saw
+  through vita-agent-use: screenshots, the log) and "ran on the Vita" as the owner reports it. Never claim more than was seen: a screenshot
+  shows a frame, not how it moves or sounds.
+- **The device loop, after each change:** build, install and run it on the Vita with `scripts/vita_agent_test.sh` (it builds the VPK,
+  installs and launches it, enters the battle, then `scripts/vita_agent/battle_run.py` spells words, attacks until the enemy dies and
+  screenshots the attack sequence and the stage change into `build/device/`). Look at the screenshots, read the log, and report what you saw
+  labelled "ran on the Vita (driven by the agent)".
+- **Send the owner only what needs their hands:** OK prompts on the Vita, reboots, recovery, anything on the original PC game (native
+  screenshots and clips), sound, and judgement calls. Never change the Vita's `tai/config.txt`, plugins or system files, and never reboot it,
+  without the owner's explicit OK for that change; backups of the config are in `~/vita-backup/`. PS + SELECT on the Vita stops the agent.
 - **Evidence over guessing.** When the original behaviour of a script function or engine call is unclear, read the bytecode
   (`tools/dis.py`) and the call sites before inventing semantics. Mark anything inferred with a `TODO(verify)` comment.
 - **Small steps, always green.** Run `make test` before saying something works. Commit after each working step.
@@ -68,7 +77,8 @@ docs/mainmenu.md  main menu rebuild plan and its evidence
 docs/gc.md        GC trigger policy and measurements
 docs/fastpath.md  valid-word fast path: guards, equivalence test, measurements
 docs/ticks.md     100 Hz updates over 60 Hz frames (whole 1/300 s units, frames snapped)
-scripts/          run_vmtest.sh
+docs/vita_agent.md driving the Vita from the PC (vita-agent-use): setup, commands, the device loop
+scripts/          run_vmtest.sh; vita_agent_test.sh + vita_agent/ (the device loop through vita-agent-use)
 ```
 Commands: `make extract` (needs `input/main.pak`), `make` (build), `make test`, `make test-gc` (GC stress + sanitizers),
 `make vita` (VPK, VitaSDK in `~/vitasdk`), `make vita-preview` (render the Vita test screen on PC).
