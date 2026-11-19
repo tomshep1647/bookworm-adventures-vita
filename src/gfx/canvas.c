@@ -65,12 +65,18 @@ void canvas_blit_scaled(Canvas *c, const Image *img, int sx, int sy, int sw, int
     int x0 = dx < c->cx0 ? c->cx0 : dx, y0 = dy < c->cy0 ? c->cy0 : dy;
     int x1 = dx + dw > c->cx1 ? c->cx1 : dx + dw, y1 = dy + dh > c->cy1 ? c->cy1 : dy + dh;
     unsigned tr = tint ? tint->r : 255, tg = tint ? tint->g : 255, tb = tint ? tint->b : 255, ta = tint ? tint->a : 255;
+    if (x0 >= x1) return;
+    /* u = sx + (i - dx) * sw / dw, stepped (the Vita has no hardware divide: one division per pixel made this ~30x slower there than on PC).
+     * Exact: the same integer quotient as the division, since i - dx >= 0. */
+    const int uq = sw / dw, ur = sw % dw;
+    const int k0 = x0 - dx, u0 = sx + (int)((long)k0 * sw / dw), r0 = (int)((long)k0 * sw % dw);
     for (int j = y0; j < y1; j++) {
         int v = sy + (int)((long)(j - dy) * sh / dh);
         const unsigned char *srow = img->rgba + (size_t)v * img->w * 4;
         unsigned char *drow = c->px + (size_t)j * c->w * 4;
-        for (int i = x0; i < x1; i++) {
-            int u = sx + (int)((long)(i - dx) * sw / dw);
+        int u = u0, rem = r0;
+        for (int i = x0; i < x1; i++, u += uq, rem += ur) {
+            if (rem >= dw) { rem -= dw; u++; }
             const unsigned char *s = srow + (size_t)u * 4;
             unsigned a = s[3];
             if (tint) a = a * ta / 255;
@@ -104,17 +110,23 @@ void canvas_blit_quad(Canvas *c, const Image *img, const GfxQuad *q) {
     if (x1 > c->cx1) x1 = c->cx1;
     if (y1 > c->cy1) y1 = c->cy1;
     int mode = q->blend == GFX_BLEND_ADD ? CANVAS_ADDITIVE : CANVAS_NORMAL;
+    /* the inverse rotation is affine in px: stepped per pixel, and the scale is a precomputed factor (no division per pixel: the Vita has no hardware
+     * divide and VDIV is slow; this loop drew the arena cache in ~340 ms there). Rounding may differ from the per-pixel form in the last float bit. */
+    const float kx = (float)q->sw / q->dw, ky = (float)q->sh / q->dh;
+    const int full = q->r == 255 && q->g == 255 && q->b == 255;
     for (int py = y0; py < y1; py++) {
-        for (int px = x0; px < x1; px++) {
-            float rx = (float)px + 0.5f - pvx, ry = (float)py + 0.5f - pvy;
-            float ux = pvx + rx * ca + ry * sa - q->dx, uy = pvy - rx * sa + ry * ca - q->dy;     /* inverse rotation */
+        float rx = (float)x0 + 0.5f - pvx, ry = (float)py + 0.5f - pvy;
+        float ux = pvx + rx * ca + ry * sa - q->dx, uy = pvy - rx * sa + ry * ca - q->dy;     /* inverse rotation at the row's first pixel */
+        unsigned char *d = c->px + ((size_t)py * (size_t)c->w + (size_t)x0) * 4;
+        for (int px = x0; px < x1; px++, ux += ca, uy -= sa, d += 4) {
             if (ux < 0 || uy < 0 || ux >= q->dw || uy >= q->dh) continue;
-            int u = q->sx + (int)(ux * (float)q->sw / q->dw), v = q->sy + (int)(uy * (float)q->sh / q->dh);
+            int u = q->sx + (int)(ux * kx), v = q->sy + (int)(uy * ky);
             if (u < 0 || v < 0 || u >= img->w || v >= img->h) continue;
             const unsigned char *s = img->rgba + ((size_t)v * (size_t)img->w + (size_t)u) * 4;
-            unsigned a = s[3] * q->a / 255;
+            unsigned a = q->a == 255 ? s[3] : s[3] * q->a / 255;
             if (!a) continue;
-            blend(c->px + ((size_t)py * (size_t)c->w + (size_t)px) * 4, s[0] * q->r / 255, s[1] * q->g / 255, s[2] * q->b / 255, a, mode);
+            if (full) blend(d, s[0], s[1], s[2], a, mode);
+            else blend(d, s[0] * q->r / 255, s[1] * q->g / 255, s[2] * q->b / 255, a, mode);
         }
     }
 }

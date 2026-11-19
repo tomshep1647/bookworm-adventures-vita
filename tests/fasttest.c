@@ -216,9 +216,50 @@ int main(int argc, char **argv) {
     printf("fasttest: %lu object pairs, Particle:Update %lu fast / %lu Lua (guard), AnimationClass:Update %lu fast / %lu Lua (guard)\n", pairs, st.part_fast, st.part_slow, st.anim_fast, st.anim_slow);
     if (st.part_fast < 1000 || st.anim_fast < 1000) { printf("FAIL the fast path ran too rarely\n"); fails++; }
     if (st.part_slow == 0 || st.anim_slow == 0) { printf("FAIL no guard failure was exercised\n"); fails++; }
-    if (st.part_offscreen_c < 1000 || st.part_offscreen_done < 50 || st.part_why[PW_OFFSCREEN] == 0) { printf("FAIL prevent_offscreen was not exercised both ways\n"); fails++; }
+    if (st.part_offscreen_c < (unsigned long)rounds || st.part_offscreen_done < (unsigned long)rounds / 100 || (rounds >= 2000 && st.part_why[PW_OFFSCREEN] == 0)) {   /* scaled: test-gc runs 400 rounds */ printf("FAIL prevent_offscreen was not exercised both ways\n"); fails++; }
     printf("fasttest: Particle:Update(true) (prevent_offscreen) in C: %lu calls, %lu ended off screen; Lua fallbacks by reason: offscreen %lu, fields %lu, anim %lu, color %lu, math %lu, other %lu\n",
            st.part_offscreen_c, st.part_offscreen_done, st.part_why[PW_OFFSCREEN], st.part_why[PW_FIELDS], st.part_why[PW_ANIM], st.part_why[PW_COLOR], st.part_why[PW_MATH], st.part_why[PW_OTHER]);
+
+    {   /* common.FirstAvailableIndex: the original and the C version on random tables (0-based runs with holes, removed entries, string, negative and
+         * fractional keys), then with the global next replaced (the C version must defer to the original) */
+        static const char *sp[] = {"", "scripts/", "scripts/common/", NULL};      /* common.lua dofile()s common/common.lua */
+        vm_script_root = argv[1];
+        for (int i = 0; sp[i] || (vm_searchpath[i] = NULL, 0); i++) vm_searchpath[i] = sp[i];
+        if (load(argv[1], "common.luc") != 0) { printf("FAIL common.luc did not load\n"); fails++; }
+        else {
+            char fm[200]; int fi = fast_install_fai(L, fm, sizeof fm);
+            printf("%s\n", fm);
+            if (fi != 1) { printf("FAIL FirstAvailableIndex not installed\n"); fails++; }
+            else {
+                Value cm = gl("common"), ffast = table_gets(cm.v.h, "FirstAvailableIndex"), florig = fast_orig_fai();
+                int bad = 0, n = 0;
+                for (int r = 0; r < 3000 && bad < 3; r++, n++) {
+                    Table *t = vm_newtable(); Value tv = vtab(t); table_sets(L, L->registry, "fasttest_fai", tv);
+                    int len = pick(40);
+                    for (int i = 0; i < len; i++) table_set(L, t, vnum(i), vnum(i));
+                    for (int h = pick(4); h > 0; h--) table_set(L, t, vnum(pick(len + 1)), NILV);
+                    if (pick(4) == 0) table_sets(L, t, "x", vbool(1));
+                    if (pick(5) == 0) table_set(L, t, vnum(-1 - pick(3)), vnum(1));
+                    if (pick(6) == 0) table_set(L, t, vnum(pick(10) + 0.5), vnum(1));
+                    if (pick(6) == 0) table_set(L, t, vnum(100 + pick(50)), vnum(1));
+                    Out x = pcall(florig, &tv, 1), y = pcall(ffast, &tv, 1);
+                    if (x.nres != y.nres || x.nres < 1 || x.res[0].t != T_NUM || y.res[0].t != T_NUM || x.res[0].v.n != y.res[0].v.n) {
+                        bad++; printf("FAIL FirstAvailableIndex round %d: Lua %g vs C %g\n", r, x.nres > 0 && x.res[0].t == T_NUM ? x.res[0].v.n : -99, y.nres > 0 && y.res[0].t == T_NUM ? y.res[0].v.n : -99);
+                    }
+                }
+                Value oldnext = gl("next");
+                table_sets(L, L->globals, "next", vcf(nextrand));   /* a replaced next: both paths must behave the same (here: the same error or result) */
+                Value tv = vtab(vm_newtable()); table_sets(L, L->registry, "fasttest_fai", tv);
+                Out x = pcall(florig, &tv, 1), y = pcall(ffast, &tv, 1);
+                if (x.nres != y.nres || (x.nres < 0 && strcmp(x.err, y.err) != 0)) { bad++; printf("FAIL FirstAvailableIndex with next replaced: %d/%d\n", x.nres, y.nres); }
+                table_sets(L, L->globals, "next", oldnext);
+                Value nt = NILV; Out e1 = pcall(florig, &nt, 1), e2 = pcall(ffast, &nt, 1);
+                if (e1.nres != e2.nres || strcmp(e1.err, e2.err) != 0) { bad++; printf("FAIL FirstAvailableIndex(nil): '%s' vs '%s'\n", e1.err, e2.err); }
+                printf("fasttest: FirstAvailableIndex: %d random tables, Lua and C agree%s\n", n, bad ? " NOT" : "");
+                fails += bad;
+            }
+        }
+    }
 
     {   /* timing: a moving, fading sparkle (the valid-word case) for 200,000 updates on each path */
         Value p = newobj("Particle"); table_sets(L, L->registry, "fasttest_t", p);

@@ -31,3 +31,10 @@ AnimationClass calls in the test). Mutation check by hand: changing any comparis
 - The 11-tile word now costs 1.7x the idle board in instructions instead of 8.7x. The remaining PC time is mostly natives called from `Tile:Update`, these included.
 - **Vita: not measured.** Expected: the 6-13 ms per tick projected in docs/leaks.md shrinks by roughly the instruction ratio. TODO(verify): the `battle ticks:` log line
   (cost per tick while a long valid word is up) now ends with `fast path: particles N C / M Lua, anims ...`; M should stay 0.
+
+## T3 additions (2026-11-19)
+- `Particle:Update(true)` (prevent_offscreen, lines 99-106) runs in C when `mAnim.mImage`'s GetCelWidth/GetCelHeight are the engine's natives
+  (`fast_set_cel_natives`); everything those lines read is checked before any write. These were all 7640 Lua fallbacks after a kill (gravestone,
+  altar and explosion particles). Fallback reasons are counted (`FastStats.part_why`, `build/battle` command `fast`).
+- `common.FirstAvailableIndex` (common.lua:270) in C (`fast_install_fai`): the same walk with `table_next`, guarded by the global `next` being the VM's.
+  tests/fasttest.c compares both on 3000 random tables plus a replaced `next` and a nil argument.

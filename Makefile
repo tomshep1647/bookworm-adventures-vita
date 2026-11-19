@@ -162,8 +162,8 @@ test-gc: | $(B)
 	$(CC) $(GCIFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) tests/soak.c -o $(B)/soak-gci -lm
 	$(B)/vmtest-gci $(B)/extracted $(B)/filelist.txt | grep -E '^files='
 	$(B)/vmcall-gci $(B)/extracted | tail -1
-	$(CC) $(GCFLAGS) -std=gnu99 -Isrc/vm -Isrc/engine $(VMSRC) src/engine/fastpath.c tests/fasttest.c -o $(B)/fasttest-gc -lm && $(B)/fasttest-gc $(B)/extracted 400 | tail -1
-	$(CC) $(GCIFLAGS) -std=gnu99 -Isrc/vm -Isrc/engine $(VMSRC) src/engine/fastpath.c tests/fasttest.c -o $(B)/fasttest-gci -lm && $(B)/fasttest-gci $(B)/extracted 1000 | tail -1
+	$(CC) $(GCFLAGS) -std=gnu99 -Isrc/vm -Isrc/engine $(VMSRC) src/engine/fastpath.c tests/fasttest.c -o $(B)/fasttest-gc -lm && $(B)/fasttest-gc $(B)/extracted 400 > $(B)/fasttest-gc.out 2>&1; r=$$?; tail -1 $(B)/fasttest-gc.out; exit $$r
+	$(CC) $(GCIFLAGS) -std=gnu99 -Isrc/vm -Isrc/engine $(VMSRC) src/engine/fastpath.c tests/fasttest.c -o $(B)/fasttest-gci -lm && $(B)/fasttest-gci $(B)/extracted 1000 > $(B)/fasttest-gci.out 2>&1; r=$$?; tail -1 $(B)/fasttest-gci.out; exit $$r
 	$(if $(wildcard input/main.pak),$(B)/soak-gci --frames 5000 --soft --quiet > $(B)/soak-gci.out 2>&1 || { grep -E 'ERROR|FAIL|#[0-5] ' $(B)/soak-gci.out | head -20; exit 1; }; grep -E '^(gc|soak:)' $(B)/soak-gci.out | cut -c1-260)
 
 clean:

@@ -239,3 +239,36 @@ int fast_install(VM *L, char *msg, size_t msgsz) {
     snprintf(msg, msgsz, "fast path: Particle.Update and AnimationClass.Update run in C (originals kept for guard failures)");
     return 2;
 }
+
+/* ---- common.FirstAvailableIndex(t) (common.lua:270-282) ----
+ *   local lIndex = -1; for key, val in t do if key == lIndex + 1 then lIndex = lIndex + 1 else return lIndex + 1 end end; return lIndex + 1
+ * The first gap in the keys 0, 1, 2, ... as `next` visits them. Called by common.Append for every new particle and animation, so creating the
+ * gravestone's ~160 particles walked the list ~160 times in bytecode (T3: ~17 ms of the stage change on the Vita). Here the walk is table_next, which is
+ * what the global `next` (the iterator TFORPREP installs for a table) does; the guard checks `next` is still the VM's own. Anything else: the original. */
+static Value g_fai, g_next;
+static int fai_native(VM *L, Value *a, int n) {
+    if (!fast_enabled || n < 1 || a[0].t != T_TABLE || !same_cf(table_gets(L->globals, "next"), g_next)) return call_on_stack(L, g_fai, a, n, 1);
+    double idx = -1;
+    Value k = NILV, ok, ov;
+    while (table_next(a[0].v.h, k, &ok, &ov) > 0) {
+        k = ok;
+        if (ok.t == T_NUM && ok.v.n == idx + 1) idx = idx + 1;
+        else return vm_ret(L, vnum(idx + 1));
+    }
+    return vm_ret(L, vnum(idx + 1));
+}
+#define FAI_HASH 0xa521c35du
+int fast_install_fai(VM *L, char *msg, size_t msgsz) {
+    Value C = table_gets(L->globals, "common"), nx = table_gets(L->globals, "next");
+    if (g_fai.t != T_NIL) { snprintf(msg, msgsz, "fast path: FirstAvailableIndex already installed"); return 1; }
+    if (C.t != T_TABLE || nx.t != T_CFUNC) { snprintf(msg, msgsz, "fast path: FirstAvailableIndex not installed (common or next missing)"); return 0; }
+    Value f = table_gets(C.v.h, "FirstAvailableIndex");
+    uint32_t h = 0;
+    if (!is_orig(f, 270, 1, 16, FAI_HASH, &h)) { snprintf(msg, msgsz, "fast path: FirstAvailableIndex not installed (bytecode differs, hash %08lx)", (unsigned long)h); return 0; }
+    table_sets(L, L->registry, "eng_fast_fai", f);
+    g_fai = f; g_next = nx;
+    table_sets(L, C.v.h, "FirstAvailableIndex", vcf(fai_native));
+    snprintf(msg, msgsz, "fast path: common.FirstAvailableIndex runs in C");
+    return 1;
+}
+Value fast_orig_fai(void) { return g_fai; }

@@ -20,4 +20,7 @@ void fast_set_cel_natives(CFn w, CFn h);
 /* the original Lua functions (NILV if not installed): the equivalence test calls them side by side with the natives */
 Value fast_orig_particle(void);
 Value fast_orig_anim(void);
+/* common.FirstAvailableIndex in C (common.lua:270), same bytecode check; the original runs when the global `next` was replaced or t is not a table. 1 if installed. */
+int fast_install_fai(VM *L, char *msg, size_t msgsz);
+Value fast_orig_fai(void);
 #endif

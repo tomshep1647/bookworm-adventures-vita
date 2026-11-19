@@ -832,7 +832,8 @@ static int a_true(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return 
 
 int eng_battle_start(void) {
     Value args[4], out;
-    {   char m[256]; fast_install(L, m, sizeof m); eng_log("%s", m); fast_set_cel_natives(i_GetCelWidth, i_GetCelHeight); }
+    {   char m[256]; fast_install(L, m, sizeof m); eng_log("%s", m); fast_set_cel_natives(i_GetCelWidth, i_GetCelHeight);
+        fast_install_fai(L, m, sizeof m); eng_log("%s", m); }
     vm_slow_native_cb = slow_native; vm_slow_native_s = 0.020;   /* T3 diagnostics */   /* Particle/AnimationClass:Update in C (src/engine/fastpath.c) */
     /* a new profile: the keys the battle reads without a default. The C++ created them with the profile; the values are the minimum a level-1 start needs
      * (docs/battle_questions.md, "new profile defaults"). Each one is logged. */
