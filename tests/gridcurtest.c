@@ -72,6 +72,40 @@ int main(void) {
     board(".... .... .... ..#.");
     eq(near(5, GC_RIGHT), 14, "a tile comes back to an empty board: the cursor reappears on it");
 
+    /* T2: focus on Scramble, Attack and Menu below the grid */
+    {
+        int col = -1;
+        board("#### #### #### ####");
+        eq(gridcur_focus_move(occ, 4, 4, 13, GC_DOWN, &col), GC_FOCUS_ATTACK, "focus: down from the bottom row goes to Attack");
+        eq(col, 1, "focus: and remembers the column it left from");
+        eq(gridcur_focus_move(occ, 4, 4, 9, GC_DOWN, &col), 13, "focus: down from a middle row stays in the grid");
+        eq(gridcur_focus_move(occ, 4, 4, 12, GC_LEFT, &col), 12, "focus: left at the grid's edge stays in the grid (no jump to Scramble)");
+        eq(gridcur_focus_move(occ, 4, 4, GC_FOCUS_ATTACK, GC_LEFT, &col), GC_FOCUS_SCRAMBLE, "focus: left from Attack: Scramble");
+        eq(gridcur_focus_move(occ, 4, 4, GC_FOCUS_SCRAMBLE, GC_LEFT, &col), GC_FOCUS_SCRAMBLE, "focus: left from Scramble stays (no wrap)");
+        eq(gridcur_focus_move(occ, 4, 4, GC_FOCUS_SCRAMBLE, GC_RIGHT, &col), GC_FOCUS_ATTACK, "focus: right from Scramble: Attack");
+        eq(gridcur_focus_move(occ, 4, 4, GC_FOCUS_ATTACK, GC_RIGHT, &col), GC_FOCUS_MENU, "focus: right from Attack: Menu");
+        eq(gridcur_focus_move(occ, 4, 4, GC_FOCUS_MENU, GC_RIGHT, &col), GC_FOCUS_MENU, "focus: right from Menu stays (no wrap)");
+        eq(gridcur_focus_move(occ, 4, 4, GC_FOCUS_MENU, GC_LEFT, &col), GC_FOCUS_ATTACK, "focus: left from Menu: Attack");
+        eq(gridcur_focus_move(occ, 4, 4, GC_FOCUS_ATTACK, GC_DOWN, &col), GC_FOCUS_ATTACK, "focus: down on a button stays");
+        eq(gridcur_focus_move(occ, 4, 4, GC_FOCUS_ATTACK, GC_UP, &col), 13, "focus: up from Attack: back to the bottom tile of the column it left");
+        eq(gridcur_focus_move(occ, 4, 4, GC_FOCUS_SCRAMBLE, GC_UP, &col), 12, "focus: up from Scramble: the bottom-left tile");
+        eq(gridcur_focus_move(occ, 4, 4, GC_FOCUS_MENU, GC_UP, &col), 15, "focus: up from Menu: the bottom-right tile");
+        board("#### #.## #### ##.#");
+        col = 2;
+        eq(gridcur_focus_move(occ, 4, 4, 13, GC_DOWN, &col), GC_FOCUS_ATTACK, "focus: down from the bottom row with a gap beside: Attack");
+        eq(gridcur_focus_move(occ, 4, 4, 9, GC_DOWN, &col), 13, "focus: down over a tile below stays in the grid");
+        col = 2;
+        eq(gridcur_focus_move(occ, 4, 4, GC_FOCUS_ATTACK, GC_UP, &col), 13, "focus: up from Attack when the column's bottom cell is empty: nearest tile, left one on a tie");
+        board("#### #.## #.## #.##");
+        eq(gridcur_focus_move(occ, 4, 4, 1, GC_DOWN, &col), 4, "focus: down with the column empty below but tiles in the rows below: the grid rule first (nearest in the next row)");
+        board("#... .... .... ....");
+        col = 3;
+        eq(gridcur_focus_move(occ, 4, 4, GC_FOCUS_ATTACK, GC_UP, &col), 0, "focus: up from Attack: the only tile on the board, however far");
+        eq(gridcur_focus_move(occ, 4, 4, 0, GC_DOWN, &col), GC_FOCUS_ATTACK, "focus: down from a lone tile in the top row: Attack");
+        board(".... .... .... ....");
+        eq(gridcur_focus_move(occ, 4, 4, GC_FOCUS_MENU, GC_UP, &col), GC_FOCUS_MENU, "focus: up with no tiles on the board stays on the button");
+    }
+
     printf("gridcurtest: %d passed, %d failed\n", pass, fail);
     return fail;
 }

@@ -42,3 +42,25 @@ int gridcur_nearest(const unsigned char *occ, int w, int h, int from, int lastdi
     }
     return best;
 }
+
+int gridcur_focus_move(const unsigned char *occ, int w, int h, int focus, int dir, int *grid_col) {
+    if (focus >= 0) {
+        int m = gridcur_move(occ, w, h, focus, dir);
+        if (dir == GC_DOWN && m == focus) { if (grid_col) *grid_col = focus % w; return GC_FOCUS_ATTACK; }
+        return m;
+    }
+    if (focus != GC_FOCUS_SCRAMBLE && focus != GC_FOCUS_ATTACK && focus != GC_FOCUS_MENU) return focus;
+    if (dir == GC_LEFT) return focus == GC_FOCUS_MENU ? GC_FOCUS_ATTACK : GC_FOCUS_SCRAMBLE;
+    if (dir == GC_RIGHT) return focus == GC_FOCUS_SCRAMBLE ? GC_FOCUS_ATTACK : GC_FOCUS_MENU;
+    if (dir != GC_UP) return focus;
+    int col = focus == GC_FOCUS_SCRAMBLE ? 0 : focus == GC_FOCUS_MENU ? w - 1 : grid_col ? *grid_col : w / 2;
+    if (col < 0) col = 0;
+    if (col >= w) col = w - 1;
+    int best = -1, bd = 0;
+    for (int i = 0; i < w * h; i++) {
+        if (!occ[i]) continue;
+        int ex = i % w - col, ey = i / w - h, d = ex * ex + ey * ey;
+        if (best < 0 || d < bd) { best = i; bd = d; }
+    }
+    return best < 0 ? focus : best;
+}

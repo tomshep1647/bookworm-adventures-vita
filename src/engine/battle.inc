@@ -353,6 +353,10 @@ static void set_hover(int i) {
 /* the D-pad cursor (rules: src/engine/gridcur.c). It rests only on tiles still on the board. g_cur_dir: the last direction pressed; g_cur_hidden: the board
  * ran out of tiles under an active cursor (it comes back when tiles return); g_cur_pad: the last input was the pad, so the hover glow follows the cursor. */
 static int g_cur_dir, g_cur_hidden, g_cur_last, g_cur_pad;
+/* T2: the pad focus can also rest on a button below the grid (gridcur_focus_move): g_focus = 0 on the grid (g_cursor), or GC_FOCUS_SCRAMBLE/ATTACK/MENU.
+ * g_focus_col: the column the focus left the grid from (Up from Attack returns there). g_cursor keeps its tile while a button has the focus. */
+static int g_focus, g_focus_col;
+const char *eng_battle_focus_name(void) { return g_focus == GC_FOCUS_ATTACK ? "attack" : g_focus == GC_FOCUS_SCRAMBLE ? "scramble" : g_focus == GC_FOCUS_MENU ? "menu" : "grid"; }
 static void board_occ(unsigned char *occ) { for (int i = 0; i < GRID_N * GRID_N; i++) occ[i] = on_board(i); }
 /* after the word changed: the cursor's own tile left the board -> the nearest tile; no tiles -> hidden; tiles back -> shown again. A returning tile leaves it alone. */
 static void cursor_fix(void) {
@@ -368,7 +372,7 @@ static void cursor_fix(void) {
     }
     if (c == g_cursor) return;
     g_cursor = c;
-    if (g_cur_pad) set_hover(c);
+    if (g_cur_pad && !g_focus) set_hover(c);
 }
 static void select_tile(int i) {
     if (!on_board(i) || g_submitted || g_nword >= GRID_N * GRID_N) return;
@@ -503,9 +507,11 @@ static void refill(void) {
     if (nf) call_global_m("gBattleEngine", "CreateBonusTiles", fresh, nf, NULL);
     eng_log("refill: %d tile(s) fell into gaps, %d new tile(s) (placeholder letters) fell in from the top; CreateBonusTiles(%d tiles)", fell, nf, nf);
 }
-/* the end of Lex's attack (the BattleEngine leaves BE_ATTACK after a submit): the word's tiles leave the row, their cells stay empty until the refill (M6).
- * Lex's attack plays with the word still in the row (the owner: "the word shows in the middle as the attack plays"); when exactly the original took the tiles
- * away is question 4 in docs/battle_questions.md. TODO(verify) */
+/* The word leaves the display on Attack (TASKS.md T1): from the frame after the submit, board_draw_tiles no longer draws the word row. No script draws or keeps
+ * the submitted tiles: BattleEngine:SubmitTiles only copies them into mSubmittedTileTables (for GetWordValue, gem alchemy, LETTER_BONUSES and the profile's
+ * EnemyTopWords, which saves letters and attributes); drawing the row was the C++ Board's job and no exe string or script tells how long it kept them.
+ * The tile objects stay alive (the scripts hold them in mSubmittedTileTables) until the end of Lex's attack (the BattleEngine leaves BE_ATTACK): then they are
+ * deleted and the board refills (M6). Whether the original flew or faded them out is question 4 in docs/battle_questions.md. TODO(verify) */
 static void refill_after_attack(int from, int to) {
     if (!g_submitted || from != 4 || to == 4) return;
     int n = g_nword, cells[GRID_N * GRID_N];
@@ -580,6 +586,18 @@ void eng_battle_mouse(int x, int y, int button, int down) {
     if (i >= 0) { select_tile(i); return; }
     if (x >= ATK_X && x < ATK_X + 244 && y >= ATK_Y && y < ATK_Y + 60) { g_attack_down = 1; do_attack(); }
 }
+static void scramble_pressed(const char *how) {
+    if (!g_scramble_visible || g_scramble_disabled) { eng_log("scramble (%s): the button is disabled (grey), nothing happens", how); return; }
+    eng_log("scramble (%s): comes with a later milestone (it costs a turn)", how);
+}
+/* X on a focused button (T2). Attack does what a click does (nothing while it is grey); Scramble as L; the battle menu is not built yet. */
+static void focus_activate(void) {
+    if (g_focus == GC_FOCUS_ATTACK) {
+        if (!attack_lit()) { eng_log("focus: X on Attack while it is grey (%s): nothing happens", g_submitted ? "the word is out" : g_valid ? "attack disabled" : "no valid word"); return; }
+        do_attack();
+    } else if (g_focus == GC_FOCUS_SCRAMBLE) scramble_pressed("X");
+    else if (g_focus == GC_FOCUS_MENU) eng_log("menu (X): the battle menu is not built yet");
+}
 void eng_battle_key(int key) {
     if (global_v("gBattleEngine").t != T_TABLE) return;
     int n = GRID_N * GRID_N;
@@ -587,23 +605,36 @@ void eng_battle_key(int key) {
     case GFX_KEY_ENTER: case GFX_KEY_4: case GFX_KEY_SQUARE: do_attack(); break;                 /* readme: Enter or 4; Vita: square */
     case GFX_KEY_BACKSPACE: case GFX_KEY_CIRCLE: if (g_nword && !g_submitted) deselect_from(g_nword - 1); break;  /* the last tile */
     case GFX_KEY_TRIANGLE: if (g_nword && !g_submitted) deselect_from(0); break;
-    case GFX_KEY_L: eng_log("scramble (L): comes with a later milestone (it costs a turn)"); break;
+    case GFX_KEY_L: scramble_pressed("L"); break;
     case GFX_KEY_LEFT: case GFX_KEY_RIGHT: case GFX_KEY_UP: case GFX_KEY_DOWN: {   /* D-pad cursor over the grid's tiles; the hover glow and our frame (cursor_draw) show it */
         unsigned char occ[GRID_N * GRID_N];
         board_occ(occ);
         int dir = key == GFX_KEY_LEFT ? GC_LEFT : key == GFX_KEY_RIGHT ? GC_RIGHT : key == GFX_KEY_UP ? GC_UP : GC_DOWN;
         g_cur_pad = 1;
+        if (g_focus) {                                        /* on a button: along the buttons, or Up back into the grid (gridcur_focus_move) */
+            int f = gridcur_focus_move(occ, GRID_N, GRID_N, g_focus, dir, &g_focus_col);
+            if (f >= 0) { g_focus = 0; g_cur_hidden = 0; g_cur_dir = dir; g_cursor = f; set_hover(f); }
+            else g_focus = f;
+            break;
+        }
         if (g_cursor < 0) {                                   /* the first press shows the cursor (top-left tile first) */
             int c = gridcur_nearest(occ, GRID_N, GRID_N, g_cur_hidden ? g_cur_last : 0, GC_NONE);
-            if (c < 0) { if (!g_cur_hidden) { g_cur_hidden = 1; g_cur_last = 0; } break; }   /* no tiles: it appears when one returns */
+            if (c < 0) {                                      /* no tiles: it appears when one returns; Down still reaches the buttons */
+                if (!g_cur_hidden) { g_cur_hidden = 1; g_cur_last = 0; }
+                if (dir == GC_DOWN) { g_focus = GC_FOCUS_ATTACK; g_focus_col = g_cur_last % GRID_N; }
+                break;
+            }
             g_cur_hidden = 0; g_cursor = c;
         } else {
+            int f = gridcur_focus_move(occ, GRID_N, GRID_N, g_cursor, dir, &g_focus_col);
+            if (f < 0) { g_focus = f; set_hover(-1); break; }   /* Down from the bottom row: Attack */
             g_cur_dir = dir;
-            g_cursor = gridcur_move(occ, GRID_N, GRID_N, g_cursor, dir);
+            g_cursor = f;
         }
         set_hover(g_cursor);
         break; }
     case GFX_KEY_CROSS: case GFX_KEY_SPACE:
+        if (g_focus) { g_cur_pad = 1; focus_activate(); break; }
         if (g_cursor >= 0 && on_board(g_cursor) && !g_submitted) { g_cur_pad = 1; select_tile(g_cursor); (void)n; }
         break;
     default: break;
@@ -635,7 +666,7 @@ static int board_setup(const char *letters) {
         double x, y; cell_xy(i, &x, &y);
         if (new_tile(i, letters[i], x, y) < 0) return -1;
     }
-    g_nword = 0; g_valid = 0; g_submitted = 0; g_hover = -1; g_cursor = -1; g_cur_dir = GC_NONE; g_cur_hidden = 0; g_cur_last = 0; g_cur_pad = 0;
+    g_nword = 0; g_valid = 0; g_submitted = 0; g_hover = -1; g_cursor = -1; g_cur_dir = GC_NONE; g_cur_hidden = 0; g_cur_last = 0; g_cur_pad = 0; g_focus = 0; g_focus_col = 0;
     return 0;
 }
 /* Button positions: findpos on reference/native/battle.png, FINDPOS_SHOT=1 (docs/battle_plan.md). Cels: 0 normal, 1 hover, 2 pressed, 3 disabled
@@ -651,12 +682,14 @@ static void draw_cel(Painter *pt, const char *id, int cel, int x, int y) {
     pt->blit(pt, id, im, (cel % cols) * cw, (cel / cols) * ch, cw, ch, x, y, NULL);
 }
 static void board_draw_buttons(Painter *pt) {
-    int lit = attack_lit(), over = g_mx >= ATK_X && g_mx < ATK_X + 244 && g_my >= ATK_Y && g_my < ATK_Y + 60;
+    int lit = attack_lit(), over = (g_mx >= ATK_X && g_mx < ATK_X + 244 && g_my >= ATK_Y && g_my < ATK_Y + 60) || g_focus == GC_FOCUS_ATTACK;   /* pad focus: the hover cel */
     if (lit && g_attack_fx) pam_anim_draw(g_attack_fx, pt, (float)(ATK_X - 32), (float)(ATK_Y - 10), NULL);
     draw_cel(pt, "IMAGE_BUTTON_ATTACK", !lit ? 3 : g_attack_down ? 2 : over ? 1 : 0, ATK_X, ATK_Y);
     draw_cel(pt, "IMAGE_BUTTON_SCRAMBLE", !g_scramble_visible || g_scramble_disabled ? 3 : 0, 64, 564);
     draw_cel(pt, "IMAGE_BUTTON_MENU", 0, 571, 564);
 }
+static int g_word_drawn;          /* word-row tiles drawn in the last frame (tests: eng_battle_word_drawn) */
+int eng_battle_word_drawn(void) { return g_word_drawn; }
 static void board_draw_tiles(Value g) {
     Value args[2 + GRID_N * GRID_N * 3];
     int k = 0;
@@ -670,7 +703,9 @@ static void board_draw_tiles(Value g) {
     if (falling && g_pt && g_pt->clip) g_pt->clip(g_pt, 0, 0, 0, 0);
     k = 2;
     args[0] = g; args[1] = vbool(1);                  /* the word: draw_extra_stuff = true draws the word-power sparkles under the tiles */
-    for (int w = 0; w < g_nword; w++) { int i = g_word[w]; args[k++] = g_grid[i]; args[k++] = vnum(g_tm[i].x); args[k++] = vnum(g_tm[i].y); }
+    g_word_drawn = 0;
+    if (g_submitted) return;                          /* T1: a submitted word leaves the display on Attack (see refill_after_attack) */
+    for (int w = 0; w < g_nword; w++, g_word_drawn++) { int i = g_word[w]; args[k++] = g_grid[i]; args[k++] = vnum(g_tm[i].x); args[k++] = vnum(g_tm[i].y); }
     if (k > 2) call_global_m("gTileEngine", "Draw", args, k, NULL);
 }
 /* ---- the D-pad cursor overlay (ours, not the game's: the original was played with a mouse). Drawn over the board after the tiles: a soft additive glow, a
@@ -697,25 +732,54 @@ static const Image *cursor_glow(void) {
     g_glow_img.w = g_glow_img.h = s; g_glow_img.rgba = px;
     return &g_glow_img;
 }
-static void ring(Painter *pt, int x, int y, int s, int th, Rgba c) {   /* a square ring s wide, th thick, top-left x,y */
-    pt->fill(pt, x, y, s, th, c); pt->fill(pt, x, y + s - th, s, th, c); pt->fill(pt, x, y + th, th, s - 2 * th, c); pt->fill(pt, x + s - th, y + th, th, s - 2 * th, c);
+static void rect_ring(Painter *pt, int x, int y, int w, int h, int th, Rgba c) {   /* a w x h ring, th thick, top-left x,y */
+    pt->fill(pt, x, y, w, th, c); pt->fill(pt, x, y + h - th, w, th, c); pt->fill(pt, x, y + th, th, h - 2 * th, c); pt->fill(pt, x + w - th, y + th, th, h - 2 * th, c);
 }
 static unsigned long g_cur_ticks;    /* updates run in this battle: the pulse clock */
-static void cursor_draw(Painter *pt) {
-    if (!eng_cursor_overlay || g_cursor < 0 || !on_board(g_cursor)) return;
-    int x = (int)floor(g_tm[g_cursor].x + 0.5), y = (int)floor(g_tm[g_cursor].y + 0.5), t = CUR_TILE;
+/* the frame around a w x h box at x,y: the glow nine-sliced (corners and edges keep the tile's falloff on a wider box; a 50x50 box draws it 1:1), the dark
+ * outline and the bright frame. A button with the pad focus (T2) gets the same frame as a tile. */
+static void focus_frame(Painter *pt, int x, int y, int w, int h) {
     double pulse = 0.85 + 0.15 * sin(g_cur_ticks * (2 * 3.14159265358979 * 2 / 100.0));   /* 70..100%, 2 Hz */
     const Image *gl = cursor_glow();
     if (gl && pt->draw_quad) {
-        GfxQuad q; memset(&q, 0, sizeof q);
-        q.sw = gl->w; q.sh = gl->h; q.dx = (float)(x - CUR_GLOW); q.dy = (float)(y - CUR_GLOW); q.dw = (float)gl->w; q.dh = (float)gl->h;
-        q.r = 255; q.g = 220; q.b = 90; q.a = (unsigned char)(150 * pulse); q.blend = GFX_BLEND_ADD;
-        pt->draw_quad(pt, "eng_cursor_glow", gl, &q);
+        const int G2 = 2 * CUR_GLOW, mid = gl->w - 2 * G2;              /* corner slice size; the image's middle */
+        const int sx[3] = {0, G2, gl->w - G2}, sw[3] = {G2, mid, G2};
+        const int dw[3] = {G2, w + 2 * CUR_GLOW - 2 * G2, G2}, dh[3] = {G2, h + 2 * CUR_GLOW - 2 * G2, G2};
+        int dx = x - CUR_GLOW;
+        for (int i = 0; i < 3; i++) {
+            int dy = y - CUR_GLOW;
+            for (int j = 0; j < 3; j++) {
+                if (dw[i] > 0 && dh[j] > 0) {
+                    GfxQuad q; memset(&q, 0, sizeof q);
+                    q.sx = sx[i]; q.sy = sx[j]; q.sw = sw[i]; q.sh = sw[j];
+                    q.dx = (float)dx; q.dy = (float)dy; q.dw = (float)dw[i]; q.dh = (float)dh[j];
+                    q.r = 255; q.g = 220; q.b = 90; q.a = (unsigned char)(150 * pulse); q.blend = GFX_BLEND_ADD;
+                    pt->draw_quad(pt, "eng_cursor_glow", gl, &q);
+                }
+                dy += dh[j] > 0 ? dh[j] : 0;
+            }
+            dx += dw[i] > 0 ? dw[i] : 0;
+        }
     }
     unsigned char a = (unsigned char)(255 * pulse + 0.5);
-    ring(pt, x - 4, y - 4, t + 8, 2, (Rgba){16, 10, 0, a});       /* dark outline, outside the frame: contrast on light tiles and on the dark panel */
-    ring(pt, x - 2, y - 2, t + 4, 4, (Rgba){255, 214, 0, a});      /* bright frame, straddling the tile's edge (2 px out, 2 px in): saturated, so it
-                                                                     * does not read as the cream tile border or the game's own hover tint */
+    rect_ring(pt, x - 4, y - 4, w + 8, h + 8, 2, (Rgba){16, 10, 0, a});   /* dark outline, outside the frame: contrast on light tiles and on the dark panel */
+    rect_ring(pt, x - 2, y - 2, w + 4, h + 4, 4, (Rgba){255, 214, 0, a}); /* bright frame, straddling the edge (2 px out, 2 px in): saturated, so it
+                                                                           * does not read as the cream tile border or the game's own hover tint */
+}
+static void button_rect(int focus, int *x, int *y, int *w, int *h) {
+    const char *id = focus == GC_FOCUS_SCRAMBLE ? "IMAGE_BUTTON_SCRAMBLE" : focus == GC_FOCUS_MENU ? "IMAGE_BUTTON_MENU" : "IMAGE_BUTTON_ATTACK";
+    *x = focus == GC_FOCUS_SCRAMBLE ? 64 : focus == GC_FOCUS_MENU ? 571 : ATK_X;
+    *y = focus == GC_FOCUS_ATTACK ? ATK_Y : 564;
+    *w = 244; *h = 60;
+    int cols = 1, rows = 1;
+    const Image *im = eng_image(id, &cols, &rows);
+    if (im && cols > 0 && rows > 0) { *w = im->w / cols; *h = im->h / rows; }
+}
+static void cursor_draw(Painter *pt) {
+    if (!eng_cursor_overlay) return;
+    if (g_focus) { int x, y, w, h; button_rect(g_focus, &x, &y, &w, &h); focus_frame(pt, x, y, w, h); return; }
+    if (g_cursor < 0 || !on_board(g_cursor)) return;
+    focus_frame(pt, (int)floor(g_tm[g_cursor].x + 0.5), (int)floor(g_tm[g_cursor].y + 0.5), CUR_TILE, CUR_TILE);
 }
 static int a_false(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(0)); }
 static int a_true(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(1)); }

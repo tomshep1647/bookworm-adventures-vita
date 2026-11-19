@@ -77,12 +77,14 @@ int main(int argc, char **argv) {
             else if (sscanf(cmd, " wait %lf", &w) == 1) for (double t = 0; t < w; t += 0.02) eng_battle_update(0.02);
             else if (sscanf(cmd, " key %31s", nm) == 1) {
                 static const struct { const char *n; int k; } keys[] = {{"enter", GFX_KEY_ENTER}, {"4", GFX_KEY_4}, {"backspace", GFX_KEY_BACKSPACE}, {"square", GFX_KEY_SQUARE},
-                    {"circle", GFX_KEY_CIRCLE}, {"triangle", GFX_KEY_TRIANGLE}, {"cross", GFX_KEY_CROSS}, {"left", GFX_KEY_LEFT}, {"right", GFX_KEY_RIGHT}, {"up", GFX_KEY_UP}, {"down", GFX_KEY_DOWN}, {"l", GFX_KEY_L}};
+                    {"circle", GFX_KEY_CIRCLE}, {"triangle", GFX_KEY_TRIANGLE}, {"cross", GFX_KEY_CROSS}, {"left", GFX_KEY_LEFT}, {"right", GFX_KEY_RIGHT}, {"up", GFX_KEY_UP}, {"down", GFX_KEY_DOWN}, {"l", GFX_KEY_L}, {"space", GFX_KEY_SPACE}};
                 for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) if (!strcmp(nm, keys[i].n)) eng_battle_key(keys[i].k);
             } else if (!strncmp(cmd + strspn(cmd, " "), "eval ", 5)) { const char *code = cmd + strspn(cmd, " ") + 5; char o[400]; eng_eval(code, o, sizeof o); printf("eval: %s => %s\n", code, o);
             } else if (sscanf(cmd, " setcolor %d %d %d %d", &x, &y, &b, &ca) == 4) { unsigned char o[4]; eng_test_set_color_table(x, y, b, ca, o); printf("setcolor: %d %d %d %d\n", o[0], o[1], o[2], o[3]);
             } else if (!strncmp(cmd + strspn(cmd, " "), "fx", 2)) { int f, st, nf; if (eng_attack_fx_state(&f, &st, &nf)) printf("fx: frame %d of %d stopped %d\n", f, nf, st); else printf("fx: none\n");
             } else if (sscanf(cmd, " dict %31s", nm) == 1) printf("dict: %s => %d\n", nm, eng_dict_check(nm));
+            else if (strstr(cmd, "frame")) { canvas_clear(&c, (Rgba){0, 0, 0, 255}); eng_battle_draw(&cp.base); printf("frame: word row tiles drawn %d\n", eng_battle_word_drawn()); }
+            else if (strstr(cmd, "focus")) printf("focus: %s cell %d\n", eng_battle_focus_name(), eng_battle_cursor());
             else if (strstr(cmd, "cursor")) printf("cursor: %d\n", eng_battle_cursor());
             else if (strstr(cmd, "autoword")) { char aw[16]; int n = eng_battle_autoword(aw, sizeof aw); printf("autoword: %s (%d tiles)\n", n ? aw : "-", n); }
             else if (strstr(cmd, "live")) { EngLive el = eng_live_counts(); printf("live: tables %lu closures %lu strings %lu pam %lu linked %lu registry %lu\n", el.tables, el.closures, el.strings, el.pam_live, el.linked, el.registry); }

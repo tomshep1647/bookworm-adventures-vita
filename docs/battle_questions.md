@@ -8,8 +8,8 @@ logs `board rule: ...` when it is reached. References are the owner's frames in 
    pressed states, and in which order? Does the tile glow (`IMAGE_WORDPOWER_GLOW_*`) show for every selected chain or only for a valid word? (Frame 04 shows it behind "PLA"
    while the Y is still moving.) *Meanwhile:* cel 0 valid, cel 3 otherwise, cel 1 on hover and cel 2 on press as a guess marked `board rule`; glow only when valid.
 4. **Attack animation.** Where does the word appear and what moves when Attack is pressed (the owner says the word shows in the middle as the attack plays)? No frame in
-   `reference/` shows it. *Meanwhile (M5):* the scripts play the attack (Lex's attack PAM, the stars, the enemy's flinch and hearts); the word stays in the row above the
-   grid while Lex attacks and its tiles leave when the BattleEngine leaves `BE_ATTACK`. Do the tiles fly or fade, and do new tiles drop in during the attack or after it?
+   `reference/` shows it. *Meanwhile (M5):* the scripts play the attack (Lex's attack PAM, the stars, the enemy's flinch and hearts); *T1:* the word leaves the display on Attack (no script draws the submitted tiles),
+   and its tile objects are deleted when the BattleEngine leaves `BE_ATTACK`. Do the tiles fly or fade, and do new tiles drop in during the attack or after it?
 5. **Where selected tiles go.** Frame 04 and `attack_quarter_20` show them leaving the grid into a row at about x 305-450, y 130-175 (blue glow behind). Is the row centred on the screen's middle
    (x 400) and how is it laid out for 2 to 16 letters (spacing, where a long word wraps or shrinks)? *Meanwhile:* centred on x 400 at y 150, one tile width apart, no wrapping (M3 only).
 6. **What happens to the grid cell.** *M6:* after Lex's attack the remaining tiles of each column fall into the gaps (eased like gravity, 0.3 s) and new tiles fall in

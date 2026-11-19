@@ -74,6 +74,40 @@ attack_case("DSBTUBRRAOJUUTIA", "BUD", [(0, "AmethystTile")])            # 0.5 +
 # 2b. a 3-letter word from the lower rows, so the tiles above it must fall: J U T (3.75 -> 4: 0.75)
 outj, _ = attack_case("DSBTUBRRAOJUUTIA", "JUT", cells=[10, 11, 13])
 
+# 2c. (T1) the submitted word leaves the display on Attack: drawn in the row before, not drawn from the frame after Attack to the end of Lex's attack
+cl, _ = clicks("DSBTUBRRAOJUUTIA", "BUD")
+out = run("DSBTUBRRAOJUUTIA", "wait 0.3;" + cl + ";wait 1;frame;key enter;wait 0.02;frame;wait 0.5;frame;wait 2;frame;word;wait 6;board")
+fr = [int(v) for v in re.findall(r"^frame: word row tiles drawn (\d+)", out, re.M)]
+check(len(fr) == 4 and fr[0] == 3, "T1: before Attack the word row draws the 3 tiles of BUD (%s)" % fr)
+check(len(fr) == 4 and fr[1:] == [0, 0, 0], "T1: from the frame after Attack the word row is empty (frames after 0.02, 0.5, 2.5 s: %s)" % fr[1:])
+check(re.search(r"^attack over: BUD ", out, re.M) is not None, "T1: the attack still runs and ends with the word hidden")
+
+# 2d. (T2) pad focus on Scramble, Attack and Menu; X activates, Square stays a direct submit
+def focus_run(word, keys):
+    cl, _ = clicks("DSBTUBRRAOJUUTIA", word)
+    return run("DSBTUBRRAOJUUTIA", "wait 0.3;" + cl + ";wait 0.5;" + ";".join(keys))
+# an invalid word: Attack is grey; Down x4 from the first cursor press reaches Attack, X does nothing; then the buttons left/right and Up back into the grid
+out = focus_run("DSB", ["key down", "focus", "key down", "key down", "key down", "focus", "key down", "focus", "word", "key cross", "wait 0.5",
+                        "key left", "focus", "key left", "focus", "key right", "key right", "focus", "key right", "focus", "key left", "key up", "focus", "frame"])
+fo = re.findall(r"^focus: (\w+) cell (-?\d+)", out, re.M)
+# (D, S, B are in the word row: the first press shows the cursor on cell 4, two more reach the bottom row, the third goes to Attack, a fourth stays there)
+check(fo == [("grid", "4"), ("attack", "12"), ("attack", "12"), ("scramble", "12"), ("scramble", "12"), ("menu", "12"), ("menu", "12"), ("grid", "12")],
+      "T2: focus path grid -> Attack (Down from the bottom row; Down again stays) -> Scramble (stays at the left end) -> Menu (stays at the right end) -> grid (Up): %s" % fo)
+m = re.search(r"^word: tiles=3 text=DSB valid=0 attack_lit=0", out, re.M)
+check(m is not None, "T2: DSB is not a word: Attack is grey with the focus on it")
+check(re.search(r"^attack: ", out, re.M) is None and "X on Attack while it is grey" in out, "T2: X on the grey Attack does nothing (no submit)")
+check(len(fo) == 8 and fo[1][1] == fo[-1][1] and int(fo[-1][1]) >= 12, "T2: Up from Attack returns to the bottom-row tile the focus left (%s -> %s)" % (fo[1][1] if fo else "-", fo[-1][1] if fo else "-"))
+# a valid word: X on the focused Attack submits it
+out = focus_run("BUD", ["key down", "key down", "key down", "key down", "key down", "focus", "key cross", "wait 6"])
+check(re.search(r"^focus: attack", out, re.M) is not None and re.search(r"^attack over: BUD ", out, re.M) is not None, "T2: X on the lit Attack submits BUD and the attack runs")
+# Square submits directly with the focus anywhere (here on a tile)
+out = focus_run("BUD", ["key down", "focus", "key square", "wait 6"])
+check(re.search(r"^focus: grid", out, re.M) is not None and re.search(r"^attack over: BUD ", out, re.M) is not None, "T2: Square submits with the focus on the grid")
+# X on Menu and on the grey Scramble: logged, nothing else happens
+out = focus_run("BUD", ["key down"] * 5 + ["key right", "key cross", "key left", "key left", "key cross", "word"])
+check("menu (X): the battle menu is not built yet" in out and re.search(r"^scramble \(X\)", out, re.M) is not None and re.search(r"^word: tiles=3 text=BUD", out, re.M) is not None,
+      "T2: X on Menu and Scramble is logged and leaves the word alone")
+
 # 3. (M6) the used cells are refilled: the board line printed after the attack has 16 letters and no gap
 m = re.search(r"^board: ([A-Z.]{16})$", out11, re.M)
 if "--no-refill" not in sys.argv:

@@ -9,6 +9,7 @@ GFXSRC := src/gfx/canvas.c src/gfx/painter.c
 ANIMSRC := src/anim/pam.c
 ENGSRC = src/engine/engine.c src/engine/fastpath.c src/engine/ticksched.c src/engine/gridcur.c $(VMSRC) $(RESSRC) $(GFXSRC) $(ANIMSRC)
 SCRSRC = src/screens/mainmenu.c
+.DEFAULT_GOAL := all
 src/engine/engine.c: src/engine/battle.inc   # included into engine.c: no recipe, only the dependency
 ENGINC = -Isrc/anim -Isrc/engine -Isrc/vm -Isrc/gfx -Isrc/screens $(RESINC)
 RESINC := -Isrc/res -Ithird_party/stb
