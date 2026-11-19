@@ -236,6 +236,11 @@ static int c_ValidateWord(VM *Lx, Value *a, int n) { (void)Lx; const char *w = s
 static const char *g_fixed_board;
 void eng_battle_fix_board(const char *letters16) { g_fixed_board = letters16; }
 static unsigned long rand_next(void) { g_rand = g_rand * 1103515245u + 12345u; return (g_rand >> 1) & 0x7FFFFFFFUL; }   /* the same generator as sexy.NextRand */
+/* one placeholder letter (Scrabble weights, see above), for the refill. TODO(verify): the original's letter choice (docs/battle_questions.md 9) */
+static char draw_letter(void) {
+    static const char bag[] = "AAAAAAAAABBCCDDDDEEEEEEEEEEEEFFGGGHHIIIIIIIIIJKLLLLMMNNNNNNOOOOOOOOPPQRRRRRRSSSSTTTTTTUUUUVVWWXYYZ";   /* the same weights as make_board */
+    return bag[((rand_next() >> 15) * (unsigned long)(sizeof bag - 1)) >> 16];   /* the LCG's high bits: its low bits repeat with a short period */
+}
 static void make_board(char out[GRID_N * GRID_N + 1]) {
     static const struct { char c; int w; } wt[] = {{'A',9},{'B',2},{'C',2},{'D',4},{'E',12},{'F',2},{'G',3},{'H',2},{'I',9},{'J',1},{'K',1},{'L',4},{'M',2},
         {'N',6},{'O',8},{'P',2},{'Q',1},{'R',6},{'S',4},{'T',6},{'U',4},{'V',2},{'W',2},{'X',1},{'Y',2},{'Z',1}};
@@ -260,7 +265,8 @@ static void make_board(char out[GRID_N * GRID_N + 1]) {
  * TileXYChanged, ValidWordSpelled, DeselectedAllTiles). ---- */
 #define ROW_Y 128
 #define MOVE_SECS 0.15
-typedef struct { double x, y, fx, fy, tx, ty, t; int moving, falling; } TileMove;
+typedef struct { double x, y, fx, fy, tx, ty, t; int moving, falling; } TileMove;   /* falling: a refill fall (eased like gravity, FALL_SECS) */
+#define FALL_SECS 0.3
 static TileMove g_tm[GRID_N * GRID_N];
 static int g_word[GRID_N * GRID_N], g_nword, g_valid, g_hover = -1, g_cursor = -1, g_mx = -1, g_my = -1, g_attack_down;
 static PamAnim *g_attack_fx;
@@ -291,14 +297,14 @@ static void tiles_move_tick(void) {
     for (int i = 0; i < GRID_N * GRID_N; i++) {
         TileMove *m = &g_tm[i];
         if (!m->moving) continue;
-        m->t += 0.01 / MOVE_SECS;
+        m->t += 0.01 / (m->falling ? FALL_SECS : MOVE_SECS);
         int done = m->t >= 1;
-        double f = done ? 1 : m->t;
+        double f = done ? 1 : m->falling ? m->t * m->t : m->t;          /* a fall speeds up (t^2); slides to and from the row are linear. TODO(verify) both (question 17) */
         m->x = m->fx + (m->tx - m->fx) * f; m->y = m->fy + (m->ty - m->fy) * f;
         Value args[3] = {g_grid[i], vnum(m->x), vnum(m->y)};
         call_global_m("gTileEngine", "TileXYChanged", args, 3, NULL);
         if (done) {
-            m->moving = 0;
+            m->moving = 0; m->falling = 0;
             int others = 0;
             for (int j = 0; j < GRID_N * GRID_N; j++) if (g_tm[j].moving) others = 1;
             Value a2[2] = {g_grid[i], vbool(!others)};
@@ -461,6 +467,42 @@ static int c_DeleteTile(VM *Lx, Value *a, int n) {
     table_set(L, reg("eng_scratch_tiles"), t, NILV);
     return 0;
 }
+/* M6, the refill (the C++ Board's job; no script does it): in every column the tiles that are left fall down into the gaps, and new tiles with placeholder letters
+ * (draw_letter) fall in from above the grid into the cells that are left at the top. Then gBattleEngine:CreateBonusTiles(new tiles...) as the C++ called it (the exe
+ * lists it among the Lua entry points): with the profile's AllowGems it puts a gem on one of the new tiles for a long word (chapter 1: no gems).
+ * Gravity and falling in from the top are Bookworm's way and fit frame 04 (a tile mid-fall), TODO(verify) question 6; the letter draw is a placeholder, question 9. */
+void eng_battle_board(char out[GRID_N * GRID_N + 1]);
+static int new_tile(int i, char letter, double x, double y);
+static void refill(void) {
+    Value fresh[GRID_N * GRID_N];
+    int nf = 0, fell = 0;
+    Table *keep = reg("eng_tiles");
+    for (int col = 0; col < GRID_N; col++) {
+        int dst = GRID_N - 1;
+        for (int r = GRID_N - 1; r >= 0; r--) {                         /* the remaining tiles fall to the bottom of the column, in order */
+            int i = r * GRID_N + col;
+            if (g_grid[i].t != T_TABLE) continue;
+            int j = dst * GRID_N + col;
+            if (j != i) {
+                g_grid[j] = g_grid[i]; g_tm[j] = g_tm[i]; g_grid[i] = NILV; g_tm[i].moving = 0;
+                table_set(L, keep, vnum(j), g_grid[j]); table_set(L, keep, vnum(i), NILV);
+                double x, y; cell_xy(j, &x, &y);
+                move_tile(j, x, y); g_tm[j].falling = 1; fell++;
+                if (g_cursor == i) g_cursor = j;                            /* the cursor stays on its tile as it falls */
+            }
+            dst--;
+        }
+        for (int r = dst; r >= 0; r--) {                                 /* new tiles stacked above the grid, falling into rows 0..dst */
+            int i = r * GRID_N + col;
+            double x, y; cell_xy(i, &x, &y);
+            if (new_tile(i, draw_letter(), x, y - (dst + 1) * 50.0) < 0) continue;
+            move_tile(i, x, y); g_tm[i].falling = 1;
+            fresh[nf++] = g_grid[i];
+        }
+    }
+    if (nf) call_global_m("gBattleEngine", "CreateBonusTiles", fresh, nf, NULL);
+    eng_log("refill: %d tile(s) fell into gaps, %d new tile(s) (placeholder letters) fell in from the top; CreateBonusTiles(%d tiles)", fell, nf, nf);
+}
 /* the end of Lex's attack (the BattleEngine leaves BE_ATTACK after a submit): the word's tiles leave the row, their cells stay empty until the refill (M6).
  * Lex's attack plays with the word still in the row (the owner: "the word shows in the middle as the attack plays"); when exactly the original took the tiles
  * away is question 4 in docs/battle_questions.md. TODO(verify) */
@@ -470,8 +512,10 @@ static void refill_after_attack(int from, int to) {
     for (int k = 0; k < n; k++) cells[k] = g_word[k];
     g_nword = 0; g_valid = 0; g_submitted = 0;
     for (int k = 0; k < n; k++) delete_tile(cells[k]);
+    refill();
     double hp1 = enemy_health();
-    eng_log("attack over: %s did %g damage (enemy health %g -> %g); the word's %d tiles left the board", g_atk_word, g_atk_hp0 - hp1, g_atk_hp0, hp1, n);
+    char bd[GRID_N * GRID_N + 1]; eng_battle_board(bd);
+    eng_log("attack over: %s did %g damage (enemy health %g -> %g); the word's %d tiles left the board, refilled: %s", g_atk_word, g_atk_hp0 - hp1, g_atk_hp0, hp1, n, bd);
     cursor_fix();
 }
 static void do_attack(void) {
@@ -496,6 +540,23 @@ static void do_attack(void) {
 }
 void eng_battle_mouse_move(int x, int y) { g_mx = x; g_my = y; g_cur_pad = 0; set_hover(hit_grid(x, y)); }
 int eng_battle_cursor(void) { return g_cursor; }
+/* tests: spell some valid 3-letter word from the tiles on the board (the first found in reading order), as clicks would. Returns the tiles added, 0 if none. */
+int eng_battle_autoword(char *out, int outsz) {
+    char bd[GRID_N * GRID_N + 1]; eng_battle_board(bd);
+    if (out && outsz > 0) out[0] = 0;
+    if (g_nword || g_submitted) return 0;
+    for (int a = 0; a < 16; a++) for (int b = 0; b < 16; b++) for (int c = 0; c < 16; c++) {
+        if (a == b || b == c || a == c || !on_board(a) || !on_board(b) || !on_board(c) || g_tm[a].moving || g_tm[b].moving || g_tm[c].moving) continue;
+        char w[8]; int o = 0; const int cell[3] = {a, b, c};
+        for (int k = 0; k < 3; k++) { char ch = bd[cell[k]]; if (ch == 'Q') { w[o++] = 'Q'; w[o++] = 'U'; } else w[o++] = ch; }
+        w[o] = 0;
+        if (!eng_dict_check(w)) continue;
+        for (int k = 0; k < 3; k++) select_tile(cell[k]);
+        if (out) snprintf(out, (size_t)outsz, "%s", w);
+        return g_nword;
+    }
+    return 0;
+}
 /* the grid as 16 letters, row by row: '.' = empty cell, lowercase = the tile is in the word row (tests) */
 void eng_battle_board(char out[GRID_N * GRID_N + 1]) {
     for (int i = 0; i < GRID_N * GRID_N; i++) {
@@ -555,20 +616,24 @@ int eng_battle_word(char *out, int outsz, int *valid, int *attack_lit_out) {
     return g_nword;
 }
 /* a tile object per cell, registered with the tile engine as the C++ did (TileEngine:RegisterTile(tile, letter) sets the letter and the base animation) */
+/* a new tile object in cell i with that letter, standing at x,y (the C++ CreateTile + RegisterTile as the board did it at the start) */
+static int new_tile(int i, char letter, double x, double y) {
+    Value cobj = new_cobj("Tile"), args[2];
+    table_set(L, reg("eng_tiles"), vnum(i), cobj);                      /* rooted before any Lua runs */
+    if (create_linked("Tile", cobj) < 0) return -1;
+    char ch[2] = {letter, 0};
+    args[0] = cobj; args[1] = vstr(vm_cstr(ch));
+    if (call_global_m("gTileEngine", "RegisterTile", args, 2, NULL) < 0) return -1;
+    g_grid[i] = cobj;
+    g_tm[i] = (TileMove){x, y, x, y, x, y, 1, 0, 0};
+    Value xy[3] = {cobj, vnum(x), vnum(y)};
+    call_global_m("gTileEngine", "TileXYChanged", xy, 3, NULL);
+    return 0;
+}
 static int board_setup(const char *letters) {
-    Table *keep = reg("eng_tiles");
     for (int i = 0; i < GRID_N * GRID_N; i++) {
-        Value cobj = new_cobj("Tile"), args[2];
-        if (create_linked("Tile", cobj) < 0) return -1;
-        char ch[2] = {letters[i], 0};
-        args[0] = cobj; args[1] = vstr(vm_cstr(ch));
-        if (call_global_m("gTileEngine", "RegisterTile", args, 2, NULL) < 0) return -1;
-        g_grid[i] = cobj;
-        table_set(L, keep, vnum(i), cobj);
         double x, y; cell_xy(i, &x, &y);
-        g_tm[i] = (TileMove){x, y, x, y, x, y, 1, 0, 0};
-        Value xy[3] = {cobj, vnum(x), vnum(y)};
-        call_global_m("gTileEngine", "TileXYChanged", xy, 3, NULL);
+        if (new_tile(i, letters[i], x, y) < 0) return -1;
     }
     g_nword = 0; g_valid = 0; g_submitted = 0; g_hover = -1; g_cursor = -1; g_cur_dir = GC_NONE; g_cur_hidden = 0; g_cur_last = 0; g_cur_pad = 0;
     return 0;
@@ -596,8 +661,13 @@ static void board_draw_tiles(Value g) {
     Value args[2 + GRID_N * GRID_N * 3];
     int k = 0;
     args[k++] = g; args[k++] = vbool(0);
+    int falling = 0;
+    for (int i = 0; i < GRID_N * GRID_N; i++) if (on_board(i) && g_tm[i].falling) falling = 1;
+    /* while new tiles fall in, the grid's tiles are clipped at the grid's top edge: they come out from behind it (TODO(verify) against the original) */
+    if (falling && g_pt && g_pt->clip) g_pt->clip(g_pt, GRID_X - 20, GRID_Y, GRID_N * 50 + 40, 600 - GRID_Y);
     for (int i = 0; i < GRID_N * GRID_N; i++) if (on_board(i)) { args[k++] = g_grid[i]; args[k++] = vnum(g_tm[i].x); args[k++] = vnum(g_tm[i].y); }
     if (k > 2) call_global_m("gTileEngine", "Draw", args, k, NULL);
+    if (falling && g_pt && g_pt->clip) g_pt->clip(g_pt, 0, 0, 0, 0);
     k = 2;
     args[0] = g; args[1] = vbool(1);                  /* the word: draw_extra_stuff = true draws the word-power sparkles under the tiles */
     for (int w = 0; w < g_nword; w++) { int i = g_word[w]; args[k++] = g_grid[i]; args[k++] = vnum(g_tm[i].x); args[k++] = vnum(g_tm[i].y); }

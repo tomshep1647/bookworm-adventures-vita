@@ -46,6 +46,8 @@ typedef struct {
 } GfxQuad;
 void gfx_draw_quad(GfxTexture *t, const GfxQuad *q);
 
+/* clip canvas drawing (fill, draw, quad) to x,y,w,h in game pixels; w <= 0 turns it off. Ends with the canvas (gfx_end_canvas clears it). */
+void gfx_set_clip(int x, int y, int w, int h);
 /* compose the canvas onto the screen (bilinear, letterboxed) if that has not happened this frame */
 void gfx_end_canvas(void);
 /* draw a texture 1:1 at screen pixel x,y, after the canvas (ends it first); alpha blended */

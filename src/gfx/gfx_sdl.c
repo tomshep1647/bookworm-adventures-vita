@@ -96,6 +96,11 @@ void gfx_clear(unsigned char r, unsigned char g, unsigned char b) {
     SDL_SetRenderDrawColor(g_ren, r, g, b, 255);
     SDL_RenderClear(g_ren);
 }
+void gfx_set_clip(int x, int y, int w, int h) {
+    if (!g_on_canvas) begin_canvas();
+    SDL_Rect rc = {x, y, w, h};
+    SDL_RenderSetClipRect(g_ren, w > 0 && h > 0 ? &rc : NULL);     /* logical (canvas) coordinates, also in the viewport + scale fallback */
+}
 void gfx_fill_rect(int x, int y, int w, int h, unsigned char r, unsigned char g, unsigned char b, unsigned char a) {
     if (!g_on_canvas) begin_canvas();
     SDL_Rect rc = {x, y, w, h};
@@ -126,6 +131,7 @@ void gfx_draw_quad(GfxTexture *t, const GfxQuad *q) {
 void gfx_end_canvas(void) {
     if (!g_on_canvas) return;
     g_on_canvas = 0;
+    SDL_RenderSetClipRect(g_ren, NULL);
     if (g_canvas) {
         SDL_SetRenderTarget(g_ren, NULL);
         SDL_RenderSetViewport(g_ren, NULL);

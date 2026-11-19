@@ -231,3 +231,27 @@ Pressing Attack (button, Enter, 4, or □) on a valid word runs the game's own L
 - **Log lines (Vita):** `attack: WORD (n tiles) submitted ...; enemy health H`, `battle state: A -> B` on every BattleEngine state change, `attack over: WORD did X damage ...`,
   `arrow hint N added`, and `MISSING native ...` / `stub (silent) native ...` once per name when reached.
 - **Soak:** `build/soak` no longer presses Attack by default (`--attack` does): the cycle spells on a fixed board, and a real attack takes the tiles away.
+
+## 11. Results: M6, the refill (PC tests green; **not run on the Vita**)
+When Lex's attack is over (the BattleEngine leaves `BE_ATTACK`), the word's tiles are deleted as the C++ `DeleteTile` would (`UnregisterTile`, the Lua tile's `Destructor`,
+unlinked) and the board refills (`refill` in battle.inc; no script does this, it was the C++ Board):
+- **Gravity:** in each column the remaining tiles fall into the gaps, in order; new tiles start stacked above the grid and fall into the top cells. Falls are eased like
+  gravity (t^2 over 0.3 s), slides to and from the word row stay linear (0.15 s); both TODO(verify), question 17. While tiles fall, the grid's tiles are clipped at the
+  grid's top edge so the new ones come out from behind it (a new `clip` hook on the painters: canvas, SDL GPU, and the Vita-mode software backend).
+- **Letters:** a **placeholder** draw, one letter at a time from the same Scrabble weights as the first board (question 9). TODO(verify).
+- **Then `gBattleEngine:CreateBonusTiles(new tiles...)`**, as the C++ called it: with the profile's `AllowGems` (not in chapter 1) it puts a gem on one new tile for a long word.
+- The D-pad cursor stays on its tile while it falls; with no tiles under it, it moves to the nearest tile (M3 rules).
+- **Log:** `refill: N tile(s) fell into gaps, M new tile(s) ...` and the board after the refill on the `attack over:` line.
+- **Tests (`tests/attack_test.py`, `make test`):** after DESCRIPTION all 16 cells hold tiles and the 5 unused letters are still there; after JUT (cells 10, 11, 13 of DSBT/UBRR/AOJU/UTIA)
+  the board reads `D???/USBT/ABRR/UOIA` (the tiles above the gaps fell one row); **8 turns in a row** on refilled boards (any valid 3-letter word, both sides given
+  500 hearts): every attack completes, the board is full after each refill, and after a full collection pams, linked objects and registry entries do not grow
+  (tables +90 over 6 turns: the scripts' word history lists).
+
+### What needs a native screenshot or clip from the owner (M5/M6)
+1. **Pressing Attack** on a 3-5 letter word: frames 0.1-0.2 s apart from the press until the new tiles have landed. Settles where the word is shown during the attack,
+   when the used tiles leave and how (fly, fade, shrink), whether the remaining tiles fall (gravity) or new tiles appear in place, the fall's speed, and whether new tiles
+   arrive during or after Lex's attack (questions 4, 6, 17).
+2. **The damage text** (if any) over the enemy and the heart bar dropping, same clip.
+3. **An arrow hint** (the pointing bubble Lex shows, e.g. after the first exchange or on low health): we create them but draw nothing.
+4. **The enemy's death and the walk to stage 2**, to compare with what the scripts now do on their own.
+5. **A few fresh boards after attacks** (just the grid), for the letter draw (question 9).

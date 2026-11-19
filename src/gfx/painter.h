@@ -17,6 +17,8 @@ struct Painter {
     void (*fill)(Painter *p, int x, int y, int w, int h, Rgba c);
     /* (named draw_quad: newlib on the Vita #defines `quad`) scaled/rotated/tinted/additive quad (the .pam animations); the canvas painter does it in software, the GPU painter through gfx_draw_quad */
     void (*draw_quad)(Painter *p, const char *key, const Image *img, const GfxQuad *q);
+    /* optional (NULL = no clipping): clip everything drawn after it to x,y,w,h; w <= 0 turns it off */
+    void (*clip)(Painter *p, int x, int y, int w, int h);
 };
 
 typedef struct { Painter base; Canvas *canvas; } CanvasPainter;

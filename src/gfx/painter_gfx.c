@@ -49,11 +49,12 @@ static void gp_blit(Painter *b, const char *key, const Image *img, int sx, int s
 }
 static void gp_fill(Painter *b, int x, int y, int w, int h, Rgba c) { (void)b; gfx_fill_rect(x, y, w, h, c.r, c.g, c.b, c.a); }
 
+static void gp_clip(Painter *b, int x, int y, int w, int h) { (void)b; gfx_set_clip(x, y, w, h); }
 static void gp_quad(Painter *b, const char *key, const Image *img, const GfxQuad *q) { gfx_painter_quad((GfxPainter *)b, key, img, q); }
 
 void gfx_painter_init(GfxPainter *p, double (*clock)(void)) {
     memset(p, 0, sizeof *p);
-    p->base.blit = gp_blit; p->base.fill = gp_fill; p->base.draw_quad = gp_quad; p->clock = clock;
+    p->base.blit = gp_blit; p->base.fill = gp_fill; p->base.draw_quad = gp_quad; p->base.clip = gp_clip; p->clock = clock;
 }
 void gfx_painter_free(GfxPainter *p) { while (p->n) drop(p, p->n - 1); }
 void gfx_painter_scene(GfxPainter *p, const char *name, unsigned long budget) {

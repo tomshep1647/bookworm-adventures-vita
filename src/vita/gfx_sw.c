@@ -33,7 +33,8 @@ int gfx_init(const char *title, int lw, int lh, int ww, int wh) {
 void gfx_shutdown(void) { g_out = NULL; }
 void gfx_set_title(const char *title) { (void)title; }
 const char *gfx_describe(void) { return "software backend (no GPU; PC test suite)"; }
-void gfx_end_canvas(void) {}
+static int g_clip;
+void gfx_end_canvas(void) { g_clip = 0; }
 void gfx_draw_screen(GfxTexture *t, int x, int y) {
     if (!t) return;
     for (int j = 0; j < t->h; j++) {
@@ -64,6 +65,22 @@ void gfx_texture_destroy(GfxTexture *t) { if (t) { free(t->px); free(t); } }
 /* logical -> output, rounding the edges so adjacent rects meet */
 static int mapx(int x) { return g_cx + (int)((long)x * g_cw / g_lw); }
 static int mapy(int y) { return g_cy + (int)((long)y * g_ch / g_lh); }
+static int g_kx0, g_ky0, g_kx1, g_ky1;     /* gfx_set_clip, in output pixels */
+void gfx_set_clip(int x, int y, int w, int h) {
+    g_clip = w > 0 && h > 0;
+    if (g_clip) { g_kx0 = mapx(x); g_ky0 = mapy(y); g_kx1 = mapx(x + w); g_ky1 = mapy(y + h); }
+}
+static void clip_out(int *x0, int *y0, int *x1, int *y1) {
+    if (*x0 < 0) *x0 = 0;
+    if (*y0 < 0) *y0 = 0;
+    if (*x1 > g_ow) *x1 = g_ow;
+    if (*y1 > g_oh) *y1 = g_oh;
+    if (!g_clip) return;
+    if (*x0 < g_kx0) *x0 = g_kx0;
+    if (*y0 < g_ky0) *y0 = g_ky0;
+    if (*x1 > g_kx1) *x1 = g_kx1;
+    if (*y1 > g_ky1) *y1 = g_ky1;
+}
 
 void gfx_clear(unsigned char r, unsigned char g, unsigned char b) {
     uint32_t c = 0xFF000000u | ((uint32_t)b << 16) | ((uint32_t)g << 8) | r;
@@ -76,10 +93,7 @@ static uint32_t blend(uint32_t d, unsigned r, unsigned g, unsigned b, unsigned a
 }
 void gfx_fill_rect(int x, int y, int w, int h, unsigned char r, unsigned char g, unsigned char b, unsigned char a) {
     int x0 = mapx(x), y0 = mapy(y), x1 = mapx(x + w), y1 = mapy(y + h);
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 > g_ow) x1 = g_ow;
-    if (y1 > g_oh) y1 = g_oh;
+    clip_out(&x0, &y0, &x1, &y1);
     for (int py = y0; py < y1; py++) {
         uint32_t *row = g_out + (size_t)py * (size_t)g_opitch;
         for (int px = x0; px < x1; px++) row[px] = blend(row[px], r, g, b, a);
@@ -90,7 +104,8 @@ void gfx_draw(GfxTexture *t, int sx, int sy, int sw, int sh, int dx, int dy, int
     int x0 = mapx(dx), y0 = mapy(dy), x1 = mapx(dx + dw), y1 = mapy(dy + dh);
     int ow = x1 - x0, oh = y1 - y0;
     if (ow <= 0 || oh <= 0) return;
-    int cx0 = x0 < 0 ? 0 : x0, cx1 = x1 > g_ow ? g_ow : x1, cy0 = y0 < 0 ? 0 : y0, cy1 = y1 > g_oh ? g_oh : y1;
+    int cx0 = x0, cx1 = x1, cy0 = y0, cy1 = y1;
+    clip_out(&cx0, &cy0, &cx1, &cy1);
     if (cx0 >= cx1 || cy0 >= cy1) return;
     static int *xs; static int xcap;       /* source column for each output column of this call */
     if (cx1 - cx0 > xcap) { free(xs); xcap = cx1 - cx0; xs = (int *)malloc(sizeof(int) * (size_t)xcap); if (!xs) { xcap = 0; return; } }
@@ -138,10 +153,7 @@ void gfx_draw_quad(GfxTexture *t, const GfxQuad *q) {
         if (ry > maxy) maxy = ry;
     }
     int x0 = g_cx + (int)floorf(minx * sxs), x1 = g_cx + (int)ceilf(maxx * sxs), y0 = g_cy + (int)floorf(miny * sys), y1 = g_cy + (int)ceilf(maxy * sys);
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 > g_ow) x1 = g_ow;
-    if (y1 > g_oh) y1 = g_oh;
+    clip_out(&x0, &y0, &x1, &y1);
     for (int py = y0; py < y1; py++) {
         uint32_t *row = g_out + (size_t)py * (size_t)g_opitch;
         for (int px = x0; px < x1; px++) {

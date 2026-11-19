@@ -15,4 +15,8 @@ static void cp_quad(Painter *p, const char *key, const Image *img, const GfxQuad
     (void)key;
     canvas_blit_quad(((CanvasPainter *)p)->canvas, img, q);
 }
-void canvas_painter_init(CanvasPainter *p, Canvas *c) { p->base.blit = cp_blit; p->base.fill = cp_fill; p->base.draw_quad = cp_quad; p->canvas = c; }
+static void cp_clip(Painter *p, int x, int y, int w, int h) {
+    Canvas *c = ((CanvasPainter *)p)->canvas;
+    if (w > 0 && h > 0) canvas_set_clip(c, x, y, w, h); else canvas_clear_clip(c);
+}
+void canvas_painter_init(CanvasPainter *p, Canvas *c) { p->base.blit = cp_blit; p->base.fill = cp_fill; p->base.draw_quad = cp_quad; p->base.clip = cp_clip; p->canvas = c; }

@@ -32,10 +32,11 @@ def expected(word, gems=()):
         bonus = math.ceil(bonus / 0.25 - 1e-9) * 0.25
     return base + bonus, adj, length
 
-def clicks(board, word):
+def clicks(board, word, cells=None):
     used, out = set(), []
-    for ch in word.replace("QU", "Q"):
-        i = next(i for i, c in enumerate(board) if c == ch and i not in used)
+    for k, ch in enumerate(word.replace("QU", "Q")):
+        i = cells[k] if cells else next(i for i, c in enumerate(board) if c == ch and i not in used)
+        assert board[i] == ch
         used.add(i)
         out.append("click %d %d;wait 0.3" % (325 + (i % 4) * 50, 330 + (i // 4) * 50))
     return ";".join(out), used
@@ -44,8 +45,8 @@ def run(board, script):
     r = subprocess.run([BATTLE, "--board", board, "--secs", "6", "--script", script, "--png", "/dev/null", DATA], capture_output=True, text=True, timeout=300)
     return r.stdout + r.stderr
 
-def attack_case(board, word, gem_cells=()):
-    cl, used = clicks(board, word)
+def attack_case(board, word, gem_cells=(), cells=None):
+    cl, used = clicks(board, word, cells)
     setup = "eval gBattleEngine.mEnemyPtr:SetHealth(40, 40)"           # the Spearman has 1 heart: give it room for an 11-letter word
     for cell, gem in gem_cells:
         setup += ";eval gTileTable[gBoard:GridGetTile(%d, %d)]:AddAttribute(%s)" % (cell % 4, cell // 4, gem)
@@ -70,6 +71,9 @@ attack_case("DESCRIPTIONAMLKU", "POINTED")                               # 7.25 
 out11, used11 = attack_case("DESCRIPTIONAMLKU", "DESCRIPTION")           # 11.5 -> 12 (rounded half up): 6.75
 attack_case("DSBTUBRRAOJUUTIA", "BUD", [(0, "AmethystTile")])            # 0.5 + 15% rounded up to 0.25 = 0.75
 
+# 2b. a 3-letter word from the lower rows, so the tiles above it must fall: J U T (3.75 -> 4: 0.75)
+outj, _ = attack_case("DSBTUBRRAOJUUTIA", "JUT", cells=[10, 11, 13])
+
 # 3. (M6) the used cells are refilled: the board line printed after the attack has 16 letters and no gap
 m = re.search(r"^board: ([A-Z.]{16})$", out11, re.M)
 if "--no-refill" not in sys.argv:
@@ -77,6 +81,24 @@ if "--no-refill" not in sys.argv:
     if m:
         kept = [c for i, c in enumerate("DESCRIPTIONAMLKU") if i not in used11]
         check(all(c in m.group(1) for c in kept), "the 5 unused tiles are still on the board (fallen, not replaced)")
+    mj = re.search(r"^board: ([A-Z.]{16})$", outj, re.M)
+    # DSBT/UBRR/AOJU/UTIA minus J(10) U(11) T(13): column 0 stays; S B O, B R and T R fall one row; three new tiles at the top of columns 1-3
+    check(mj is not None and re.fullmatch(r"D[A-Z]{3}USBTABRRUOIA", mj.group(1)) is not None,
+          "JUT: the tiles above the gaps fell one row, new tiles fill the top: %s (want D???/USBT/ABRR/UOIA)" % (mj.group(1) if mj else "none"))
+    # 4. eight turns in a row on refilled boards (any valid 3-letter word), enemy and Lex given 500 hearts: every attack ends, the board stays full, nothing piles up
+    turns = ";".join("autoword;wait 0.6;key enter;wait 9;board;eval collectgarbage();live" for _ in range(8))
+    outt = run("DSBTUBRRAOJUUTIA", "eval gBattleEngine.mEnemyPtr:SetHealth(500, 500);eval gBattleEngine.mPlayerPtr:SetHealth(500, 500);wait 0.3;" + turns)
+    words = re.findall(r"^autoword: ([A-Z]+) \(3 tiles\)", outt, re.M)
+    overs = re.findall(r"^attack over: ", outt, re.M)
+    boards = re.findall(r"^board: (\S+)", outt, re.M)
+    lives = [tuple(int(x) for x in m) for m in re.findall(r"^live: tables (\d+) closures (\d+) strings (\d+) pam (\d+) linked (\d+) registry (\d+)", outt, re.M)]
+    check(len(words) == 8 and len(overs) == 8, "8 turns: a word found and an attack completed each turn (%d words: %s, %d attacks)" % (len(words), " ".join(words), len(overs)))
+    check(len(boards) == 8 and all(len(b) == 16 and "." not in b and b.isupper() for b in boards), "8 turns: the board is full after every refill")
+    if len(lives) == 8:
+        grow = [lives[-1][i] - lives[1][i] for i in range(6)]
+        check(grow[3] <= 0 and grow[4] <= 0 and grow[5] <= 0 and grow[0] < 200, "8 turns: after a full collection, pams, linked objects and registry entries do not pile up, tables grow < 200 (turn 2 -> 8: %s)" % grow)
+    else:
+        check(False, "8 turns: live counts printed (%d)" % len(lives))
 
 print("attack_test: %d failed" % fails)
 sys.exit(fails)

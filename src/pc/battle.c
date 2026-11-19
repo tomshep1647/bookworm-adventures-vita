@@ -84,6 +84,8 @@ int main(int argc, char **argv) {
             } else if (!strncmp(cmd + strspn(cmd, " "), "fx", 2)) { int f, st, nf; if (eng_attack_fx_state(&f, &st, &nf)) printf("fx: frame %d of %d stopped %d\n", f, nf, st); else printf("fx: none\n");
             } else if (sscanf(cmd, " dict %31s", nm) == 1) printf("dict: %s => %d\n", nm, eng_dict_check(nm));
             else if (strstr(cmd, "cursor")) printf("cursor: %d\n", eng_battle_cursor());
+            else if (strstr(cmd, "autoword")) { char aw[16]; int n = eng_battle_autoword(aw, sizeof aw); printf("autoword: %s (%d tiles)\n", n ? aw : "-", n); }
+            else if (strstr(cmd, "live")) { EngLive el = eng_live_counts(); printf("live: tables %lu closures %lu strings %lu pam %lu linked %lu registry %lu\n", el.tables, el.closures, el.strings, el.pam_live, el.linked, el.registry); }
             else if (strstr(cmd, "board")) { char bd[17]; eng_battle_board(bd); printf("board: %s\n", bd); }
             else if (strstr(cmd, "word")) { char wb[64]; int v, l, n = eng_battle_word(wb, sizeof wb, &v, &l); printf("word: tiles=%d text=%s valid=%d attack_lit=%d\n", n, wb, v, l); }
         }
