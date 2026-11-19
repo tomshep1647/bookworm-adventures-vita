@@ -490,7 +490,9 @@ static int c_DeleteTile(VM *Lx, Value *a, int n) {
  * Gravity and falling in from the top are Bookworm's way and fit frame 04 (a tile mid-fall), TODO(verify) question 6; the letter draw is a placeholder, question 9. */
 void eng_battle_board(char out[GRID_N * GRID_N + 1]);
 static int new_tile(int i, char letter, double x, double y);
+static double g_nt_link_s, g_nt_reg_s;    /* time in CreateLinkedObject / RegisterTile (refill timing) */
 static void refill(void) {
+    g_nt_link_s = g_nt_reg_s = 0;
     Value fresh[GRID_N * GRID_N];
     int nf = 0, fell = 0;
     Table *keep = reg("eng_tiles");
@@ -517,8 +519,11 @@ static void refill(void) {
             fresh[nf++] = g_grid[i];
         }
     }
+    double b0 = vm_gc_clock ? vm_gc_clock() : 0;
     if (nf) call_global_m("gBattleEngine", "CreateBonusTiles", fresh, nf, NULL);
-    eng_log("refill: %d tile(s) fell into gaps, %d new tile(s) (placeholder letters) fell in from the top; CreateBonusTiles(%d tiles)", fell, nf, nf);
+    eng_log("refill: %d tile(s) fell into gaps, %d new tile(s) (placeholder letters) fell in from the top; CreateBonusTiles(%d tiles); time: CreateLinkedObject %.1f ms, RegisterTile %.1f ms, CreateBonusTiles %.1f ms",
+            fell, nf, nf, g_nt_link_s * 1000, g_nt_reg_s * 1000, vm_gc_clock ? (vm_gc_clock() - b0) * 1000 : 0.0);
+    g_nt_link_s = g_nt_reg_s = 0;
 }
 /* The submitted word (TASKS.md T1, the owner, 2026-11-19): it disappears when Attack is pressed (not drawn from the next frame, eng_battle_draw) and is not on
  * screen during Lex's attack. Its tiles are deleted here, when the attack is over (the BattleEngine leaves BE_ATTACK), and the board refills (M6).
@@ -664,13 +669,43 @@ int eng_battle_word(char *out, int outsz, int *valid, int *attack_lit_out) {
 }
 /* a tile object per cell, registered with the tile engine as the C++ did (TileEngine:RegisterTile(tile, letter) sets the letter and the base animation) */
 /* a new tile object in cell i with that letter, standing at x,y (the C++ CreateTile + RegisterTile as the board did it at the start) */
+/* T3: a pool of tile objects made ahead (C object + CreateLinkedObject("Tile"), i.e. Tile:new, which builds ~19 animations and ~18 particles per tile:
+ * ~4 ms each on the Vita, so a 10-tile refill took ~40 ms in one update). The pool is filled at the preload and topped up one tile per frame
+ * (tile_pool_fill); new_tile takes one and only registers it with its letter. The tiles exist before the original would have made them, so the
+ * script RNG is consumed in a different order; harmless while the letters are placeholders. TODO(verify) */
+#define TILE_POOL 16
+static int g_pool_n;
+static Value pool_take(void) {
+    Table *pool = reg("eng_tile_pool");
+    if (g_pool_n <= 0) return NILV;
+    Value v = table_get(pool, vnum(g_pool_n - 1));
+    table_set(L, pool, vnum(g_pool_n - 1), NILV);
+    g_pool_n--;
+    return v;
+}
+static int tile_pool_fill(int max) {
+    Table *pool = reg("eng_tile_pool");
+    int made = 0;
+    while (g_pool_n < TILE_POOL && made < max) {
+        Value cobj = new_cobj("Tile");
+        table_set(L, pool, vnum(g_pool_n), cobj);                         /* rooted before any Lua runs */
+        if (create_linked("Tile", cobj) < 0) { table_set(L, pool, vnum(g_pool_n), NILV); return made; }
+        g_pool_n++; made++;
+    }
+    return made;
+}
 static int new_tile(int i, char letter, double x, double y) {
-    Value cobj = new_cobj("Tile"), args[2];
+    Value cobj = pool_take(), args[2];
+    int pooled = cobj.t == T_TABLE;
+    if (!pooled) cobj = new_cobj("Tile");
     table_set(L, reg("eng_tiles"), vnum(i), cobj);                      /* rooted before any Lua runs */
-    if (create_linked("Tile", cobj) < 0) return -1;
+    double t0 = vm_gc_clock ? vm_gc_clock() : 0;
+    if (!pooled && create_linked("Tile", cobj) < 0) return -1;
+    double t1 = vm_gc_clock ? vm_gc_clock() : 0;
     char ch[2] = {letter, 0};
     args[0] = cobj; args[1] = vstr(vm_cstr(ch));
     if (call_global_m("gTileEngine", "RegisterTile", args, 2, NULL) < 0) return -1;
+    if (vm_gc_clock) { g_nt_link_s += t1 - t0; g_nt_reg_s += vm_gc_clock() - t1; }
     g_grid[i] = cobj;
     g_tm[i] = (TileMove){x, y, x, y, x, y, 1, 0, 0};
     Value xy[3] = {cobj, vnum(x), vnum(y)};
@@ -832,6 +867,7 @@ static int a_true(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return 
 
 int eng_battle_start(void) {
     Value args[4], out;
+    g_pool_n = 0;                                                         /* the pool lives in this VM's registry */
     {   char m[256]; fast_install(L, m, sizeof m); eng_log("%s", m); fast_set_cel_natives(i_GetCelWidth, i_GetCelHeight);
         fast_install_fai(L, m, sizeof m); eng_log("%s", m); }
     vm_slow_native_cb = slow_native; vm_slow_native_s = 0.020;   /* T3 diagnostics */   /* Particle/AnimationClass:Update in C (src/engine/fastpath.c) */
@@ -1134,6 +1170,7 @@ int eng_battle_update(double dt) {
     }
     g_bst.ticks += (unsigned long)run; g_bst.frames++; g_cur_ticks += (unsigned long)run;
     focus_check();
+    if (run > 0) tile_pool_fill(1);           /* one tile per frame back into the pool (~4 ms on the Vita) */
     Value fr = vnum(run > 0 ? run : 0);       /* UpdateF(frac): the number of updates this frame made (SexyApp passes the fraction of an update; TODO(verify)) */
     call_global_m("gBattleEngine", "UpdateF", &fr, 1, NULL);
     if (vm_gc_clock) g_bst.update_s += vm_gc_clock() - t0;
@@ -1424,6 +1461,7 @@ int eng_battle_preload(Painter *pt) {
         for (int i = 0; i < g_nfont; i++) if (font_get(i)) nf++;
         eng_log("preload: %d of %d fonts", nf, g_nfont);
     }
+    {   int made = tile_pool_fill(TILE_POOL); eng_log("preload: %d tiles made ahead for the refills (tile pool)", made); }
     attack_fx_start();                                                       /* loads the glow pam's parts */
     dict_load();                                                             /* the dictionary is decoded here, not at the first word of 3+ letters (0.4 s freeze on the Vita) */
     if (pt) { eng_battle_draw(pt); eng_log("preload: %d listed images, one full frame drawn", n); }

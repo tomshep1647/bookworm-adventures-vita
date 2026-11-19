@@ -22,10 +22,10 @@ void canvas_set_clip(Canvas *c, int x, int y, int w, int h) {
     if (c->cy1 < c->cy0) c->cy1 = c->cy0;
 }
 void canvas_clear(Canvas *c, Rgba col) {
-    for (size_t i = 0; i < (size_t)c->w * (size_t)c->h; i++) {
-        unsigned char *d = c->px + i * 4;
-        d[0] = col.r; d[1] = col.g; d[2] = col.b; d[3] = col.a;
-    }
+    size_t n = (size_t)c->w * (size_t)c->h;
+    if (col.r == col.g && col.g == col.b && col.b == col.a) { memset(c->px, col.r, n * 4); return; }   /* transparent or white: one memset */
+    unsigned char px[4] = {col.r, col.g, col.b, col.a};
+    for (size_t i = 0; i < n; i++) memcpy(c->px + i * 4, px, 4);
 }
 
 /* src over dst; dst alpha is kept at least as opaque as before (the screen is opaque) */
@@ -55,7 +55,7 @@ void canvas_fill_rect(Canvas *c, int x, int y, int w, int h, Rgba col, int mode)
 
 void canvas_blit_scaled(Canvas *c, const Image *img, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh,
                         const Rgba *tint, int mode) {
-    if (!img || !img->rgba || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+    if (!img || !img->rgba || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || (tint && tint->a == 0)) return;
     /* clamp the source rect to the image */
     if (sx < 0 || sy < 0 || sx + sw > img->w || sy + sh > img->h) {
         if (sx < 0 || sy < 0 || sx >= img->w || sy >= img->h) return;
@@ -75,6 +75,17 @@ void canvas_blit_scaled(Canvas *c, const Image *img, int sx, int sy, int sw, int
         const unsigned char *srow = img->rgba + (size_t)v * img->w * 4;
         unsigned char *drow = c->px + (size_t)j * c->w * 4;
         int u = u0, rem = r0;
+        if (sw == dw) {                                   /* unscaled: u steps by 1 */
+            for (int i = x0; i < x1; i++, u++) {
+                const unsigned char *s = srow + (size_t)u * 4;
+                unsigned a = s[3];
+                if (tint) a = a * ta / 255;
+                if (!a) continue;
+                if (tint) blend(drow + (size_t)i * 4, s[0] * tr / 255, s[1] * tg / 255, s[2] * tb / 255, a, mode);
+                else blend(drow + (size_t)i * 4, s[0], s[1], s[2], a, mode);
+            }
+            continue;
+        }
         for (int i = x0; i < x1; i++, u += uq, rem += ur) {
             if (rem >= dw) { rem -= dw; u++; }
             const unsigned char *s = srow + (size_t)u * 4;
@@ -92,7 +103,7 @@ void canvas_blit(Canvas *c, const Image *img, int sx, int sy, int sw, int sh, in
 }
 
 void canvas_blit_quad(Canvas *c, const Image *img, const GfxQuad *q) {
-    if (!img || !img->rgba || q->sw <= 0 || q->sh <= 0 || q->dw <= 0 || q->dh <= 0) return;
+    if (!img || !img->rgba || q->sw <= 0 || q->sh <= 0 || q->dw <= 0 || q->dh <= 0 || q->a == 0) return;   /* alpha 0 draws nothing (pam parts fading in/out) */
     float ca = cosf(q->angle), sa = sinf(q->angle);
     float pvx = q->dx + q->cx, pvy = q->dy + q->cy;
     float xs[4] = {q->dx, q->dx + q->dw, q->dx, q->dx + q->dw}, ys[4] = {q->dy, q->dy, q->dy + q->dh, q->dy + q->dh};
@@ -114,6 +125,45 @@ void canvas_blit_quad(Canvas *c, const Image *img, const GfxQuad *q) {
      * divide and VDIV is slow; this loop drew the arena cache in ~340 ms there). Rounding may differ from the per-pixel form in the last float bit. */
     const float kx = (float)q->sw / q->dw, ky = (float)q->sh / q->dh;
     const int full = q->r == 255 && q->g == 255 && q->b == 255;
+    if (q->angle == 0) {   /* unrotated (most parts of a static arena): ca = 1 and sa = 0 exactly, so ux steps by exactly 1 and uy is constant per row; the
+                            * pixels with 0 <= ux < dw are found once per row, and without horizontal scale u steps by 1 (the same values as the loop below) */
+        for (int py = y0; py < y1; py++) {
+            float rx = (float)x0 + 0.5f - pvx, ry = (float)py + 0.5f - pvy;
+            float ux = pvx + rx * ca + ry * sa - q->dx, uy = pvy - rx * sa + ry * ca - q->dy;
+            if (uy < 0 || uy >= q->dh) continue;
+            int v = q->sy + (int)(uy * ky);
+            if (v < 0 || v >= img->h) continue;
+            int i = 0, n = x1 - x0;
+            while (i < n && ux < 0) { ux += 1.0f; i++; }                  /* the same float steps as the general loop */
+            const unsigned char *srow = img->rgba + (size_t)v * (size_t)img->w * 4;
+            unsigned char *d = c->px + ((size_t)py * (size_t)c->w + (size_t)(x0 + i)) * 4;
+            if (kx == 1.0f) {
+                /* ux = ux_i + k exactly (whole steps from a value >= 0), so ux < dw holds for k < ceil(dw - ux_i); u = sx + (int)ux_i + k */
+                int u = q->sx + (int)ux, end = i + (int)ceilf(q->dw - ux);
+                if (end > n) end = n;
+                if (u < 0) { d += 4 * -u; i += -u; u = 0; }                /* a negative u is skipped by the general loop as well */
+                if (end - i > img->w - u) end = i + (img->w - u);
+                for (; i < end; i++, u++, d += 4) {
+                    const unsigned char *s = srow + (size_t)u * 4;
+                    unsigned a = q->a == 255 ? s[3] : s[3] * q->a / 255;
+                    if (!a) continue;
+                    if (full) blend(d, s[0], s[1], s[2], a, mode);
+                    else blend(d, s[0] * q->r / 255, s[1] * q->g / 255, s[2] * q->b / 255, a, mode);
+                }
+            } else {
+                for (; i < n && ux < q->dw; i++, ux += 1.0f, d += 4) {
+                    int u = q->sx + (int)(ux * kx);
+                    if (u < 0 || u >= img->w) continue;
+                    const unsigned char *s = srow + (size_t)u * 4;
+                    unsigned a = q->a == 255 ? s[3] : s[3] * q->a / 255;
+                    if (!a) continue;
+                    if (full) blend(d, s[0], s[1], s[2], a, mode);
+                    else blend(d, s[0] * q->r / 255, s[1] * q->g / 255, s[2] * q->b / 255, a, mode);
+                }
+            }
+        }
+        return;
+    }
     for (int py = y0; py < y1; py++) {
         float rx = (float)x0 + 0.5f - pvx, ry = (float)py + 0.5f - pvy;
         float ux = pvx + rx * ca + ry * sa - q->dx, uy = pvy - rx * sa + ry * ca - q->dy;     /* inverse rotation at the row's first pixel */
