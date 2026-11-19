@@ -77,6 +77,12 @@ int main(int argc, char **argv) {
             int x, y, b = 1, ca; double w; char nm[32];
             if (sscanf(cmd, " click %d %d %d", &x, &y, &b) >= 2) { eng_battle_mouse_move(x, y); eng_battle_mouse(x, y, b, 1); eng_battle_mouse(x, y, b, 0); }
             else if (sscanf(cmd, " move %d %d", &x, &y) == 2) eng_battle_mouse_move(x, y);
+            else if (sscanf(cmd, " repeat %d", &x) == 1) {     /* repeat N CODE: run a Lua chunk N times (profiling object creation; the subset has no loops) */
+                const char *code = strchr(strstr(cmd, "repeat") + 7, ' ');
+                char o[400]; double t0 = now_s();
+                for (int i = 0; code && i < x; i++) eng_eval(code + 1, o, sizeof o);
+                printf("repeat: %d x %s: %.2f us each (%s)\n", x, code ? code + 1 : "?", x > 0 ? (now_s() - t0) * 1e6 / x : 0.0, o);
+            }
             else if (sscanf(cmd, " play %lf", &w) == 1) {     /* update and draw at 60 Hz for SECS; prints frames whose draw or update took > 4x the median-ish */
                 for (double t = 0; t < w; t += 1.0 / 60) {
                     double t0 = now_s(); eng_battle_update(1.0 / 60); double t1 = now_s();

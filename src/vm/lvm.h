@@ -32,7 +32,7 @@ struct Str { Str *next; uint32_t hash; int len; uint8_t marked, ci; char s[1]; }
 
 typedef struct { Value k, v; } Node;
 struct Table { GCHdr gc; Value *arr; int asize; Node *node; int cap, used; Table *meta;   /* arr: keys 0..asize-1 */
-               unsigned char icase, icase_dirty; };   /* setprot 'i': case-insensitive string-key reads (lvm.c icase_get) */
+               unsigned char icase, icase_dirty; int site; };   /* site: the NEWTABLE that made it (size hints, lvm.c), 0 = none */   /* setprot 'i': case-insensitive string-key reads (lvm.c icase_get) */
 
 struct Proto {
     GCHdr gc;
@@ -42,6 +42,7 @@ struct Proto {
     int ncode; uint32_t *code;
     int nline; int *line;
     double prof_time; unsigned long long prof_insn; unsigned long prof_calls;   /* vm_prof_on: self time, instructions, calls */
+    int *site;                  /* per instruction: the NEWTABLE site id (lazily allocated; see "table size hints" in lvm.c) */
 };
 
 struct UpVal { GCHdr gc; Value *v; Value closed; UpVal *next; };

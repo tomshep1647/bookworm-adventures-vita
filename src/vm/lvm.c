@@ -108,7 +108,7 @@ static void gc_free(GCHdr *o) {
     case GCT_CLOSURE: { Closure *c = (Closure *)o;
         gc_account(-(long)(sizeof(Closure) + (size_t)(c->nup + 1) * sizeof(UpVal *))); free(c->up); break; }
     case GCT_PROTO: { Proto *p = (Proto *)o;
-        gc_account(-(long)proto_bytes(p)); free(p->k); free(p->p); free(p->code); free(p->line); break; }
+        gc_account(-(long)proto_bytes(p)); free(p->k); free(p->p); free(p->code); free(p->line); free(p->site); break; }
     case GCT_UPVAL: gc_account(-(long)sizeof(UpVal)); break;
     }
     free(o);
@@ -420,10 +420,42 @@ static inline Value *tget_str(const Table *t, const Str *s) {
 }
 Value table_gets(Table *t, const char *k) { return table_get(t, vstr(vm_cstr(k))); }
 
+/* ---- table size hints (T3: the Vita spent most of the stage change growing the ~40-field tables of ~400 new objects, 5 rehashes and
+ * reallocations each). Every NEWTABLE instruction gets a site id; a table remembers its site, and when it rehashes the site's hint is raised to
+ * the new hash size (at most 64 slots). The next table made there starts with that size. Only the hash part; the bytecode's own size operands
+ * are 0 at these sites. Effect on behaviour: pairs()/next() order of string-keyed tables can differ (it already differs from the original game's
+ * hash order); nothing else. Ids index a global array, so a freed function leaves no dangling pointer. */
+#define SITE_MAXLOG 6
+static unsigned char *g_site_hint; static int g_nsite, g_capsite;
+static int site_id(Proto *p, int pcidx) {
+    if (!p->site) { p->site = (int *)calloc((size_t)p->ncode, sizeof(int)); if (!p->site) return 0; }
+    if (!p->site[pcidx]) {
+        if (g_nsite + 1 >= g_capsite) {
+            int nc = g_capsite ? g_capsite * 2 : 1024;
+            unsigned char *nh = (unsigned char *)realloc(g_site_hint, (size_t)nc);
+            if (!nh) return 0;
+            memset(nh + g_capsite, 0, (size_t)(nc - g_capsite)); g_site_hint = nh; g_capsite = nc;
+        }
+        p->site[pcidx] = ++g_nsite;
+    }
+    return p->site[pcidx];
+}
+static Table *newtable_at(Proto *p, int pcidx) {
+    Table *t = vm_newtable();
+    int id = site_id(p, pcidx);
+    t->site = id;
+    unsigned h = id ? g_site_hint[id] : 0;
+    if (h) {
+        t->node = (Node *)calloc((size_t)1 << h, sizeof(Node));
+        if (t->node) { t->cap = 1 << h; gc_account((long)t->cap * (long)sizeof(Node)); }
+    }
+    return t;
+}
 static void trehash(Table *t) {
     int live = 0;
     for (int i = 0; i < t->cap; i++) if (t->node[i].k.t != T_NIL && t->node[i].v.t != T_NIL) live++;
     int nc = 4; while (nc < live * 2 + 2) nc <<= 1;
+    if (t->site) { unsigned lg = 0; while ((1 << lg) < nc) lg++; if (lg > SITE_MAXLOG) lg = SITE_MAXLOG; if (lg > g_site_hint[t->site]) g_site_hint[t->site] = (unsigned char)lg; }
     Node *old = t->node; int oc = t->cap;
     t->node = (Node *)calloc((size_t)nc, sizeof(Node)); t->cap = nc; t->used = 0;
     for (int i = 0; i < oc; i++) {
@@ -959,7 +991,7 @@ static int luaV_exec_inner(VM *L, Closure *cl, Value *base, int nargs) {
         case 7: case 37: case 39: vm_setindex(L, vtab(L->globals), k[GBX(ins)], *ra); break;  /* SETGLOBAL; 37 = the second form for ALLCAPS names (WORD_MASTER_TT = 0) */
         case 8: { UpVal *uv = cl->up[GB(ins)]; *uv->v = *ra; gc_barrier(&uv->gc, *ra); break; }   /* SETUPVAL */
         case 9: case 38: case 40: { Value key = *RKB(ins), val = *RKC(ins); vm_setindex(L, *ra, key, val); break; } /* SETTABLE */
-        case 10: *ra = vtab(vm_newtable()); GC_STEP(L); break;   /* NEWTABLE (safepoint) */
+        case 10: *ra = vtab(newtable_at(p, (int)(pc - 1 - p->code))); GC_STEP(L); break;   /* NEWTABLE (safepoint; size hint per site) */
         case 11: { Value obj = base[GB(ins)]; Value key = *RKC(ins); ra[1] = obj; *ra = vm_index(L, obj, key); break; } /* SELF */
         case 12: case 13: case 14: case 15: case 17: {                       /* ADD SUB MUL DIV MOD */
             double x, y; arith_num(L, RKB(ins), &x); arith_num(L, RKC(ins), &y);
