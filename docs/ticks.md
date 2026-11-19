@@ -36,3 +36,8 @@ frame 1500, not 1509. Candidates left: a log write stalling on the card (the men
 on a write), a first-time texture upload, or the system. The menu now logs through the background writer (so a card stall cannot hold a frame) and every menu
 frame over 50 ms gets a `slow menu frame` line splitting it into stat lines/log, pad poll, events, Lex update, paint (with texture uploads and their time),
 compose and present. TODO(verify): the next log names the part, or shows no slow frame at all.
+
+## Very slow updates (T3, 2026-11-19)
+When one update takes longer than 25 ms (the stage change's EndBattle: ~48 ms on the Vita), the frame stops there and gives the rest of its
+updates back to the schedule (`ticksched_giveback`): they run in the next frames within the usual cap of 3, so no game time is lost; only the
+frame that was already slow is not made slower. Test: tests/schedtest.c ("giveback").

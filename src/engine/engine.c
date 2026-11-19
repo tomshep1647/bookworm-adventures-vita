@@ -55,9 +55,19 @@ static Table *reg(const char *name) {     /* a table kept in the registry (roote
 }
 static const char *str_arg(Value *a, int n, int i) { return i < n && a[i].t == T_STR ? a[i].v.s->s : NULL; }
 static double num_arg(Value *a, int n, int i, double def) { return i < n && a[i].t == T_NUM ? a[i].v.n : def; }
+/* the hidden fields (__img, __gfx, __font, __app, ...) interned once per VM: hidden_id runs for every native that takes self (T3) */
+static struct { const char *lit; Str *s; } g_hid[16];
+static int g_nhid;
+static Table *g_hid_root;
+static Str *hid_key(const char *field) {
+    for (int i = 0; i < g_nhid; i++) if (g_hid[i].lit == field || strcmp(g_hid[i].lit, field) == 0) return g_hid[i].s;
+    Str *k = vm_cstr(field);
+    if (g_nhid < 16 && g_hid_root) { table_set(L, g_hid_root, vnum(g_nhid), vstr(k)); g_hid[g_nhid].lit = field; g_hid[g_nhid].s = k; g_nhid++; }   /* rooted */
+    return k;
+}
 static int hidden_id(Value obj, const char *field) {
     if (obj.t != T_TABLE) return -1;
-    Value v = table_gets(obj.v.h, field);
+    Value v = table_get(obj.v.h, vstr(hid_key(field)));
     return v.t == T_NUM ? (int)v.v.n : -1;
 }
 
@@ -102,12 +112,20 @@ static Table *new_class(const char *name, const Reg *methods, const char *const 
     Table *m = vm_newtable();
     table_sets(L, mt, "__methods", vtab(m));
     table_sets(L, mt, "__class", vstr(vm_cstr(name)));
-    table_sets(L, mt, "__index", vcf(class_index));
+    /* T3: __index is the methods table itself (a method call is a plain table lookup, no C call); only a miss reaches class_index, through
+     * the methods table's own metatable, which carries the same __methods/__class/__stubs keys for the report */
+    table_sets(L, mt, "__index", vtab(m));
+    Table *mm = vm_newtable();
+    vm_setmeta(m, mm);
+    table_sets(L, mm, "__methods", vtab(m));
+    table_sets(L, mm, "__class", vstr(vm_cstr(name)));
+    table_sets(L, mm, "__index", vcf(class_index));
     for (const Reg *r = methods; r && r->name; r++) table_sets(L, m, r->name, vcf(r->fn));
     if (stubs) {
         Table *s = vm_newtable();
         for (const char *const *p = stubs; *p; p++) table_sets(L, s, *p, vbool(1));
         table_sets(L, mt, "__stubs", vtab(s));
+        table_sets(L, mm, "__stubs", vtab(s));
     }
     return mt;
 }
@@ -920,7 +938,8 @@ int eng_init(const char *data, char *err, int errsz) {
     L = vm_new();
     class_keys();
     {   Table *kr = vm_newtable(); table_sets(L, L->registry, "eng_class_keys", vtab(kr));      /* rooted: the cached keys must not be collected */
-        table_set(L, kr, vnum(0), vstr(g_k_methods)); table_set(L, kr, vnum(1), vstr(g_k_class)); table_set(L, kr, vnum(2), vstr(g_k_stubs)); }
+        table_set(L, kr, vnum(0), vstr(g_k_methods)); table_set(L, kr, vnum(1), vstr(g_k_class)); table_set(L, kr, vnum(2), vstr(g_k_stubs));
+        g_hid_root = vm_newtable(); table_sets(L, L->registry, "eng_hidden_keys", vtab(g_hid_root)); g_nhid = 0; }
     vm_openlibs(L);
     register_all();
     return 0;

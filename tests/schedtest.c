@@ -77,6 +77,16 @@ int main(void) {
         ticksched_advance(&s, 1.0 / 60, 3); ticksched_reset(&s);
         check(s.units == 0 && ticksched_advance(&s, 1.0 / 60, 3) == 1, "reset: nothing owed, the next frame runs 1"); }
 
+    {   /* giveback: a frame that ran only 1 of its 2 updates runs the other in the next frame; nothing is lost, the 5-per-3-frames rate holds */
+        TickSched s; memset(&s, 0, sizeof s); ticksched_reset(&s);
+        int total = 0;
+        for (int f = 0; f < 30; f++) {
+            int run = ticksched_advance(&s, 1.0 / 60, 3);
+            if (f == 10 && run > 1) { ticksched_giveback(&s, run - 1); run = 1; }
+            total += run;
+        }
+        check(total == 50 && s.dropped == 0, "giveback: the deferred update runs in a later frame (50 updates in 30 frames, none dropped)");
+    }
     printf("schedtest: %d passed, %d failed\n", pass, fail);
     return fail;
 }

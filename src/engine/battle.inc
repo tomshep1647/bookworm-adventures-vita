@@ -1171,6 +1171,11 @@ int eng_battle_update(double dt) {
             }
         }
         if (prof) vm_prof_on = 0;
+        if (n + 1 < run && vm_gc_clock && vm_gc_clock() - t0 > 0.025) {   /* T3: a very slow update: the frame's remaining updates go to the next frames */
+            ticksched_giveback(&g_ts, run - n - 1);
+            run = n + 1;
+            break;
+        }
     }
     g_bst.ticks += (unsigned long)run; g_bst.frames++; g_cur_ticks += (unsigned long)run;
     focus_check();

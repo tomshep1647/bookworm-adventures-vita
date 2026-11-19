@@ -16,4 +16,7 @@ void ticksched_reset(TickSched *s);                       /* units owed = 0 (aft
 /* adds dt seconds; returns the updates to run now (0..max_ticks). If more were owed, the excess is dropped and nothing stays owed
  * (a slow frame must not make the next one slower). */
 int ticksched_advance(TickSched *s, double dt, int max_ticks);
+/* n of the updates ticksched_advance returned were not run (the frame stopped early after a very slow update): they are owed again and run in
+ * the next frames, within the usual cap (T3: a 48 ms update plus the frame's second update and its draw made a 60 ms frame) */
+void ticksched_giveback(TickSched *s, int n);
 #endif

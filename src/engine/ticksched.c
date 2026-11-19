@@ -25,3 +25,9 @@ int ticksched_advance(TickSched *s, double dt, int max_ticks) {
     s->ticks += (unsigned long)run;
     return run;
 }
+
+void ticksched_giveback(TickSched *s, int n) {
+    if (n <= 0) return;
+    s->units += (long)n * TS_TICK;
+    s->ticks -= (unsigned long)n;
+}

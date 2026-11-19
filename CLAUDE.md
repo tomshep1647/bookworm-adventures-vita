@@ -139,6 +139,8 @@ LuaPlus-style **Lua 5.0** dialect. Summary:
   All 621 scripts loaded in one VM: 3.6 MB live heap (PC, 64-bit). One VM per process (collector state is global).
 - All script-caused reads go through `vm_readfile` / `vm_read_hook` (lvm.h); hosts point the hook at `fs_read` so
   scripts load from main.pak. The VM itself stays free of src/res.
+- **Table size hints (T3):** each NEWTABLE site remembers the hash size its tables grew to (max 64 slots) and presizes the next ones
+  (lvm.c "table size hints"). pairs() order of string-keyed tables can differ from before (it already differs from the original game's).
 - The loader needs a search path: scripts call `dofile("ClassLink.lua")` and `dofile("scripts/MiniGames/X.lua")`; the files are
   `.luc`. See `vm_searchpath` in lvm.c.
 
