@@ -205,8 +205,9 @@ FORCE:
 # vmtest.c becomes a function the Vita app calls (Triangle on the test screen)
 $(VB)/obj/tests/vmtest.o: VCFLAGS += -Dmain=vmtest_main -DVMTEST_PAK -DVMTEST_LOG
 
-$(VB)/bookworm.elf: $(VITA_OBJ)
-	$(VCC) -Wl,-q $(VITA_OBJ) -o $@ $(VITA_LIBS)
+# scripts/vita_link.sh: links, and relinks with a small pad when the code ends too close to the data segment for vita-elf-create's SCE data
+$(VB)/bookworm.elf: $(VITA_OBJ) scripts/vita_link.sh
+	scripts/vita_link.sh $@ $(VCC) $(VBIN)/arm-vita-eabi-readelf -- $(VITA_OBJ) $(VITA_LIBS)
 $(VB)/eboot.bin: $(VB)/bookworm.elf
 	$(VBIN)/vita-elf-create $< $(VB)/bookworm.velf
 	$(VBIN)/vita-make-fself -s $(VB)/bookworm.velf $@

@@ -9,8 +9,14 @@
  * except in time. Returns the number installed (0..2); msg gets one log line. Safe to call again (no-op once installed). */
 int fast_install(VM *L, char *msg, size_t msgsz);
 extern int fast_enabled;          /* 0: every call goes to the original Lua function (A/B runs and the equivalence test) */
-typedef struct { unsigned long part_fast, part_slow, anim_fast, anim_slow; } FastStats;
+/* why a Particle:Update took the Lua path: prevent_offscreen = true (it calls the image's GetCelWidth/Height), a missing/non-number field of the particle,
+ * no mAnim table or its offsets, mAnim.mColor.a missing while fading, math.abs/sqrt not the VM's own, other (disabled, bad self) */
+enum { PW_OFFSCREEN, PW_FIELDS, PW_ANIM, PW_COLOR, PW_MATH, PW_OTHER, PW_N };
+typedef struct { unsigned long part_fast, part_slow, anim_fast, anim_slow, part_why[PW_N], part_offscreen_c, part_offscreen_done; } FastStats;   /* offscreen_c: Update(true) run in C; _done: of those, ended off screen */
 FastStats fast_stats(int reset);
+/* the host's Image:GetCelWidth / GetCelHeight natives (pure, return one number). Once set, Particle:Update(true) (prevent_offscreen, lines 99-106: the gravestone,
+ * the altar and explosion particles) runs in C too when the particle's mAnim.mImage resolves to exactly these. */
+void fast_set_cel_natives(CFn w, CFn h);
 /* the original Lua functions (NILV if not installed): the equivalence test calls them side by side with the natives */
 Value fast_orig_particle(void);
 Value fast_orig_anim(void);

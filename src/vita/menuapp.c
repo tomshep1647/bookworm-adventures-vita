@@ -337,6 +337,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
             gfx_painter_scene(&gp, "battle", TEX_BUDGET);        /* TODO: base the budget on the texprobe measurement (docs/vita.md) */
             eng_set_painter(&gp.base);
             eng_cursor_overlay = 1;                             /* the D-pad cursor frame over the board (ours; the original had a mouse) */
+            eng_slow_tick_prof = 0;      /* T3 diagnostics: 2 profiles the updates of the attack, death and stage change (slows them); a slow one prints its top functions */
             int rc = eng_battle_start();
             log_line("battle: start %s in %.2f s, %d missing native(s)", rc == 0 ? "ok" : "FAILED", cfg->now() - bs, eng_missing_count());
             log_gc_mem("after battle start");
@@ -360,6 +361,8 @@ int menuapp_run(const MenuAppCfg *cfg) {
         if (in_battle) {
             double a = cfg->now();
             double lg_a = log_spent();
+            PgStats sf0 = gfx_painter_stats(&gp);
+            unsigned long ld_n0; double ld_ms0; eng_load_stats(&ld_n0, &ld_ms0);
             /* the frame clock: the time between the last two returns from present (vblank-locked), not "now" at the start of the update, which moves with
              * whatever ran since the vblank (a 2 ms gc slice, input handling, a log hand-off) and pushed frames off the 60 Hz grid (docs/ticks.md) */
             double fdt = pres_prev - pres_prev2;
@@ -385,6 +388,13 @@ int menuapp_run(const MenuAppCfg *cfg) {
                 log_heap_report("debug gc", bframes);
             }
             double gc_t = cfg->now() - g0;
+            if (end - a > 0.040) {       /* T3: a slow battle frame, with what loaded in it (image decodes, pam loads, texture uploads) */
+                PgStats sf1 = gfx_painter_stats(&gp);
+                unsigned long ld_n1; double ld_ms1; eng_load_stats(&ld_n1, &ld_ms1);
+                log_line("slow battle frame %d: %.1f ms = update %.1f + draw %.1f + present %.1f; loads in it: %lu (%.1f ms), texture uploads %lu (%.1f ms); state %s",
+                         bframes + 1, (end - a) * 1000, (b - a) * 1000, (c - b) * 1000, (end - c) * 1000, ld_n1 - ld_n0, ld_ms1 - ld_ms0,
+                         sf1.uploads - sf0.uploads, sf1.upload_ms - sf0.upload_ms, eng_battle_state_name());
+            }
             log_tick();                  /* flushes the buffered log when 5 s are due; counted in this frame's tail */
             pf.valid = 1; pf.ft = frame_start; pf.a = a; pf.b = b; pf.c = c; pf.end = end; pf.lg0 = lg_top; pf.lgup = lg_b - lg_a; pf.gc = gc_t;
             bframes++; bwin++;

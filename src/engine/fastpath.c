@@ -24,13 +24,15 @@ enum {
     K_mDone, K_mDelay, K_mDelayStep, K_mRotAngle, K_mRotSpeed, K_mAtTarget, K_mAnim, K_mXOff, K_mVX, K_mVY, K_mGravity, K_mYOff, K_mDX, K_mDY,
     K_mTargetDX, K_mTargetDY, K_mTargetD, K_mDieAfterTarget, K_mResistanceFactor, K_mAlphaFadeRate, K_mColor, K_a, K_Update, K_math, K_abs, K_sqrt,
     K_mPaused, K_mUpdateCnt, K_mStartDelay, K_mRepeatDelayCounter, K_mPulse, K_mPulseDir, K_mPulseIntensity, K_mPulseSpeed, K_mPulseMax, K_mPulseOnce,
-    K_mPulseMin, K_mFadeDir, K_mFadeRate, K_mRandomize, K_mPingPong, K_mPingPongDir, K_mCel, K_mMaxCels, K_mRepeat, K_mRepeatDelay, NK
+    K_mPulseMin, K_mFadeDir, K_mFadeRate, K_mRandomize, K_mPingPong, K_mPingPongDir, K_mCel, K_mMaxCels, K_mRepeat, K_mRepeatDelay,
+    K_mImage, K_GetCelWidth, K_GetCelHeight, K_gAppWidth, K_gAppHeight, NK
 };
 static const char *const knames[NK] = {
     "mDone", "mDelay", "mDelayStep", "mRotAngle", "mRotSpeed", "mAtTarget", "mAnim", "mXOff", "mVX", "mVY", "mGravity", "mYOff", "mDX", "mDY",
     "mTargetDX", "mTargetDY", "mTargetD", "mDieAfterTarget", "mResistanceFactor", "mAlphaFadeRate", "mColor", "a", "Update", "math", "abs", "sqrt",
     "mPaused", "mUpdateCnt", "mStartDelay", "mRepeatDelayCounter", "mPulse", "mPulseDir", "mPulseIntensity", "mPulseSpeed", "mPulseMax", "mPulseOnce",
-    "mPulseMin", "mFadeDir", "mFadeRate", "mRandomize", "mPingPong", "mPingPongDir", "mCel", "mMaxCels", "mRepeat", "mRepeatDelay"};
+    "mPulseMin", "mFadeDir", "mFadeRate", "mRandomize", "mPingPong", "mPingPongDir", "mCel", "mMaxCels", "mRepeat", "mRepeatDelay",
+    "mImage", "GetCelWidth", "GetCelHeight", "gAppWidth", "gAppHeight"};
 static Str *K[NK];                 /* interned; kept alive by the registry table "eng_fast" */
 static Value g_part, g_anim, g_abs, g_sqrt;   /* zero = nil until installed */   /* originals and math natives (also in the registry) */
 Value fast_orig_particle(void) { return g_part; }
@@ -40,6 +42,17 @@ Value fast_orig_anim(void) { return g_anim; }
 static int truthy(Value v) { return !(v.t == T_NIL || (v.t == T_BOOL && !v.v.b)); }
 static Value *num(Table *t, int k) { Value *p = vm_rawslot(t, K[k]); return p && p->t == T_NUM ? p : NULL; }
 static int same_cf(Value a, Value b) { return a.t == T_CFUNC && b.t == T_CFUNC && a.v.f == b.v.f; }
+/* the host's Image:GetCelWidth / GetCelHeight natives (fast_set_cel_natives): pure, one number result. NULL = prevent_offscreen always takes the Lua path. */
+static CFn g_celw, g_celh;
+static int call_on_stack(VM *L, Value fn, const Value *args, int n, int keep);
+void fast_set_cel_natives(CFn w, CFn h) { g_celw = w; g_celh = h; }
+static int is_cf(Value v, CFn f) { return f && v.t == T_CFUNC && v.v.f == f; }
+/* img:GetCelWidth() through the registered native: its one number result */
+static double cel_call(VM *L, CFn f, Value img) {
+    int r = call_on_stack(L, vcf(f), &img, 1, 1);
+    if (r < 1 || L->rbuf[0].t != T_NUM) vm_error(L, "attempt to perform arithmetic on a %s value", r < 1 ? "nil" : vm_typename(L->rbuf[0].t));
+    return L->rbuf[0].v.n;
+}
 
 /* fn(args) on the VM stack above the native's own frame; results copied to rbuf (what a native returns). Errors propagate as in the Lua path. */
 static int call_on_stack(VM *L, Value fn, const Value *args, int n, int keep) {
@@ -121,22 +134,31 @@ static int anim_native(VM *L, Value *a, int n) { anim_run(L, n > 0 ? a[0] : NILV
 static int ret_b(VM *L, int b) { return vm_ret(L, vbool(b)); }
 static int part_native(VM *L, Value *a, int n) {
     Table *s, *an;
-    Value self, anim, *done, *att, *dly, *dstp, *rot, *rsp, *vx, *vy, *grav, *dx, *dy, *tdx, *tdy, *td, *res, *afr, *xo, *yo, *ca = NULL;
-    if (!fast_enabled || n < 1 || a[0].t != T_TABLE || (n > 1 && truthy(a[1]))) goto slow;   /* 99-106: prevent_offscreen calls the image's GetCelWidth/Height */
+    Value self, anim, img = NILV, *done, *att, *dly, *dstp, *rot, *rsp, *vx, *vy, *grav, *dx, *dy, *tdx, *tdy, *td, *res, *afr, *xo, *yo, *ca = NULL, *aw = NULL, *ah = NULL;
+    int offs = 0;
+    int why = PW_OTHER;
+    if (!fast_enabled || n < 1 || a[0].t != T_TABLE) goto slow;
+    offs = n > 1 && truthy(a[1]);                                            /* 99-106 run only with prevent_offscreen */
+    if (offs && !g_celw) { why = PW_OFFSCREEN; goto slow; }   /* 99-106: prevent_offscreen calls the image's GetCelWidth/Height */
     self = a[0]; s = self.v.h;
     if (!(done = vm_rawslot(s, K[K_mDone])) || !(att = vm_rawslot(s, K[K_mAtTarget])) || !(dly = num(s, K_mDelay)) || !(dstp = num(s, K_mDelayStep)) ||
         !(rot = num(s, K_mRotAngle)) || !(rsp = num(s, K_mRotSpeed)) || !(vx = num(s, K_mVX)) || !(vy = num(s, K_mVY)) || !(grav = num(s, K_mGravity)) ||
         !(dx = num(s, K_mDX)) || !(dy = num(s, K_mDY)) || !(tdx = num(s, K_mTargetDX)) || !(tdy = num(s, K_mTargetDY)) || !(td = num(s, K_mTargetD)) ||
-        !(res = num(s, K_mResistanceFactor)) || !(afr = num(s, K_mAlphaFadeRate)))
-        goto slow;
+        !(res = num(s, K_mResistanceFactor)) || !(afr = num(s, K_mAlphaFadeRate))) { why = PW_FIELDS; goto slow; }
     anim = vm_getmember(L, self, KV(K_mAnim));
-    if (anim.t != T_TABLE) goto slow;
+    if (anim.t != T_TABLE) { why = PW_ANIM; goto slow; }
     an = anim.v.h;
-    if (!(xo = num(an, K_mXOff)) || !(yo = num(an, K_mYOff))) goto slow;
-    if (0 < afr->v.n) { Value c = vm_gettable(L, anim, KV(K_mColor)); if (c.t != T_TABLE || !(ca = num(c.v.h, K_a))) goto slow; }
+    if (!(xo = num(an, K_mXOff)) || !(yo = num(an, K_mYOff))) { why = PW_ANIM; goto slow; }
+    if (0 < afr->v.n) { Value c = vm_gettable(L, anim, KV(K_mColor)); if (c.t != T_TABLE || !(ca = num(c.v.h, K_a))) { why = PW_COLOR; goto slow; } }
+    if (offs) {   /* 100-103 read mAnim.mImage, call its GetCelWidth/GetCelHeight and compare with the globals gAppWidth/gAppHeight: all checked here, before any write
+                   * (the writes above line 99 touch none of them); the natives must be the host's own (pure, one number), the globals plain numbers */
+        img = vm_gettable(L, anim, KV(K_mImage));
+        if (img.t != T_TABLE || !is_cf(vm_gettable(L, img, KV(K_GetCelWidth)), g_celw) || !is_cf(vm_gettable(L, img, KV(K_GetCelHeight)), g_celh) ||
+            !(aw = num(L->globals, K_gAppWidth)) || !(ah = num(L->globals, K_gAppHeight)) || L->globals->meta) { why = PW_OFFSCREEN; goto slow; }
+    }
     {   Value m = vm_getmember(L, self, KV(K_math));
-        if (m.t != T_TABLE || !same_cf(vm_gettable(L, m, KV(K_abs)), g_abs) || !same_cf(vm_gettable(L, m, KV(K_sqrt)), g_sqrt)) goto slow; }
-    g_st.part_fast++;
+        if (m.t != T_TABLE || !same_cf(vm_gettable(L, m, KV(K_abs)), g_abs) || !same_cf(vm_gettable(L, m, KV(K_sqrt)), g_sqrt)) { why = PW_MATH; goto slow; } }
+    g_st.part_fast++; if (offs) g_st.part_offscreen_c++;
 
     if (truthy(*done)) return ret_b(L, 1);                                   /* 61 */
     if (0 < dly->v.n) dly->v.n = dly->v.n - dstp->v.n;                       /* 62 */
@@ -159,6 +181,10 @@ static int part_native(VM *L, Value *a, int n) {
     }
     vx->v.n = vx->v.n * res->v.n;                                            /* 96 */
     vy->v.n = vy->v.n * res->v.n;                                            /* 97 */
+    if (offs && (xo->v.n + cel_call(L, g_celw, img) < 0 || aw->v.n < xo->v.n || ah->v.n < yo->v.n || yo->v.n + cel_call(L, g_celh, img) < 0)) {   /* 99-106 */
+        g_st.part_offscreen_done++;
+        *done = vbool(1); return ret_b(L, 1);
+    }
     if (0 < afr->v.n && 0 < ca->v.n) {                                       /* 111-119 */
         ca->v.n = ca->v.n - afr->v.n;
         if (ca->v.n <= 0) { *ca = vnum(0); *done = vbool(1); return ret_b(L, 1); }
@@ -172,7 +198,7 @@ static int part_native(VM *L, Value *a, int n) {
     if (truthy(vm_gettable(L, anim, KV(K_mDone)))) { vm_setmember(L, self, KV(K_mDone), vbool(1)); return ret_b(L, 1); }
     return ret_b(L, 0);                                                      /* 129 */
 slow:
-    g_st.part_slow++;
+    g_st.part_slow++; g_st.part_why[why]++;
     return call_on_stack(L, g_part, a, n, 1);
 }
 

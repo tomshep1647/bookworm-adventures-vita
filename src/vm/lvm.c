@@ -835,6 +835,8 @@ static int isfalse(Value v) { return v.t == T_NIL || (v.t == T_BOOL && !v.v.b); 
 /* ------------------------------------------------------------------ call */
 static int luaV_exec_inner(VM *L, Closure *cl, Value *base, int nargs);
 int vm_prof_on;
+double vm_slow_native_s;
+void (*vm_slow_native_cb)(VM *L, CFn f, double seconds);
 static Proto *prof_cur; static double prof_last_t; static unsigned long long prof_last_i;
 static void prof_flush(VM *L) {
     double t = vm_gc_clock ? vm_gc_clock() : 0;
@@ -862,10 +864,16 @@ int vm_call(VM *L, Value *f, int nargs) {
     if (f->t == T_LFUNC) return luaV_exec(L, f->v.c, f + 1, nargs);
     if (f->t == T_CFUNC) {
         L->top = f + 1 + nargs;
-        double nt0 = vm_prof_on && vm_gc_clock ? vm_gc_clock() : 0;
-        int n = f->v.f(L, f + 1, nargs);
+        int timed = vm_gc_clock && (vm_prof_on || vm_slow_native_s > 0);
+        double nt0 = timed ? vm_gc_clock() : 0;
+        CFn fn = f->v.f;
+        int n = fn(L, f + 1, nargs);
         g_stats.native_calls++;
-        if (vm_prof_on && vm_gc_clock) g_stats.native_s += vm_gc_clock() - nt0;
+        if (timed) {
+            double dt = vm_gc_clock() - nt0;
+            if (vm_prof_on) g_stats.native_s += dt;
+            if (vm_slow_native_s > 0 && dt > vm_slow_native_s && vm_slow_native_cb) vm_slow_native_cb(L, fn, dt);
+        }
         touch(L, f + n);
         for (int i = 0; i < n; i++) f[i] = L->rbuf[i];
         return n;

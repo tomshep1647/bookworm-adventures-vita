@@ -116,6 +116,9 @@ static Value new_object(Table *mt, const char *field, int id) {
 }
 
 /* ------------------------------------------------------------------ images */
+static int g_img_log_lazy;     /* set once the battle's preload is done */
+static unsigned long g_load_n; static double g_load_ms;     /* image decodes and pam loads so far (eng_load_stats: the Vita's slow-frame lines) */
+void eng_load_stats(unsigned long *n, double *ms) { if (n) *n = g_load_n; if (ms) *ms = g_load_ms; }
 static int img_slot(const char *key, int res) {
     for (int i = 0; i < g_nimg; i++) if (strcmp(g_img[i].key, key) == 0) return i;
     if (g_nimg == g_capimg) {
@@ -139,8 +142,13 @@ static EImg *img_get(int id) {
         const char *path = e->res >= 0 ? g_man.res[e->res].path : e->key;
         char err[512];
         if (e->res >= 0) { e->cols = g_man.res[e->res].cols; e->rows = g_man.res[e->res].rows; }
+        double t0 = vm_gc_clock ? vm_gc_clock() : 0;
         if (img_load(&e->img, path, err, sizeof err, NULL, 0) == 0) e->state = 1;
         else { e->state = -1; eng_log("image %s: %s", e->key, err); }
+        double ms = vm_gc_clock ? (vm_gc_clock() - t0) * 1000 : 0.0;
+        g_load_n++; g_load_ms += ms;
+        if (g_img_log_lazy && e->state == 1)       /* after the battle's preload: a decode in the middle of play (a frame hitch; T3) */
+            eng_log("image decoded during play: %s %dx%d in %.1f ms", e->key, e->img.w, e->img.h, ms);
     }
     return e;
 }
@@ -203,8 +211,12 @@ static EFont *font_get(int id) {
     if (id < 0 || id >= g_nfont) return NULL;
     EFont *f = &g_font[id];
     if (f->state == 0) {
+        double t0 = vm_gc_clock ? vm_gc_clock() : 0;
         if (font_load(&f->font, g_man.res[f->res].path) == 0) f->state = 1;
         else { f->state = -1; eng_log("font %s: %s", g_man.res[f->res].id, f->font.err); }
+        double ms = vm_gc_clock ? (vm_gc_clock() - t0) * 1000 : 0.0;
+        g_load_n++; g_load_ms += ms;
+        if (g_img_log_lazy) eng_log("font loaded during play: %s in %.1f ms", g_man.res[f->res].id, ms);
     }
     return f->state == 1 ? f : NULL;
 }
@@ -286,6 +298,56 @@ static int g_FillRect(VM *Lx, Value *a, int n) {
     GState *s = &gx->st[gx->depth];
     canvas_fill_rect(c, (int)num_arg(a, n, 1, 0) + s->tx, (int)num_arg(a, n, 2, 0) + s->ty, (int)num_arg(a, n, 3, 0),
                      (int)num_arg(a, n, 4, 0), s->color, s->mode);
+    return 0;
+}
+/* PolyFillAA(points, n): Sexy's anti-aliased filled polygon in the current colour. The only callers are WordBubble:Draw (an enemy's speech bubble): the bubble's
+ * 3-point tail toward the speaker's head (mPAMCoords.HEAD), first mTailShadowPoints in black (the same points 3 px lower) and then mTailPoints in white.
+ * points: a 0-based list of Common.Point tables {mX, mY}. Ours: scanlines at pixel centres between the leftmost and rightmost edge crossing (right for convex
+ * shapes, which a triangle is), the two end pixels of each row drawn with their partial coverage as alpha (horizontal anti-aliasing only). TODO(verify) against
+ * the original's edges (a native screenshot of a speech bubble). */
+static void gfx_fill(EGfx *gx, int x, int y, int w, int h, Rgba c) {
+    if (w <= 0 || h <= 0 || c.a == 0) return;
+    GState *s = &gx->st[gx->depth];
+    if (gx_screen(gx)) { if (g_pt) g_pt->fill(g_pt, x + s->tx, y + s->ty, w, h, c); return; }
+    Canvas *cv = gfx_canvas(gx);
+    if (cv) canvas_fill_rect(cv, x + s->tx, y + s->ty, w, h, c, s->mode);
+}
+static int g_PolyFillAA(VM *Lx, Value *a, int n) {
+    (void)Lx; EGfx *gx = self_gfx(a, n);
+    if (!gx || n < 2 || a[1].t != T_TABLE) return 0;
+    int np = (int)num_arg(a, n, 2, table_len(a[1].v.h));
+    double px[16], py[16];
+    if (np > 16) np = 16;
+    int k = 0;
+    for (int i = 0; i < np; i++) {
+        Value p = table_get(a[1].v.h, vnum(i));
+        if (p.t != T_TABLE) continue;
+        Value x = table_gets(p.v.h, "mX"), y = table_gets(p.v.h, "mY");
+        if (x.t != T_NUM || y.t != T_NUM) continue;
+        px[k] = x.v.n; py[k] = y.v.n; k++;
+    }
+    if (k < 3) return 0;
+    double y0 = py[0], y1 = py[0];
+    for (int i = 1; i < k; i++) { if (py[i] < y0) y0 = py[i]; if (py[i] > y1) y1 = py[i]; }
+    Rgba c = gx->st[gx->depth].color;
+    for (int row = (int)floor(y0); row < (int)ceil(y1); row++) {
+        double yc = row + 0.5, xl = 1e9, xr = -1e9;
+        for (int i = 0; i < k; i++) {
+            int j = (i + 1) % k;
+            double ya = py[i], yb = py[j];
+            if ((yc < ya && yc < yb) || (yc > ya && yc > yb) || ya == yb) continue;
+            double x = px[i] + (yc - ya) * (px[j] - px[i]) / (yb - ya);
+            if (x < xl) xl = x;
+            if (x > xr) xr = x;
+        }
+        if (xr < xl) continue;
+        int il = (int)floor(xl), ir = (int)floor(xr);
+        if (il == ir) { Rgba e = c; e.a = (unsigned char)(c.a * (xr - xl) + 0.5); gfx_fill(gx, il, row, 1, 1, e); continue; }
+        Rgba e = c;
+        e.a = (unsigned char)(c.a * (il + 1 - xl) + 0.5); gfx_fill(gx, il, row, 1, 1, e);     /* left end: the covered part of the pixel */
+        gfx_fill(gx, il + 1, row, ir - il - 1, 1, c);
+        e.a = (unsigned char)(c.a * (xr - ir) + 0.5); gfx_fill(gx, ir, row, 1, 1, e);         /* right end */
+    }
     return 0;
 }
 static int g_SetColorizeImages(VM *Lx, Value *a, int n) {
@@ -555,7 +617,11 @@ static int s_LoadPAMFile(VM *Lx, Value *a, int n) {
     if (n < 3 || a[2].t != T_NUM) vm_error(Lx, "LoadPAMFile: the PAM id must be a number");
     int id = (int)a[2].v.n;
     char err[200];
+    double t0 = vm_gc_clock ? vm_gc_clock() : 0;
     PamAnim *an = pam_anim_load(file, pa_event, NULL, err, sizeof err);
+    double ms = vm_gc_clock ? (vm_gc_clock() - t0) * 1000 : 0.0;
+    g_load_n++; g_load_ms += ms;
+    if (g_img_log_lazy) eng_log("pam loaded during play: %s in %.1f ms", file, ms);
     if (!an) vm_error(Lx, "Error loading PAM file: \"%s\". Reason given: %s", file, err);
     NAnim *na = pa_new(Lx, id, cb);
     na->a = an; an->user = na; an->id = id;
@@ -739,7 +805,7 @@ static void register_all(void) {
         {"StringWidth", f_StringWidth}, {"GetAscent", f_GetAscent}, {"GetHeight", f_GetHeight},
         {"GetLineSpacing", f_GetLineSpacing}, {"GetLineSpacingOffset", f_GetLineSpacingOffset}, {NULL, NULL}};
     static const Reg gfx_m[] = {
-        {"SetColor", g_SetColor}, {"FillRect", g_FillRect}, {"SetColorizeImages", g_SetColorizeImages}, {"GetColorizeImages", g_GetColorizeImages},
+        {"SetColor", g_SetColor}, {"FillRect", g_FillRect}, {"PolyFillAA", g_PolyFillAA}, {"SetColorizeImages", g_SetColorizeImages}, {"GetColorizeImages", g_GetColorizeImages},
         {"SetDrawMode", g_SetDrawMode}, {"PushState", g_PushState}, {"PopState", g_PopState},
         {"Translate", g_Translate}, {"SetClipRect", g_SetClipRect}, {"ClearClipRect", g_ClearClipRect},
         {"SetFont", g_SetFont}, {"DrawImage", g_DrawImage}, {"DrawImageCel", g_DrawImageCel},

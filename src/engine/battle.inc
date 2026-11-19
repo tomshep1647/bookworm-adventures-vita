@@ -529,8 +529,11 @@ static void refill_after_attack(int from, int to) {
     int n = g_nword, cells[GRID_N * GRID_N];
     for (int k = 0; k < n; k++) cells[k] = g_word[k];
     g_nword = 0; g_valid = 0; g_submitted = 0;
+    double r0 = vm_gc_clock ? vm_gc_clock() : 0;
     for (int k = 0; k < n; k++) delete_tile(cells[k]);
+    double r1 = vm_gc_clock ? vm_gc_clock() : 0;
     refill();
+    if (vm_gc_clock) eng_log("refill timing: %d tiles deleted in %.1f ms, refill (falls, new tiles, CreateBonusTiles) %.1f ms", n, (r1 - r0) * 1000, (vm_gc_clock() - r1) * 1000);
     double hp1 = enemy_health();
     char bd[GRID_N * GRID_N + 1]; eng_battle_board(bd);
     eng_log("attack over: %s did %g damage (enemy health %g -> %g); the word's %d tiles left the board, refilled: %s", g_atk_word, g_atk_hp0 - hp1, g_atk_hp0, hp1, n, bd);
@@ -798,12 +801,39 @@ static void cursor_draw(Painter *pt) {
     if (g_cursor < 0 || !on_board(g_cursor)) return;
     focus_frame(pt, (int)floor(g_tm[g_cursor].x + 0.5), (int)floor(g_tm[g_cursor].y + 0.5), CUR_TILE, CUR_TILE);
 }
+/* T3 diagnostics: a native call over 20 ms in the battle is logged with its name (class methods in the registry's class tables, then the global libraries) */
+static int cf_name_in(Table *t, CFn f, const char *prefix, char *out, size_t outsz) {
+    Value k = NILV, ok, ov;
+    while (table_next(t, k, &ok, &ov)) { k = ok; if (ov.t == T_CFUNC && ov.v.f == f && ok.t == T_STR) { snprintf(out, outsz, "%s%s", prefix, ok.v.s->s); return 1; } }
+    return 0;
+}
+static void slow_native(VM *Lx, CFn f, double sec) {
+    (void)Lx;
+    char nm[96] = "?";
+    Value k = NILV, ok, ov;
+    int found = 0;
+    while (!found && table_next(L->registry, k, &ok, &ov)) {
+        k = ok;
+        if (ov.t != T_TABLE || ok.t != T_STR) continue;
+        Value m = table_gets(ov.v.h, "__methods");
+        if (m.t == T_TABLE) { char pre[64]; snprintf(pre, sizeof pre, "%s:", ok.v.s->s); found = cf_name_in(m.v.h, f, pre, nm, sizeof nm); }
+    }
+    k = NILV;
+    while (!found && table_next(L->globals, k, &ok, &ov)) {
+        k = ok;
+        if (ok.t != T_STR) continue;
+        if (ov.t == T_CFUNC && ov.v.f == f) { snprintf(nm, sizeof nm, "%s", ok.v.s->s); found = 1; }
+        else if (ov.t == T_TABLE && ov.v.h != L->globals) { char pre[64]; snprintf(pre, sizeof pre, "%s.", ok.v.s->s); found = cf_name_in(ov.v.h, f, pre, nm, sizeof nm); }
+    }
+    eng_log("slow native call: %s took %.1f ms (state %s)", nm, sec * 1000, eng_battle_state_name());
+}
 static int a_false(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(0)); }
 static int a_true(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(1)); }
 
 int eng_battle_start(void) {
     Value args[4], out;
-    {   char m[256]; fast_install(L, m, sizeof m); eng_log("%s", m); }   /* Particle/AnimationClass:Update in C (src/engine/fastpath.c) */
+    {   char m[256]; fast_install(L, m, sizeof m); eng_log("%s", m); fast_set_cel_natives(i_GetCelWidth, i_GetCelHeight); }
+    vm_slow_native_cb = slow_native; vm_slow_native_s = 0.020;   /* T3 diagnostics */   /* Particle/AnimationClass:Update in C (src/engine/fastpath.c) */
     /* a new profile: the keys the battle reads without a default. The C++ created them with the profile; the values are the minimum a level-1 start needs
      * (docs/battle_questions.md, "new profile defaults"). Each one is logged. */
     {
@@ -1046,7 +1076,10 @@ static EngBattleStats g_bst;
 /* the BattleEngine's state after each update: changes are logged, and the submitted word's tiles are replaced when Lex's attack is over (refill_after_attack) */
 static const char *const g_be_names[] = {"UNDEFINED", "INITIALIZED", "IDLE", "PRE_ATTACK", "ATTACK", "DEFEND", "SWAP", "RESTART_BATTLE", "DYING", "END_CHAPTER", "MISC"};
 static int g_be_state = -1;
+double eng_slow_tick_ms = 20;
+int eng_slow_tick_prof;                /* 1: profile every update and print the top functions of a slow one (build/battle --slow-prof; costs time); 2: only in ATTACK, DYING, RESTART_BATTLE */          /* updates slower than this are logged with a breakdown (build/battle --slow-tick MS) */
 static void refill_after_attack(int from, int to);
+const char *eng_battle_state_name(void) { return g_be_state >= 0 && g_be_state <= 10 ? g_be_names[g_be_state] : "?"; }
 static void battle_state_tick(void) {
     Value be = global_v("gBattleEngine"), st = NILV;
     Value co = be.t == T_TABLE ? table_gets(be.v.h, "mCObj") : NILV;
@@ -1067,8 +1100,16 @@ int eng_battle_update(double dt) {
     g_bst.dropped += g_ts.dropped - dropped0;
     g_bst.snapped += g_ts.snapped - snapped0;
     for (int n = 0; n < run; n++) {
-        double a = vm_gc_clock ? vm_gc_clock() : 0;
-        for (int i = 0; g_upd_objs[i]; i++) call_global_m(g_upd_objs[i], "Update", NULL, 0, NULL);
+        int prof = eng_slow_tick_prof == 1 || (eng_slow_tick_prof == 2 && (g_be_state == 4 || g_be_state == 7 || g_be_state == 8));   /* 2: ATTACK, RESTART_BATTLE, DYING only */
+        if (prof) { vm_prof_reset(); vm_prof_on = 1; }
+        double a = vm_gc_clock ? vm_gc_clock() : 0, part[8] = {0};
+        int st0 = g_be_state;
+        unsigned long ld0; double ldms0; eng_load_stats(&ld0, &ldms0);
+        for (int i = 0; g_upd_objs[i]; i++) {
+            double pa = vm_gc_clock ? vm_gc_clock() : 0;
+            call_global_m(g_upd_objs[i], "Update", NULL, 0, NULL);
+            if (i < 8 && vm_gc_clock) part[i] = vm_gc_clock() - pa;
+        }
         tiles_update();
         tiles_move_tick();
         if (g_attack_fx && attack_lit()) {
@@ -1078,6 +1119,17 @@ int eng_battle_update(double dt) {
         battle_state_tick();
         double c = vm_gc_clock ? vm_gc_clock() - a : 0;
         g_bst.tick_s += c; if (c > g_bst.tick_worst_s) g_bst.tick_worst_s = c;
+        if (c * 1000 > eng_slow_tick_ms) {     /* T3: which object's Update took the time, and what loaded in it */
+            char b[200]; int o = 0;
+            for (int i = 0; g_upd_objs[i] && i < 8 && o < (int)sizeof b - 40; i++) o += snprintf(b + o, sizeof b - (size_t)o, " %s %.1f", g_upd_objs[i], part[i] * 1000);
+            unsigned long ld1; double ldms1; eng_load_stats(&ld1, &ldms1);
+            eng_log("slow update tick: %.1f ms (state %s -> %s):%s ms, the rest in C (tiles, refill); loads %lu (%.1f ms)", c * 1000, st0 >= 0 && st0 <= 10 ? g_be_names[st0] : "?", eng_battle_state_name(), b, ld1 - ld0, ldms1 - ldms0);
+            if (prof) {
+                VMProfRow rows[10]; int nr = vm_prof_top(rows, 10);
+                for (int i = 0; i < nr; i++) eng_log("  slow tick profile #%d %s:%d self %.2f ms, %llu insn, %lu calls", i + 1, rows[i].src, rows[i].line, rows[i].self_s * 1000, rows[i].insn, rows[i].calls);
+            }
+        }
+        if (prof) vm_prof_on = 0;
     }
     g_bst.ticks += (unsigned long)run; g_bst.frames++; g_cur_ticks += (unsigned long)run;
     focus_check();
@@ -1098,10 +1150,13 @@ void eng_battle_draw(Painter *pt) {
     gx->depth = 0; memset(&gx->st[0], 0, sizeof gx->st[0]);
     gx->st[0].color = (Rgba){255, 255, 255, 255}; gx->st[0].font = -1;
     Value g = g_screen_g;
-    call_global_m("gBattleEngine", "DrawBottomLayer", &g, 1, NULL);
+    double ph[12]; int np = 0;                       /* T3: phase times, logged when the draw is slow */
+#define PH() (ph[np < 12 ? np++ : 11] = vm_gc_clock ? vm_gc_clock() : 0)
+    PH();
+    call_global_m("gBattleEngine", "DrawBottomLayer", &g, 1, NULL); PH();
     g_word_drawn = 0; g_word_behind = 0;
     if (g_submitted) { board_draw_word(g, 1); SCREEN_GX->depth = 0; }   /* the owner: the word stays while Lex attacks, but must not hide Lex: behind the creatures */
-    call_global_m("gBattleEngine", "DrawCreatures", &g, 1, NULL);
+    call_global_m("gBattleEngine", "DrawCreatures", &g, 1, NULL); PH();
     SCREEN_GX->depth = 0;
     {   /* the hearts: no script calls HealthBar:Draw (grep), so the C++ battle widget did, over the top panel; both creatures' bars. TODO(verify) the order. */
         Value be = global_v("gBattleEngine");
@@ -1117,14 +1172,21 @@ void eng_battle_draw(Painter *pt) {
         if (b1) pt->blit(pt, "IMAGE_COMBAT_UI_BOTTOM1", b1, 0, 0, b1->w, b1->h, 0, 267, NULL);
         if (b2) pt->blit(pt, "IMAGE_COMBAT_UI_BOTTOM2", b2, 0, 0, b2->w, b2->h, 0, 309, NULL);
     }
-    call_global_m("gBattleEngine", "Draw", &g, 1, NULL);
-    board_draw_buttons(pt);
+    call_global_m("gBattleEngine", "Draw", &g, 1, NULL); PH();
+    board_draw_buttons(pt); PH();
     SCREEN_GX->depth = 0;
-    board_draw_tiles(g);
+    board_draw_tiles(g); PH();
     SCREEN_GX->depth = 0;
-    cursor_draw(pt);
-    call_global_m("gBattleEngine", "DrawTopmostLayer", &g, 1, NULL);
-    call_global_m("gBattleEngine", "DrawOverlay", &g, 1, NULL);
+    cursor_draw(pt); PH();
+    call_global_m("gBattleEngine", "DrawTopmostLayer", &g, 1, NULL); PH();
+    call_global_m("gBattleEngine", "DrawOverlay", &g, 1, NULL); PH();
+    if (np > 1 && ph[np - 1] - ph[0] > 0.040) {
+        static const char *const nm[] = {"DrawBottomLayer", "DrawCreatures", "hearts, bottom panel, Draw", "buttons", "tiles", "cursor", "DrawTopmostLayer", "DrawOverlay"};
+        char b[300]; int o = 0;
+        for (int i = 1; i < np && i <= 8 && o < (int)sizeof b - 48; i++) o += snprintf(b + o, sizeof b - (size_t)o, " %s %.1f", nm[i - 1], (ph[i] - ph[i - 1]) * 1000);
+        eng_log("slow draw: %.1f ms:%s ms", (ph[np - 1] - ph[0]) * 1000, b);
+    }
+#undef PH
 }
 
 /* debugging aid for the PC driver: run a Lua chunk (loadstring subset) and print its first result; `build/battle --eval "return gBattleEngine.mStageNum"` */
@@ -1339,7 +1401,12 @@ int eng_battle_preload(Painter *pt) {
     static const char *const ids[] = {"IMAGE_WORDPOWER_GLOW_LEFT", "IMAGE_WORDPOWER_GLOW_MIDDLE", "IMAGE_WORDPOWER_GLOW_RIGHT", "IMAGE_WORDPOWER_GLOW_LEFT_SMALL",
         "IMAGE_WORDPOWER_GLOW_MIDDLE_SMALL", "IMAGE_WORDPOWER_GLOW_RIGHT_SMALL", "IMAGE_WORDPOWER_GLOW_INNER_LEFT", "IMAGE_WORDPOWER_GLOW_INNER_MID",
         "IMAGE_WORDPOWER_GLOW_INNER_RIGHT", "IMAGE_WP_SPARKLE_SMALL", "IMAGE_WP_SPARKLE_MEDIUM", "IMAGE_TILE_BASIC",
-        "IMAGE_BUTTON_ATTACK", "IMAGE_BUTTON_SCRAMBLE", "IMAGE_BUTTON_MENU", NULL};
+        "IMAGE_BUTTON_ATTACK", "IMAGE_BUTTON_SCRAMBLE", "IMAGE_BUTTON_MENU",
+        /* T3: decoded in the middle of play before (the Vita log's "image decoded during play" lines, 2026-11-19): the hit (impact, heart bits), the kill's
+         * RIP marker (Gravestone.lua: gravestone, smoke, glow; 48 ms for the gravestone alone on the Vita, in the same update as EndBattle), the status icons
+         * and lore plate (first frames, and again after the stage change), the speech bubble (WordBubble.lua) */
+        "IMAGE_IMPACT_LARGE", "IMAGE_IMPACT_SMALL", "IMAGE_HEART_BITS", "IMAGE_GRAVESTONE", "IMAGE_GRAVESTONE_SMOKE", "IMAGE_GRAVESTONE_GLOW",
+        "IMAGE_STATUS_ICONS", "IMAGE_LORE_PLATE_TILABLE", "IMAGE_WORD_BUBBLE", "IMAGE_WORD_BUBBLE_DOWN_ARROW", NULL};
     double t0 = vm_gc_clock ? vm_gc_clock() : 0;
     vm_gc_set_headroom(24ul * 1024 * 1024);
     int n = 0;
@@ -1349,6 +1416,12 @@ int eng_battle_preload(Painter *pt) {
         n++;
         if (pt) pt->blit(pt, ids[i], im, 0, 0, 1, 1, 0, 0, NULL);          /* a 1 px draw uploads the whole texture */
     }
+    {   /* T3: every font of the manifest (10 small bitmap fonts). FONT_BANTER (the enemy's speech bubble, first drawn after the stage change) loaded on first use
+         * in the middle of play before. */
+        int nf = 0;
+        for (int i = 0; i < g_nfont; i++) if (font_get(i)) nf++;
+        eng_log("preload: %d of %d fonts", nf, g_nfont);
+    }
     attack_fx_start();                                                       /* loads the glow pam's parts */
     dict_load();                                                             /* the dictionary is decoded here, not at the first word of 3+ letters (0.4 s freeze on the Vita) */
     if (pt) { eng_battle_draw(pt); eng_log("preload: %d listed images, one full frame drawn", n); }
@@ -1356,6 +1429,7 @@ int eng_battle_preload(Painter *pt) {
     size_t frozen = g_no_freeze ? (vm_gc_collect(L), 0) : vm_gc_freeze(L);        /* one collection, then the loaded code is skipped by marking and sweeping (docs/gc.md) */
     if (vm_gc_clock) eng_log("preload: %.0f ms (images and uploads), then a collection and freeze %.0f ms: %lu KB of code frozen, %lu KB heap in all", (t1 - t0) * 1000, (vm_gc_clock() - t1) * 1000, (unsigned long)(frozen / 1024), (unsigned long)(vm_gc_bytes() / 1024));
     eng_battle_reset_clock();
+    g_img_log_lazy = 1;
     return n;
 }
 

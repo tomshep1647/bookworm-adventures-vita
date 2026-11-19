@@ -172,6 +172,7 @@ int main(int argc, char **argv) {
     { Table *sx = vm_newtable(); table_sets(L, sx, "NextRand", vcf(nextrand)); table_sets(L, L->globals, "sexy", vtab(sx)); }
     if (load(argv[1], "AnimationClass.luc") || load(argv[1], "Particle.luc")) return 1;
     char msg[256]; int inst = fast_install(L, msg, sizeof msg);
+    if (!(argc > 3 && !strcmp(argv[3], "--no-cel"))) fast_set_cel_natives(celsize, celsize);   /* prevent_offscreen in C (the engine registers its Image natives) */
     printf("%s\n", msg);
     if (inst != 2) { printf("FAIL fast path not installed\n"); return 1; }
     Value P = gl("Particle"), A = gl("AnimationClass");
@@ -202,7 +203,9 @@ int main(int argc, char **argv) {
             set(table_gets(ma.v.h, "mColor"), "a", vnum(al)); set(table_gets(mb.v.h, "mColor"), "a", vnum(al));
             set(ma, "mImage", vtab(img)); set(mb, "mImage", vtab(img));
             Value arg = NILV;
-            if (odd == 3) { arg = vbool(1); table_sets(L, L->globals, "gAppWidth", vnum(800)); table_sets(L, L->globals, "gAppHeight", vnum(600)); }   /* prevent_offscreen */
+            if (odd == 3 || pick(3) == 0) { arg = vbool(1); table_sets(L, L->globals, "gAppWidth", vnum(800)); table_sets(L, L->globals, "gAppHeight", vnum(600)); }   /* prevent_offscreen: in C with the registered natives */
+            if (odd == 3 && pick(2)) { Table *im2 = vm_newtable(); table_sets(L, im2, "GetCelWidth", vcf(nextrand)); table_sets(L, im2, "GetCelHeight", vcf(celsize));   /* not the registered native: Lua */
+                                       table_sets(L, L->registry, "fasttest_img2", vtab(im2)); set(ma, "mImage", vtab(im2)); set(mb, "mImage", vtab(im2)); }
             if (pick(40) == 0) { Table *m = vm_newtable(); table_sets(L, m, "abs", vcf(celsize)); table_sets(L, m, "sqrt", vcf(celsize)); set(pa, "math", vtab(m)); set(pb, "math", vtab(m)); }   /* an own math table */
             fails += run_pair("Particle:Update", plua, pfast, pa, pb, arg, ticks, r);
         }
@@ -213,6 +216,9 @@ int main(int argc, char **argv) {
     printf("fasttest: %lu object pairs, Particle:Update %lu fast / %lu Lua (guard), AnimationClass:Update %lu fast / %lu Lua (guard)\n", pairs, st.part_fast, st.part_slow, st.anim_fast, st.anim_slow);
     if (st.part_fast < 1000 || st.anim_fast < 1000) { printf("FAIL the fast path ran too rarely\n"); fails++; }
     if (st.part_slow == 0 || st.anim_slow == 0) { printf("FAIL no guard failure was exercised\n"); fails++; }
+    if (st.part_offscreen_c < 1000 || st.part_offscreen_done < 50 || st.part_why[PW_OFFSCREEN] == 0) { printf("FAIL prevent_offscreen was not exercised both ways\n"); fails++; }
+    printf("fasttest: Particle:Update(true) (prevent_offscreen) in C: %lu calls, %lu ended off screen; Lua fallbacks by reason: offscreen %lu, fields %lu, anim %lu, color %lu, math %lu, other %lu\n",
+           st.part_offscreen_c, st.part_offscreen_done, st.part_why[PW_OFFSCREEN], st.part_why[PW_FIELDS], st.part_why[PW_ANIM], st.part_why[PW_COLOR], st.part_why[PW_MATH], st.part_why[PW_OTHER]);
 
     {   /* timing: a moving, fading sparkle (the valid-word case) for 200,000 updates on each path */
         Value p = newobj("Particle"); table_sets(L, L->registry, "fasttest_t", p);

@@ -157,6 +157,9 @@ extern void (*vm_gc_event_hook)(const VMGCEvent *e);
 int vm_gc_events(VMGCEvent *out, int max);
 /* optional: a host clock in seconds; when set, collections are timed (the VM itself has no clock dependency) */
 extern double (*vm_gc_clock)(void);
+/* slow natives (off by default): when vm_slow_native_s > 0 and vm_gc_clock is set, a native call that takes longer is reported to vm_slow_native_cb (diagnostics) */
+extern double vm_slow_native_s;
+extern void (*vm_slow_native_cb)(VM *L, CFn f, double seconds);
 VMGCStats vm_gc_stats(void);
 typedef struct { unsigned long tables, closures, strings; } VMObjCounts;   /* live now (since the last collection plus what was allocated after) */
 VMObjCounts vm_obj_counts(void);

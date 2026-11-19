@@ -2,6 +2,7 @@
  *   build/battle [--secs N] [--png build/battle.png] [--cursor] [DATA]
  * Used for the milestone screenshots and as the log of which natives the battle still lacks. */
 #include "engine.h"
+#include "fastpath.h"
 #include "fs.h"
 #include "gfx.h"
 #include "painter.h"
@@ -18,6 +19,8 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--secs") && i + 1 < argc) secs = atof(argv[++i]);
         else if (!strcmp(argv[i], "--prof")) prof = 1;
+        else if (!strcmp(argv[i], "--slow-tick") && i + 1 < argc) eng_slow_tick_ms = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--slow-prof")) eng_slow_tick_prof = 1;
         else if (!strcmp(argv[i], "--cursor")) eng_cursor_overlay = 1;      /* the Vita's D-pad cursor frame */
         else if (!strcmp(argv[i], "--board") && i + 1 < argc) eng_battle_fix_board(argv[++i]);
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) script = argv[++i];
@@ -74,6 +77,13 @@ int main(int argc, char **argv) {
             int x, y, b = 1, ca; double w; char nm[32];
             if (sscanf(cmd, " click %d %d %d", &x, &y, &b) >= 2) { eng_battle_mouse_move(x, y); eng_battle_mouse(x, y, b, 1); eng_battle_mouse(x, y, b, 0); }
             else if (sscanf(cmd, " move %d %d", &x, &y) == 2) eng_battle_mouse_move(x, y);
+            else if (sscanf(cmd, " play %lf", &w) == 1) {     /* update and draw at 60 Hz for SECS; prints frames whose draw or update took > 4x the median-ish */
+                for (double t = 0; t < w; t += 1.0 / 60) {
+                    double t0 = now_s(); eng_battle_update(1.0 / 60); double t1 = now_s();
+                    canvas_clear(&c, (Rgba){0, 0, 0, 255}); eng_battle_draw(&cp.base); double t2 = now_s();
+                    if ((t2 - t1) > 0.0095 || (t1 - t0) > 0.002) printf("play: slow frame at %.2f s: update %.1f ms, draw %.1f ms, state %s\n", t, (t1 - t0) * 1000, (t2 - t1) * 1000, eng_battle_state_name());
+                }
+            }
             else if (sscanf(cmd, " wait %lf", &w) == 1) for (double t = 0; t < w; t += 0.02) eng_battle_update(0.02);
             else if (sscanf(cmd, " key %31s", nm) == 1) {
                 static const struct { const char *n; int k; } keys[] = {{"enter", GFX_KEY_ENTER}, {"4", GFX_KEY_4}, {"backspace", GFX_KEY_BACKSPACE}, {"square", GFX_KEY_SQUARE},
@@ -85,6 +95,16 @@ int main(int argc, char **argv) {
             } else if (sscanf(cmd, " dict %31s", nm) == 1) printf("dict: %s => %d\n", nm, eng_dict_check(nm));
             else if (strstr(cmd, "frame")) { canvas_clear(&c, (Rgba){0, 0, 0, 255}); eng_battle_draw(&cp.base); int bh = 0, nd = eng_battle_word_drawn(&bh); printf("frame: word row tiles drawn %d%s\n", nd, nd && bh ? " behind the creatures" : ""); }
             else if (strstr(cmd, "focus")) printf("focus: %s cell %d\n", eng_battle_focus_name(), eng_battle_cursor());
+            else if (strstr(cmd, "profon")) { vm_prof_reset(); vm_stats_reset(); vm_prof_on = 1; eng_battle_stats(1); }
+            else if (strstr(cmd, "profoff")) {      /* the Lua functions that took the most time since profon, and the worst update */
+                vm_prof_on = 0;
+                EngBattleStats bs = eng_battle_stats(1);
+                printf("prof: %lu ticks, worst tick %.2f ms\n", bs.ticks, bs.tick_worst_s * 1000);
+                VMProfRow rows[12]; int nr = vm_prof_top(rows, 12);
+                for (int i = 0; i < nr; i++) printf("prof: #%d %-48.48s:%-5d self %.2f ms total, %llu insn, %lu calls\n", i + 1, rows[i].src, rows[i].line, rows[i].self_s * 1000, rows[i].insn, (unsigned long)rows[i].calls);
+            }
+            else if (!strcmp(cmd + strspn(cmd, " "), "fast")) { FastStats f = fast_stats(1); printf("fast: particles %lu C / %lu Lua (offscreen %lu, fields %lu, anim %lu, color %lu, math %lu, other %lu), anims %lu C / %lu Lua\n",
+                f.part_fast, f.part_slow, f.part_why[PW_OFFSCREEN], f.part_why[PW_FIELDS], f.part_why[PW_ANIM], f.part_why[PW_COLOR], f.part_why[PW_MATH], f.part_why[PW_OTHER], f.anim_fast, f.anim_slow); }
             else if (strstr(cmd, "cursor")) printf("cursor: %d\n", eng_battle_cursor());
             else if (strstr(cmd, "autoword")) { char aw[16]; int n = eng_battle_autoword(aw, sizeof aw); printf("autoword: %s (%d tiles)\n", n ? aw : "-", n); }
             else if (strstr(cmd, "live")) { EngLive el = eng_live_counts(); printf("live: tables %lu closures %lu strings %lu pam %lu linked %lu registry %lu\n", el.tables, el.closures, el.strings, el.pam_live, el.linked, el.registry); }
