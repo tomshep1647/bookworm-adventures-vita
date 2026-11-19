@@ -460,13 +460,16 @@ static void delete_tile(int i) {
  * to draw each remembered word; the Tutorial makes its demo tiles. Ours: a Tile object linked to a Lua Tile and registered with letter "A" (RegisterTile sets the
  * base image; WordScroll sets the real letter next). The meaning of the boolean arguments is unknown (WordScroll passes true, true, false; the Tutorial false,
  * false, true): logged, ignored. TODO(verify) */
+static Value pool_take(void);
 static int c_CreateTile(VM *Lx, Value *a, int n) {
     (void)Lx;
     static int logged;
     if (!logged++) eng_log("CreateTile(%s, %s, %s): a scratch tile outside the grid (the arguments' meaning is unknown, ignored)", n > 1 ? vm_typename(a[1].t) : "-", n > 2 ? vm_typename(a[2].t) : "-", n > 3 ? vm_typename(a[3].t) : "-");
-    Value t = new_cobj("Tile");
+    Value t = pool_take();                                               /* T3: a tile made ahead (Tile:new is ~4 ms on the Vita; WordScroll makes one at the kill) */
+    int pooled = t.t == T_TABLE;
+    if (!pooled) t = new_cobj("Tile");
     table_set(L, reg("eng_scratch_tiles"), t, vbool(1));
-    if (create_linked("Tile", t) < 0) return 0;
+    if (!pooled && create_linked("Tile", t) < 0) return 0;
     Value args[2] = {t, vstr(vm_cstr("A"))};
     call_global_m("gTileEngine", "RegisterTile", args, 2, NULL);
     return vm_ret(L, t);

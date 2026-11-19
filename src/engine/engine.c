@@ -75,18 +75,21 @@ static void note_missing(const char *cls, const char *name, const char *kind) {
 
 /* A class = methods table + metatable whose __index finds the method or reports it missing.
  * The metatable stores its class name and methods under fixed keys. */
+/* the metatable keys, interned once per VM (class_index runs for every method call on an engine object; table_gets interns its key each time) */
+static Str *g_k_methods, *g_k_class, *g_k_stubs;
+static void class_keys(void) { g_k_methods = vm_cstr("__methods"); g_k_class = vm_cstr("__class"); g_k_stubs = vm_cstr("__stubs"); }
 static int class_index(VM *Lx, Value *a, int n) {
     (void)Lx;
     if (n < 2 || a[0].t != T_TABLE || !a[0].v.h->meta) return 0;
     Table *mt = a[0].v.h->meta;
-    Value methods = table_gets(mt, "__methods");
+    Value methods = table_get(mt, vstr(g_k_methods));
     if (methods.t == T_TABLE) {
         Value f = table_get(methods.v.h, a[1]);
         if (f.t != T_NIL) return vm_ret(L, f);
     }
     if (a[1].t == T_STR && a[1].v.s->s[0] != '_' && strncmp(a[1].v.s->s, "m", 1) != 0) {
-        Value cls = table_gets(mt, "__class");
-        Value stubs = table_gets(mt, "__stubs");
+        Value cls = table_get(mt, vstr(g_k_class));
+        Value stubs = table_get(mt, vstr(g_k_stubs));
         int stub = stubs.t == T_TABLE && table_get(stubs.v.h, a[1]).t != T_NIL;
         note_missing(cls.t == T_STR ? cls.v.s->s : "?", a[1].v.s->s, stub ? "stub (silent)" : "MISSING");
         return vm_ret(L, vcf(missing_fn));
@@ -915,6 +918,9 @@ int eng_init(const char *data, char *err, int errsz) {
     vm_read_hook = read_hook;
     vm_script_root = fs_root();
     L = vm_new();
+    class_keys();
+    {   Table *kr = vm_newtable(); table_sets(L, L->registry, "eng_class_keys", vtab(kr));      /* rooted: the cached keys must not be collected */
+        table_set(L, kr, vnum(0), vstr(g_k_methods)); table_set(L, kr, vnum(1), vstr(g_k_class)); table_set(L, kr, vnum(2), vstr(g_k_stubs)); }
     vm_openlibs(L);
     register_all();
     return 0;
