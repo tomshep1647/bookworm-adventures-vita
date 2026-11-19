@@ -134,10 +134,12 @@ if [ -f input/main.pak ]; then
     expect "tiles=0 text= valid=0 attack_lit=0" "right-click returns all tiles"
     run "click 325 330;wait 0.3;click 325 380;wait 0.3;click 325 330;wait 0.3;word"
     expect "tiles=2 text=DU valid=0" "a tile already in the word is not added twice (clicking its spelled place removes it instead; clicking the emptied cell does nothing)"
-    run "click 425 330;wait 0.4;click 325 380;wait 0.4;click 325 330;wait 1.0;key enter;key 4;key square;word"
-    [ "$(grep -c '^attack pressed with BUD' build/battle_input.out)" = 3 ] || { echo "FAIL: Enter, 4 and square should each press Attack on a valid word"; grep -i attack build/battle_input.out; exit 1; }
+    for k in enter 4 square; do
+        run "click 425 330;wait 0.4;click 325 380;wait 0.4;click 325 330;wait 1.0;key $k;key enter;key 4;key square;word"
+        [ "$(grep -c '^attack: BUD (3 tiles) submitted' build/battle_input.out)" = 1 ] || { echo "FAIL: $k should submit a valid word once (the other keys during the attack do nothing)"; grep -i attack build/battle_input.out; exit 1; }
+    done
     run "click 475 330;wait 0.4;click 425 330;wait 0.4;click 325 330;wait 1.0;key enter;word"
-    ! grep -q '^attack pressed' build/battle_input.out || { echo "FAIL: Attack pressed on an invalid word"; exit 1; }
+    ! grep -q '^attack:' build/battle_input.out || { echo "FAIL: Attack pressed on an invalid word"; exit 1; }
     BOARD=QAILRRRRRRRRRRRR
     run "click 325 330;wait 0.3;click 375 330;wait 0.3;click 425 330;wait 0.3;click 475 330;wait 1.0;word"
     expect "tiles=4 text=QUAIL valid=1 attack_lit=1" "the Qu tile counts as QU in the dictionary check"
@@ -154,6 +156,9 @@ if [ -f input/main.pak ]; then
     expect "cursor: 4" "D-pad cursor: after moving left and picking, the tile to the left of the gap"
     run "key right;$(printf 'key cross;%.0s' $(seq 16))wait 0.5;cursor;key circle;cursor;key triangle;wait 0.5;cursor;key down;cursor"
     [ "$(grep '^cursor:' build/battle_input.out | tr '\n' ' ')" = "cursor: -1 cursor: 12 cursor: 12 cursor: 12 " ] || { echo "FAIL: D-pad cursor: hidden on an empty board, back on the returned tile, left alone when the rest return, stays at the bottom edge"; grep '^cursor' build/battle_input.out; exit 1; }
+    echo "attack: the original Lua attack path, damage by the readme's tables for 3, 7 and 11 letters and a gem (tests/attack_test.py)"
+    python3 tests/attack_test.py build/battle input/main.pak --no-refill > build/attack_test.out 2>&1 || { grep -E '^FAIL' build/attack_test.out; tail -1 build/attack_test.out; exit 1; }
+    tail -1 build/attack_test.out
     echo "grid cursor rules: gaps, empty rows, last tile, empty board (tests/gridcurtest.c)"
     ./build/gridcurtest > build/gridcurtest.out 2>&1 || { grep -E '^FAIL' build/gridcurtest.out; tail -1 build/gridcurtest.out; exit 1; }
     tail -1 build/gridcurtest.out

@@ -77,13 +77,36 @@ static void ensure_class(const char *cls, const char *file) {
 }
 static int create_linked(const char *cls, Value cobj) {
     ensure_class(cls, !strcmp(cls, "BattleEngine") ? "scripts/BattleEngine.lua" : !strcmp(cls, "TileEngine") ? "scripts/TileEngine.lua" :
-                      !strcmp(cls, "Board") ? "scripts/Board.lua" : !strcmp(cls, "BookManager") ? "scripts/BookManager.lua" : "");
+                      !strcmp(cls, "Board") ? "scripts/Board.lua" : !strcmp(cls, "BookManager") ? "scripts/BookManager.lua" :
+                      !strcmp(cls, "ArrowHintManager") ? "scripts/ArrowHintManager.lua" : !strcmp(cls, "ArrowHint") ? "scripts/ArrowHint.lua" : "");
     Value args[2] = {vstr(vm_cstr(cls)), cobj};
     return call_fn("CreateLinkedObject", lookup("CreateLinkedObject"), args, 2, NULL);
 }
 /* gCApp:StartLoadChapterResources(continuing, list): the C++ loaded the list (images load on first use here, the pams were loaded by
  * PAMAnimator:new already) and created the battle widgets. Evidence: Book:StartGame treats an existing gBoard as "continuing",
  * and the code after this call uses gBoard/gBattleEngine. TODO(verify) order of creation. Returns true. */
+/* ---- arrow hints (the tutorial's pointing bubbles: Lex's low-health hint fires after the first attack). C++ widgets in the original: an ArrowHintManager
+ * (the exe registers AddArrowHint, DeleteArrowHint, GetArrowHint, GetArrowHintById, DeleteAllArrowHints, DontDrawArrowHints, DisableArrowHints, SetDrawPriority)
+ * whose Lua side sets gArrowHintManager = theCObj, and ArrowHint objects (AddText, SetFont, SetCallback, SetPulseValues, SetDir, SetHotSpot, ...), each linked to a
+ * Lua ArrowHint (scripts read gLinkedObjectTable[hint].DirLeft). Not drawn yet: AddArrowHint returns a real hint object so the scripts go on, every hint method is a
+ * stub logged once when reached ("stub (silent) native ArrowHint:..."); callbacks never fire. TODO: draw them (needs a native screenshot of a hint). ---- */
+static int g_nhint;
+static int c_AddArrowHint(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    Value h = new_object(reg("ArrowHint"), "__hint", ++g_nhint);
+    if (n > 1) table_sets(L, h.v.h, "_id", a[1]);
+    Value keep = table_gets(L->registry, "eng_hints");
+    if (keep.t != T_TABLE) { keep = vtab(vm_newtable()); table_sets(L, L->registry, "eng_hints", keep); }
+    table_set(L, keep.v.h, n > 1 ? a[1] : vnum(-g_nhint), h);           /* by id (GetArrowHintById); also keeps it alive */
+    create_linked("ArrowHint", h);
+    eng_log("arrow hint %g added (not drawn: hints are stubs)", n > 1 && a[1].t == T_NUM ? a[1].v.n : -1.0);
+    return vm_ret(L, h);
+}
+static int c_GetArrowHintById(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    Value keep = table_gets(L->registry, "eng_hints");
+    return vm_ret(L, keep.t == T_TABLE && n > 1 ? table_get(keep.v.h, a[1]) : NILV);
+}
 static int s_LoadPAMFile(VM *Lx, Value *a, int n);
 static int a_StartLoadChapterResources(VM *Lx, Value *a, int n) {
     (void)Lx;
@@ -115,6 +138,29 @@ static int a_StartLoadChapterResources(VM *Lx, Value *a, int n) {
         table_sets(L, L->registry, "eng_be_c", g_be_c);
         create_linked("BattleEngine", g_be_c);
         set_global_from_linked("gBattleEngine", g_be_c);
+        /* the BattleEngine states: C++ constants (the exe registers the names BE_UNDEFINED .. BE_MISC, in this order, next to SetState/GetState; no script
+         * defines them). Without them every SetState(self.BE_IDLE) stored nil and UpdateState never saw an idle state, so no attack could start (M5).
+         * Values = the exe's string order, TODO(verify): only their distinctness matters to the scripts (no script compares a BattleEngine state with a number).
+         * Set on the BattleEngine class (self.BE_X and gbe.BE_X both reach it) and as globals. */
+        static const char *const be_states[] = {"BE_UNDEFINED", "BE_INITIALIZED", "BE_IDLE", "BE_PRE_ATTACK", "BE_ATTACK", "BE_DEFEND", "BE_SWAP",
+                                                "BE_RESTART_BATTLE", "BE_DYING", "BE_END_CHAPTER", "BE_MISC", NULL};
+        Value be = global_v("gBattleEngine");
+        Value cls = be.t == T_TABLE && be.v.h->meta ? table_gets(be.v.h->meta, "__index") : NILV;
+        for (int i = 0; be_states[i]; i++) {
+            if (cls.t == T_TABLE) table_sets(L, cls.v.h, be_states[i], vnum(i));
+            table_sets(L, L->globals, be_states[i], vnum(i));
+        }
+        eng_log("battle: BE_UNDEFINED..BE_MISC = 0..10 on the BattleEngine class (C++ constants, values TODO(verify))");
+    }
+    if (global_v("gArrowHintManager").t == T_NIL) {
+        Value ahm = new_object(reg("ArrowHintManager"), "__ahm", ++g_cobj_n);
+        table_sets(L, L->registry, "eng_ahm", ahm);
+        create_linked("ArrowHintManager", ahm);                          /* ArrowHintManager:Init sets gArrowHintManager = theCObj */
+        Value ah = global_v("ArrowHint");                                  /* the hint directions: C++ fields read through the linked Lua object (DirLeft/DirRight/DirDown
+                                                                            * in the exe; DirUp in Lex.lua). Values are a guess, TODO(verify) */
+        static const char *const dirs[] = {"DirLeft", "DirRight", "DirUp", "DirDown", NULL};
+        if (ah.t != T_TABLE) { Value f = vstr(vm_cstr("scripts/ArrowHint.lua")); call_fn("dofile", lookup("dofile"), &f, 1, NULL); ah = global_v("ArrowHint"); }
+        for (int i = 0; dirs[i] && ah.t == T_TABLE; i++) table_sets(L, ah.v.h, dirs[i], vnum(i));
     }
     return vm_ret(L, vbool(1));
 }
@@ -214,7 +260,7 @@ static void make_board(char out[GRID_N * GRID_N + 1]) {
  * TileXYChanged, ValidWordSpelled, DeselectedAllTiles). ---- */
 #define ROW_Y 128
 #define MOVE_SECS 0.15
-typedef struct { double x, y, fx, fy, tx, ty, t; int moving; } TileMove;
+typedef struct { double x, y, fx, fy, tx, ty, t; int moving, falling; } TileMove;
 static TileMove g_tm[GRID_N * GRID_N];
 static int g_word[GRID_N * GRID_N], g_nword, g_valid, g_hover = -1, g_cursor = -1, g_mx = -1, g_my = -1, g_attack_down;
 static PamAnim *g_attack_fx;
@@ -223,7 +269,12 @@ static Value tile_lua(int i) {
     Value tab = global_v("gLinkedObjectTable");
     return tab.t == T_TABLE ? table_get(tab.v.h, g_grid[i]) : NILV;
 }
+static int g_submitted;                 /* a word was submitted and its tiles have not left yet: no selection, Attack dim */
+static double g_atk_hp0;                /* the enemy's health when the word was submitted (logged with the damage when Lex's attack is over) */
+static char g_atk_word[64];
+static double enemy_health(void) { Value e = idx_get(global_v("gBattleEngine"), "mEnemyPtr"), h = idx_get(e, "mHealth"); return h.t == T_NUM ? h.v.n : -1; }
 static int in_word(int i) { for (int k = 0; k < g_nword; k++) if (g_word[k] == i) return k; return -1; }
+static int on_board(int i) { return g_grid[i].t == T_TABLE && in_word(i) < 0; }   /* a tile in the cell, not in the word row (cells are empty between an attack and the refill) */
 static void cell_xy(int i, double *x, double *y) { *x = GRID_X + (i % GRID_N) * 50; *y = GRID_Y + (i / GRID_N) * 50; }
 static void slot_xy(int k, int n, double *x, double *y) { *x = 400 - n * 25 + k * 50; *y = ROW_Y; }
 static void move_tile(int i, double tx, double ty) {
@@ -234,7 +285,7 @@ static void move_tile(int i, double tx, double ty) {
 }
 static void layout(void) {
     for (int k = 0; k < g_nword; k++) { double x, y; slot_xy(k, g_nword, &x, &y); move_tile(g_word[k], x, y); }
-    for (int i = 0; i < GRID_N * GRID_N; i++) if (in_word(i) < 0) { double x, y; cell_xy(i, &x, &y); move_tile(i, x, y); }
+    for (int i = 0; i < GRID_N * GRID_N; i++) if (on_board(i)) { double x, y; cell_xy(i, &x, &y); move_tile(i, x, y); }
 }
 static void tiles_move_tick(void) {
     for (int i = 0; i < GRID_N * GRID_N; i++) {
@@ -296,7 +347,7 @@ static void set_hover(int i) {
 /* the D-pad cursor (rules: src/engine/gridcur.c). It rests only on tiles still on the board. g_cur_dir: the last direction pressed; g_cur_hidden: the board
  * ran out of tiles under an active cursor (it comes back when tiles return); g_cur_pad: the last input was the pad, so the hover glow follows the cursor. */
 static int g_cur_dir, g_cur_hidden, g_cur_last, g_cur_pad;
-static void board_occ(unsigned char *occ) { for (int i = 0; i < GRID_N * GRID_N; i++) occ[i] = in_word(i) < 0; }
+static void board_occ(unsigned char *occ) { for (int i = 0; i < GRID_N * GRID_N; i++) occ[i] = on_board(i); }
 /* after the word changed: the cursor's own tile left the board -> the nearest tile; no tiles -> hidden; tiles back -> shown again. A returning tile leaves it alone. */
 static void cursor_fix(void) {
     unsigned char occ[GRID_N * GRID_N];
@@ -314,7 +365,7 @@ static void cursor_fix(void) {
     if (g_cur_pad) set_hover(c);
 }
 static void select_tile(int i) {
-    if (in_word(i) >= 0 || g_nword >= GRID_N * GRID_N) return;
+    if (!on_board(i) || g_submitted || g_nword >= GRID_N * GRID_N) return;
     double x, y;
     cell_xy(i, &x, &y);
     Value args[3] = {g_grid[i], vnum(g_mx), vnum(g_my)}, ok;
@@ -338,12 +389,18 @@ static void deselect_from(int k) {
     cursor_fix();
     if (all) call_global_m("gTileEngine", "DeselectedAllTiles", NULL, 0, NULL);
 }
-static int c_DeselectAllTiles(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; deselect_from(0); return 0; }
+static int c_DeselectAllTiles(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; if (!g_submitted) deselect_from(0); return 0; }   /* a submitted word is no longer a selection (the enemy's death calls this mid-attack) */
 static int c_RehupMouse(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return 0; }   /* the hover is re-derived on the next mouse move */
+/* tile:GetRow() / GetCol(): the tile's grid cell (0-based, row 0 at the top), also while it sits in the word row (its cell stays reserved). -1 if not a grid tile. */
+static int tile_cell(Value t) { for (int i = 0; i < GRID_N * GRID_N; i++) if (g_grid[i].t == T_TABLE && t.t == T_TABLE && g_grid[i].v.h == t.v.h) return i; return -1; }
+static int c_GetRow(VM *Lx, Value *a, int n) { (void)Lx; int c = n > 0 ? tile_cell(a[0]) : -1; return vm_ret(L, vnum(c < 0 ? -1 : c / GRID_N)); }
+static int c_GetCol(VM *Lx, Value *a, int n) { (void)Lx; int c = n > 0 ? tile_cell(a[0]) : -1; return vm_ret(L, vnum(c < 0 ? -1 : c % GRID_N)); }
+/* tile:IsFalling(): moving down into its cell (the refill's fall; a slide to or from the word row is not a fall). Attribute.lua waits for it before drawing a gem. */
+static int c_IsFalling(VM *Lx, Value *a, int n) { (void)Lx; int c = n > 0 ? tile_cell(a[0]) : -1; return vm_ret(L, vbool(c >= 0 && g_tm[c].moving && g_tm[c].falling)); }
 static int c_IsHilited(VM *Lx, Value *a, int n) { (void)Lx; Value v = n > 0 && a[0].t == T_TABLE ? table_gets(a[0].v.h, "_hil") : NILV; return vm_ret(L, vbool(v.t == T_BOOL && v.v.b)); }
 static int hit_grid(int x, int y) {
     for (int i = 0; i < GRID_N * GRID_N; i++) {
-        if (in_word(i) >= 0 || g_tm[i].moving) continue;
+        if (!on_board(i) || g_tm[i].moving) continue;
         double cx, cy; cell_xy(i, &cx, &cy);
         if (x >= cx && x < cx + 50 && y >= cy && y < cy + 50) return i;
     }
@@ -355,20 +412,105 @@ static int hit_row(int x, int y) {
 }
 #define ATK_X 279
 #define ATK_Y 541
-static int attack_lit(void) { return g_valid && !g_attack_disabled; }
+static int attack_lit(void) { return g_valid && !g_attack_disabled && !g_submitted; }
+/* Attack (M5): what the C++ Board did, from the exe's strings in that order (CanSubmitTiles, mSubmittedTilePtrs, SubmitTiles; docs/battle_plan.md section 10):
+ * gBattleEngine:CanSubmitTiles() (its body returns nothing: only an explicit false stops us), gTileEngine:SubmitPressed(word) (the TileEngine hook: clears the
+ * valid-word idle state, tells the enemy), gBattleEngine.mSubmittedTilePtrs = the tile objects in word order (0-based), gBattleEngine:SubmitTiles(n_tiles, word).
+ * From there the scripts run the attack themselves: Lex:IsReady() (mWordSubmitted) -> BattleEngine:UpdateState -> StartAttackSequence -> LexDefaultAttack
+ * (GetFullWordValue: gDamageByWordLength[round(sum of letter values) - 1] + gem bonuses) -> DamageEffect -> enemy DecHealth. TODO(verify) the call order. */
+/* a tile object leaves the game as the C++ DeleteTile would have it: gTileEngine:UnregisterTile(t), the Lua tile's Destructor, gLinkedObjectTable[t] = nil.
+ * The cell is left empty (g_grid[i] = nil). TODO(verify) DeleteTile's exact steps (the exe's DeleteTile is only seen called from the Tutorial and WordScroll). */
+static void delete_tile(int i) {
+    Value t = g_grid[i];
+    if (t.t != T_TABLE) return;
+    Value lt = tile_lua(i);
+    call_global_m("gTileEngine", "UnregisterTile", &t, 1, NULL);
+    if (lt.t == T_TABLE) call_m(lt, "Destructor", NULL, 0, NULL);
+    Value tab = global_v("gLinkedObjectTable");
+    if (tab.t == T_TABLE) table_set(L, tab.v.h, t, NILV);
+    table_set(L, reg("eng_tiles"), vnum(i), NILV);
+    if (g_hover == i) g_hover = -1;
+    g_grid[i] = NILV;
+    g_tm[i].moving = 0;
+}
+/* gTileEngine.mCObj:CreateTile(a, b, c) / DeleteTile(ptr, a, b): scratch tiles outside the grid. WordScroll (the best-words scroll after an enemy dies) makes one
+ * to draw each remembered word; the Tutorial makes its demo tiles. Ours: a Tile object linked to a Lua Tile and registered with letter "A" (RegisterTile sets the
+ * base image; WordScroll sets the real letter next). The meaning of the boolean arguments is unknown (WordScroll passes true, true, false; the Tutorial false,
+ * false, true): logged, ignored. TODO(verify) */
+static int c_CreateTile(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    static int logged;
+    if (!logged++) eng_log("CreateTile(%s, %s, %s): a scratch tile outside the grid (the arguments' meaning is unknown, ignored)", n > 1 ? vm_typename(a[1].t) : "-", n > 2 ? vm_typename(a[2].t) : "-", n > 3 ? vm_typename(a[3].t) : "-");
+    Value t = new_cobj("Tile");
+    table_set(L, reg("eng_scratch_tiles"), t, vbool(1));
+    if (create_linked("Tile", t) < 0) return 0;
+    Value args[2] = {t, vstr(vm_cstr("A"))};
+    call_global_m("gTileEngine", "RegisterTile", args, 2, NULL);
+    return vm_ret(L, t);
+}
+static int c_DeleteTile(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    if (n < 2 || a[1].t != T_TABLE) return 0;
+    int c = tile_cell(a[1]);
+    if (c >= 0) { delete_tile(c); return 0; }
+    Value t = a[1], lt = NILV, tab = global_v("gLinkedObjectTable");
+    if (tab.t == T_TABLE) lt = table_get(tab.v.h, t);
+    call_global_m("gTileEngine", "UnregisterTile", &t, 1, NULL);
+    if (lt.t == T_TABLE) call_m(lt, "Destructor", NULL, 0, NULL);
+    if (tab.t == T_TABLE) table_set(L, tab.v.h, t, NILV);
+    table_set(L, reg("eng_scratch_tiles"), t, NILV);
+    return 0;
+}
+/* the end of Lex's attack (the BattleEngine leaves BE_ATTACK after a submit): the word's tiles leave the row, their cells stay empty until the refill (M6).
+ * Lex's attack plays with the word still in the row (the owner: "the word shows in the middle as the attack plays"); when exactly the original took the tiles
+ * away is question 4 in docs/battle_questions.md. TODO(verify) */
+static void refill_after_attack(int from, int to) {
+    if (!g_submitted || from != 4 || to == 4) return;
+    int n = g_nword, cells[GRID_N * GRID_N];
+    for (int k = 0; k < n; k++) cells[k] = g_word[k];
+    g_nword = 0; g_valid = 0; g_submitted = 0;
+    for (int k = 0; k < n; k++) delete_tile(cells[k]);
+    double hp1 = enemy_health();
+    eng_log("attack over: %s did %g damage (enemy health %g -> %g); the word's %d tiles left the board", g_atk_word, g_atk_hp0 - hp1, g_atk_hp0, hp1, n);
+    cursor_fix();
+}
 static void do_attack(void) {
-    if (!attack_lit()) return;
+    if (!attack_lit() || g_submitted) return;
     char w[64]; word_text(w, sizeof w);
     g_attack_fired++;
-    eng_log("attack pressed with %s: damage, the word display and the enemy's turn come with M5 (nothing happens yet)", w);
+    Value ok = NILV;
+    if (call_global_m("gBattleEngine", "CanSubmitTiles", NULL, 0, &ok) > 0 && ok.t == T_BOOL && !ok.v.b) { eng_log("attack: CanSubmitTiles said no"); return; }
+    Table *ptrs = vm_newtable();
+    Value pv = vtab(ptrs), be = global_v("gBattleEngine");
+    for (int k = 0; k < g_nword; k++) table_set(L, ptrs, vnum(k), g_grid[g_word[k]]);
+    table_sets(L, be.v.h, "mSubmittedTilePtrs", pv);                   /* rooted by gBattleEngine from here on */
+    Value wv = vstr(vm_cstr(w));
+    g_atk_hp0 = enemy_health();
+    snprintf(g_atk_word, sizeof g_atk_word, "%s", w);
+    eng_log("attack: %s (%d tiles) submitted: CanSubmitTiles, gTileEngine:SubmitPressed, mSubmittedTilePtrs, gBattleEngine:SubmitTiles; enemy health %g", w, g_nword, g_atk_hp0);
+    g_submitted = 1;
+    set_hover(-1);
+    call_global_m("gTileEngine", "SubmitPressed", &wv, 1, NULL);
+    Value args[2] = {vnum(g_nword), wv};
+    call_global_m("gBattleEngine", "SubmitTiles", args, 2, NULL);
 }
 void eng_battle_mouse_move(int x, int y) { g_mx = x; g_my = y; g_cur_pad = 0; set_hover(hit_grid(x, y)); }
 int eng_battle_cursor(void) { return g_cursor; }
+/* the grid as 16 letters, row by row: '.' = empty cell, lowercase = the tile is in the word row (tests) */
+void eng_battle_board(char out[GRID_N * GRID_N + 1]) {
+    for (int i = 0; i < GRID_N * GRID_N; i++) {
+        Value l = g_grid[i].t == T_TABLE ? idx_get(tile_lua(i), "mLetter") : NILV;
+        char c = l.t == T_STR && l.v.s->s[0] ? l.v.s->s[0] : (g_grid[i].t == T_TABLE ? '?' : '.');
+        out[i] = in_word(i) >= 0 ? (char)tolower((unsigned char)c) : c;
+    }
+    out[GRID_N * GRID_N] = 0;
+}
 void eng_battle_mouse(int x, int y, int button, int down) {
     g_mx = x; g_my = y;
     if (global_v("gBattleEngine").t != T_TABLE) return;
     if (button == 1 && !down) { g_attack_down = 0; return; }
     if (!down) return;
+    if (g_submitted) return;                                            /* the word is out: nothing to select or clear until the attack is over */
     if (button == 3) { if (g_nword) deselect_from(0); return; }        /* readme: right-click returns all tiles (the owner's description differs: question 2) */
     if (button != 1) return;
     int k = hit_row(x, y);
@@ -382,8 +524,8 @@ void eng_battle_key(int key) {
     int n = GRID_N * GRID_N;
     switch (key) {
     case GFX_KEY_ENTER: case GFX_KEY_4: case GFX_KEY_SQUARE: do_attack(); break;                 /* readme: Enter or 4; Vita: square */
-    case GFX_KEY_BACKSPACE: case GFX_KEY_CIRCLE: if (g_nword) deselect_from(g_nword - 1); break;  /* the last tile */
-    case GFX_KEY_TRIANGLE: if (g_nword) deselect_from(0); break;
+    case GFX_KEY_BACKSPACE: case GFX_KEY_CIRCLE: if (g_nword && !g_submitted) deselect_from(g_nword - 1); break;  /* the last tile */
+    case GFX_KEY_TRIANGLE: if (g_nword && !g_submitted) deselect_from(0); break;
     case GFX_KEY_L: eng_log("scramble (L): comes with a later milestone (it costs a turn)"); break;
     case GFX_KEY_LEFT: case GFX_KEY_RIGHT: case GFX_KEY_UP: case GFX_KEY_DOWN: {   /* D-pad cursor over the grid's tiles; the hover glow and our frame (cursor_draw) show it */
         unsigned char occ[GRID_N * GRID_N];
@@ -401,7 +543,7 @@ void eng_battle_key(int key) {
         set_hover(g_cursor);
         break; }
     case GFX_KEY_CROSS: case GFX_KEY_SPACE:
-        if (g_cursor >= 0 && in_word(g_cursor) < 0) { g_cur_pad = 1; select_tile(g_cursor); (void)n; }
+        if (g_cursor >= 0 && on_board(g_cursor) && !g_submitted) { g_cur_pad = 1; select_tile(g_cursor); (void)n; }
         break;
     default: break;
     }
@@ -424,11 +566,11 @@ static int board_setup(const char *letters) {
         g_grid[i] = cobj;
         table_set(L, keep, vnum(i), cobj);
         double x, y; cell_xy(i, &x, &y);
-        g_tm[i] = (TileMove){x, y, x, y, x, y, 1, 0};
+        g_tm[i] = (TileMove){x, y, x, y, x, y, 1, 0, 0};
         Value xy[3] = {cobj, vnum(x), vnum(y)};
         call_global_m("gTileEngine", "TileXYChanged", xy, 3, NULL);
     }
-    g_nword = 0; g_valid = 0; g_hover = -1; g_cursor = -1; g_cur_dir = GC_NONE; g_cur_hidden = 0; g_cur_last = 0; g_cur_pad = 0;
+    g_nword = 0; g_valid = 0; g_submitted = 0; g_hover = -1; g_cursor = -1; g_cur_dir = GC_NONE; g_cur_hidden = 0; g_cur_last = 0; g_cur_pad = 0;
     return 0;
 }
 /* Button positions: findpos on reference/native/battle.png, FINDPOS_SHOT=1 (docs/battle_plan.md). Cels: 0 normal, 1 hover, 2 pressed, 3 disabled
@@ -454,7 +596,7 @@ static void board_draw_tiles(Value g) {
     Value args[2 + GRID_N * GRID_N * 3];
     int k = 0;
     args[k++] = g; args[k++] = vbool(0);
-    for (int i = 0; i < GRID_N * GRID_N; i++) if (in_word(i) < 0) { args[k++] = g_grid[i]; args[k++] = vnum(g_tm[i].x); args[k++] = vnum(g_tm[i].y); }
+    for (int i = 0; i < GRID_N * GRID_N; i++) if (on_board(i)) { args[k++] = g_grid[i]; args[k++] = vnum(g_tm[i].x); args[k++] = vnum(g_tm[i].y); }
     if (k > 2) call_global_m("gTileEngine", "Draw", args, k, NULL);
     k = 2;
     args[0] = g; args[1] = vbool(1);                  /* the word: draw_extra_stuff = true draws the word-power sparkles under the tiles */
@@ -490,7 +632,7 @@ static void ring(Painter *pt, int x, int y, int s, int th, Rgba c) {   /* a squa
 }
 static unsigned long g_cur_ticks;    /* updates run in this battle: the pulse clock */
 static void cursor_draw(Painter *pt) {
-    if (!eng_cursor_overlay || g_cursor < 0 || in_word(g_cursor) >= 0) return;
+    if (!eng_cursor_overlay || g_cursor < 0 || !on_board(g_cursor)) return;
     int x = (int)floor(g_tm[g_cursor].x + 0.5), y = (int)floor(g_tm[g_cursor].y + 0.5), t = CUR_TILE;
     double pulse = 0.85 + 0.15 * sin(g_cur_ticks * (2 * 3.14159265358979 * 2 / 100.0));   /* 70..100%, 2 Hz */
     const Image *gl = cursor_glow();
@@ -514,7 +656,7 @@ int eng_battle_start(void) {
     /* a new profile: the keys the battle reads without a default. The C++ created them with the profile; the values are the minimum a level-1 start needs
      * (docs/battle_questions.md, "new profile defaults"). Each one is logged. */
     {
-        static const struct { const char *k; double v; } def[] = {{"XP", 0}, {"XPLevel", 1}, {"XPPercent", 0}, {"Health", 3}, {"MaxHealth", 3}, {NULL, 0}};
+        static const struct { const char *k; double v; } def[] = {{"XP", 0}, {"XPLevel", 1}, {"XPPercent", 0}, {"Health", 3}, {"MaxHealth", 3}, {"OffenseBonusPct", 0}, {NULL, 0}};
         for (int i = 0; def[i].k; i++)
             if (table_gets(store(), def[i].k).t == T_NIL) { table_sets(L, store(), def[i].k, vnum(def[i].v)); eng_log("profile default: %s = %g", def[i].k, def[i].v); }
     }
@@ -721,14 +863,23 @@ static void battle_register(void) {
         vm_setmeta(ct, cmt);
         table_sets(L, L->globals, "convpanel", vtab(ct));
     }
-    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_false}, {"IsHilited", c_IsHilited}, {"LuaSetScale", c_noop}, {"IsSelected", c_false}, {"ValidateWord", c_ValidateWord}, {"DeselectAllTiles", c_DeselectAllTiles}, {"RehupMouse", c_RehupMouse}, {"CursorIsOverGrid", c_false}, {NULL, NULL}};
+    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_false}, {"IsHilited", c_IsHilited}, {"LuaSetScale", c_noop}, {"IsSelected", c_false}, {"ValidateWord", c_ValidateWord}, {"DeselectAllTiles", c_DeselectAllTiles}, {"RehupMouse", c_RehupMouse}, {"CursorIsOverGrid", c_false}, {"GetRow", c_GetRow}, {"GetCol", c_GetCol}, {"IsFalling", c_IsFalling},
+                                {"CreateTile", c_CreateTile}, {"DeleteTile", c_DeleteTile}, {NULL, NULL}};
     add_methods("CObj", cobj_b);
     Value sx = table_gets(L->globals, "sexy");
     if (sx.t == T_TABLE) table_sets(L, sx.v.h, "GetOffsetRectFromImage", vcf(s_GetOffsetRectFromImage));
     /* the tooltip object: every method is a silent no-op until tooltips are drawn (not needed for the first battle) */
     static const char *const tip_stubs[] = {"SetDisplayDelay", "ClearText", "AddText", "SetXY", "SetActivationRegion", "SetShortText", "SetText", "SetArrowDir", "Disable", "Enable", "GetActivationRegion", "SetX", "SetY",
-        "SetEnabled", "SetVisible", "Show", "Hide", "SetBounds", "SetActive", NULL};
+        "SetEnabled", "SetVisible", "Show", "Hide", "SetBounds", "SetActive", "SlideActivationRegion", NULL};
     new_class("Tooltip", NULL, tip_stubs);
+    static const Reg ahm_m[] = {{"AddArrowHint", c_AddArrowHint}, {"GetArrowHintById", c_GetArrowHintById}, {"GetArrowHint", c_GetArrowHintById}, {"RegisterObject", c_noop},
+                                {"SetState", c_SetState}, {"GetState", c_GetState}, {"GetWidget", c_GetWidget}, {NULL, NULL}};
+    static const char *const ahm_stubs[] = {"DeleteArrowHint", "DeleteAllArrowHints", "DontDrawArrowHints", "DisableArrowHints", "SetDrawPriority", NULL};
+    new_class("ArrowHintManager", ahm_m, ahm_stubs);
+    static const Reg ah_m[] = {{"RegisterObject", c_noop}, {"GetWidget", c_GetWidget}, {NULL, NULL}};
+    static const char *const ah_stubs[] = {"AddText", "SetFont", "SetCallback", "SetPulseValues", "SetDir", "SetHotSpot", "AddOverSpot", "SetExpirationTime", "SetShortText",
+        "ClearText", "DrawWhenDialogs", "BlockMouseEvents", "SetXY", "SetX", "SetY", "SetDrawPriority", NULL};
+    new_class("ArrowHint", ah_m, ah_stubs);
 }
 
 /* ---- the frame loop ---- */
@@ -741,6 +892,20 @@ static void tiles_update(void) { for (int i = 0; i < GRID_N * GRID_N; i++) if (g
  * runs slower than real time while a tick costs more than 1/3 of a frame; the stats below show how often. */
 #define BATTLE_MAX_TICKS 3
 static EngBattleStats g_bst;
+/* the BattleEngine's state after each update: changes are logged, and the submitted word's tiles are replaced when Lex's attack is over (refill_after_attack) */
+static const char *const g_be_names[] = {"UNDEFINED", "INITIALIZED", "IDLE", "PRE_ATTACK", "ATTACK", "DEFEND", "SWAP", "RESTART_BATTLE", "DYING", "END_CHAPTER", "MISC"};
+static int g_be_state = -1;
+static void refill_after_attack(int from, int to);
+static void battle_state_tick(void) {
+    Value be = global_v("gBattleEngine"), st = NILV;
+    Value co = be.t == T_TABLE ? table_gets(be.v.h, "mCObj") : NILV;
+    if (co.t == T_TABLE) st = table_gets(co.v.h, "_state");
+    int s = st.t == T_NUM ? (int)st.v.n : 0;
+    if (s == g_be_state) return;
+    if (g_be_state >= 0) eng_log("battle state: %s -> %s", g_be_state >= 0 && g_be_state <= 10 ? g_be_names[g_be_state] : "?", s >= 0 && s <= 10 ? g_be_names[s] : "?");
+    int from = g_be_state; g_be_state = s;
+    refill_after_attack(from, s);
+}
 void eng_battle_reset_clock(void) { ticksched_reset(&g_ts); }
 EngBattleStats eng_battle_stats(int reset) { EngBattleStats s = g_bst; if (reset) memset(&g_bst, 0, sizeof g_bst); return s; }
 int eng_battle_update(double dt) {
@@ -759,6 +924,7 @@ int eng_battle_update(double dt) {
             pam_anim_tick(g_attack_fx);
             if (g_attack_fx->stopped) pam_anim_play(g_attack_fx, "effect");     /* the file is one 79-frame cycle (frame 0 and 78 match, no effectloop label): it repeats while the word is valid. TODO(verify) */
         }
+        battle_state_tick();
         double c = vm_gc_clock ? vm_gc_clock() - a : 0;
         g_bst.tick_s += c; if (c > g_bst.tick_worst_s) g_bst.tick_worst_s = c;
     }

@@ -50,7 +50,7 @@ src/vita/         Vita test app: main.c (SceDisplay/SceCtrl), swfb.c + viewer.c 
 third_party/stb/  stb_image.h (vendored decoder, public domain)
 tests/            vmtest.c (load all scripts + run main chunks against stubs), vmcall.c (call real script functions),
                   restest.c (manifest parse + decode every manifest image), paktest.c (pak reader + fs mount),
-                  logtest.c (app logger), fasttest.c (C fast path vs the original Lua, field by field), schedtest.c (update schedule), gridcurtest.c (cursor rules), pamtest_c.c / pamnative.c / pamscripts.c / pamplayer_test.py (PAM player, natives, real PAMAnimator.luc);
+                  logtest.c (app logger), fasttest.c (C fast path vs the original Lua, field by field), schedtest.c (update schedule), gridcurtest.c (cursor rules), attack_test.py (attack damage vs the readme's tables), pamtest_c.c / pamnative.c / pamscripts.c / pamplayer_test.py (PAM player, natives, real PAMAnimator.luc);
                   with input/main.pak present, make test reruns restest and vmtest from the pak and diffs the results
 tools/            unpak.py (pak extractor), luac50.py (bytecode parser module), dis.py (disassembler),
                   pseudo.py (rough pseudo-Lua; `make pseudo` -> build/pseudo), exe_api.py (`make exe-api`),

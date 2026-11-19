@@ -158,6 +158,16 @@ static int i_GetCelHeight(VM *Lx, Value *a, int n) {
     (void)Lx; EImg *e = self_img(a, n);
     return vm_ret(L, vnum(e && e->rows ? img_h(e) / e->rows : 0));
 }
+/* GetCelRect(col [, row]) -> x, y, w, h of that cel (EffectBaseClass: Rect(img:GetCelRect(cel, 0))). Sexy's Image::GetCelRect(horz, vert), TODO(verify) the
+ * one-argument form (taken as a cel number along the strip) */
+static int i_GetCelRect(VM *Lx, Value *a, int n) {
+    (void)Lx; EImg *e = self_img(a, n);
+    int cols = e && e->cols ? e->cols : 1, rows = e && e->rows ? e->rows : 1, cw = img_w(e) / cols, ch = img_h(e) / rows;
+    int c = (int)num_arg(a, n, 1, 0), r = (int)num_arg(a, n, 2, 0);
+    if (n < 3 && cols > 0) { r = c / cols; c = c % cols; }
+    L->rbuf[0] = vnum(c * cw); L->rbuf[1] = vnum(r * ch); L->rbuf[2] = vnum(cw); L->rbuf[3] = vnum(ch);
+    return 4;
+}
 static int i_GetNumCels(VM *Lx, Value *a, int n) { (void)Lx; EImg *e = self_img(a, n); return vm_ret(L, vnum(e ? e->cols * e->rows : 0)); }
 static int i_GetNumCols(VM *Lx, Value *a, int n) { (void)Lx; EImg *e = self_img(a, n); return vm_ret(L, vnum(e ? e->cols : 0)); }
 static int i_GetNumRows(VM *Lx, Value *a, int n) { (void)Lx; EImg *e = self_img(a, n); return vm_ret(L, vnum(e ? e->rows : 0)); }
@@ -283,6 +293,7 @@ static int g_SetColorizeImages(VM *Lx, Value *a, int n) {
     if (gx) gx->st[gx->depth].colorize = n > 1 && a[1].t == T_BOOL ? a[1].v.b : 0;
     return 0;
 }
+static int g_GetColorizeImages(VM *Lx, Value *a, int n) { (void)Lx; EGfx *gx = self_gfx(a, n); return vm_ret(L, vbool(gx && gx->st[gx->depth].colorize)); }
 static int g_SetDrawMode(VM *Lx, Value *a, int n) {
     (void)Lx; EGfx *gx = self_gfx(a, n);
     if (gx) gx->st[gx->depth].mode = (int)num_arg(a, n, 1, 0) ? CANVAS_ADDITIVE : CANVAS_NORMAL;   /* TODO(verify) 1 = additive */
@@ -723,12 +734,12 @@ static void register_all(void) {
         {"GetWidth", i_GetWidth}, {"GetHeight", i_GetHeight}, {"GetCelWidth", i_GetCelWidth},
         {"GetCelHeight", i_GetCelHeight}, {"GetNumCels", i_GetNumCels}, {"GetNumCols", i_GetNumCols},
         {"GetNumRows", i_GetNumRows}, {"Create", i_Create}, {"Clear", i_Clear}, {"Palletize", i_Palletize},
-        {"GetGraphics", i_GetGraphics}, {NULL, NULL}};
+        {"GetGraphics", i_GetGraphics}, {"GetCelRect", i_GetCelRect}, {NULL, NULL}};
     static const Reg font_m[] = {
         {"StringWidth", f_StringWidth}, {"GetAscent", f_GetAscent}, {"GetHeight", f_GetHeight},
         {"GetLineSpacing", f_GetLineSpacing}, {"GetLineSpacingOffset", f_GetLineSpacingOffset}, {NULL, NULL}};
     static const Reg gfx_m[] = {
-        {"SetColor", g_SetColor}, {"FillRect", g_FillRect}, {"SetColorizeImages", g_SetColorizeImages},
+        {"SetColor", g_SetColor}, {"FillRect", g_FillRect}, {"SetColorizeImages", g_SetColorizeImages}, {"GetColorizeImages", g_GetColorizeImages},
         {"SetDrawMode", g_SetDrawMode}, {"PushState", g_PushState}, {"PopState", g_PopState},
         {"Translate", g_Translate}, {"SetClipRect", g_SetClipRect}, {"ClearClipRect", g_ClearClipRect},
         {"SetFont", g_SetFont}, {"DrawImage", g_DrawImage}, {"DrawImageCel", g_DrawImageCel},
@@ -761,7 +772,8 @@ static void register_all(void) {
         {"ChangePopAnimCallback", s_ChangePopAnimCallback}, {"SetPopAnimColor", s_SetPopAnimColor}, {"DeletePopAnim", s_DeletePopAnim},
         {"DrawPopAnim", s_DrawPopAnim}, {"DoHandCursor", s_noop}, {"DoPointerCursor", s_noop}, {NULL, NULL}};
     /* profile and sexy are plain tables with a class metatable, so unknown names are reported too */
-    Table *pmt = new_class("profile", NULL, NULL), *smt = new_class("sexy", NULL, NULL);
+    static const char *const sexy_stubs[] = {"PlaySample", NULL};     /* audio: silent, logged once when reached */
+    Table *pmt = new_class("profile", NULL, NULL), *smt = new_class("sexy", NULL, sexy_stubs);
     Table *pt = vm_newtable(), *st = vm_newtable();
     for (const Reg *r = profile_f; r->name; r++) table_sets(L, pt, r->name, vcf(r->fn));
     for (const Reg *r = sexy_f; r->name; r++) table_sets(L, st, r->name, vcf(r->fn));

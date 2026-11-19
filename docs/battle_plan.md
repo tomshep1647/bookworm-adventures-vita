@@ -203,3 +203,31 @@ Selection, the word row, the dictionary, the sparkle and the Attack button. No d
   touch on empty space does nothing. The finger counts as a left click on touch-down (taps).
 - **Checks (`make test`):** add three tiles, valid word, Attack lit; click the 2nd and the 1st spelled letter; an invalid word keeps Attack dim; right-click clears; a tile is not added twice;
   Enter, 4 and □ each attack once on a valid word and never on an invalid one; Qu spells QUAIL; dictionary: 3-letter minimum, case-insensitive; the D-pad cursor path.
+
+## 10. Results: M5, the attack (PC tests green; **not run on the Vita**)
+Pressing Attack (button, Enter, 4, or □) on a valid word runs the game's own Lua attack; our C supplies only what the C++ Board did and the natives the path reaches.
+- **The submit (`do_attack`, battle.inc), from the exe's strings in this order:** `gBattleEngine:CanSubmitTiles()` (its body returns nothing; only an explicit false
+  would stop us), `gTileEngine:SubmitPressed(word)`, `gBattleEngine.mSubmittedTilePtrs` = the tile objects in word order (0-based), `gBattleEngine:SubmitTiles(n_tiles, word)`.
+  TODO(verify) the order. From there the scripts do everything: `Lex:IsReady` -> `UpdateState` -> `StartAttackSequence` -> `LexDefaultAttack` (its PAM label picked by
+  word value, the game's own attack PAMs and star effects play) -> `GetFullWordValue` -> `DamageEffect` -> the enemy's `DecHealth` and heart bar. The enemy's turn follows
+  by itself (the Spearman's spear, `DamageEffect` 0.25), then the player's turn returns. When the enemy dies the scripts run its death and start the next stage
+  (stage 2, the Trojan Warrior, 2 hearts): `DYING -> RESTART_BATTLE -> IDLE`.
+- **What was missing (each found by running the path; logged when reached):**
+  - **`BE_UNDEFINED .. BE_MISC`**, the BattleEngine state constants (C++ names in the exe, no script defines them). Without them every `SetState(self.BE_IDLE)` stored nil
+    and the state machine never left "undefined", so no attack could ever start. Values = the exe's string order 0..10, TODO(verify) (only distinctness matters).
+  - profile default **`OffenseBonusPct = 0`** (`main.LoadLexData` overwrites Lex's 0 with the profile value; nil broke `GetFullWordValue`).
+  - **`gArrowHintManager`** (a C++ widget) and its **ArrowHint** objects: Lex's low-health hint fires after the first exchange. Hints are created (so the scripts go on)
+    but not drawn; every hint method is a stub logged once. `DirLeft/DirRight/DirUp/DirDown` = 0..3, TODO(verify).
+  - tile **`GetRow`/`GetCol`/`IsFalling`**, **`gTileEngine.mCObj:CreateTile/DeleteTile`** (scratch tiles for the best-words scroll after an enemy dies; argument meaning unknown),
+    **`Image:GetCelRect`**, **`Graphics:GetColorizeImages`**, silent stubs `sexy.PlaySample` and `Tooltip:SlideActivationRegion`.
+  - `DeselectAllTiles` is ignored while a submitted word is in play (the death path calls it mid-attack; it used to put the word back).
+- **The word** stays in the row (glowing) while Lex's attack plays and leaves when the BattleEngine leaves `BE_ATTACK` (question 4: when the original took it away is not
+  known). The cells stay empty in M5; M6 refills them. Input is ignored while the word is out; Attack is dim.
+- **Damage is the scripts':** `gDamageByWordLength[round(sum of letter values) - 1]` (`math.round` = half up, so question 10 is settled by the script: 11.5 -> 12),
+  plus gem bonuses rounded up to a quarter heart, plus `base x OffenseBonusPct`. **Test (`tests/attack_test.py`, `make test`):** computes the expected damage from the readme's
+  tables and checks the log line `attack over: WORD did X damage (enemy health A -> B)`: BUD (3 letters, 3.25 -> 3: 0.5), POINTED (7, 7.25 -> 7: 2), DESCRIPTION
+  (11, 11.5 -> 12: 6.75), BUD with an Amethyst on the D (0.5 + 15% -> 0.75; its poison then takes 0.25 more on the enemy's turn). The game's `gDamageByWordLength`
+  equals the readme's table. The enemy gets 40 hearts in the test so the long words do not kill it.
+- **Log lines (Vita):** `attack: WORD (n tiles) submitted ...; enemy health H`, `battle state: A -> B` on every BattleEngine state change, `attack over: WORD did X damage ...`,
+  `arrow hint N added`, and `MISSING native ...` / `stub (silent) native ...` once per name when reached.
+- **Soak:** `build/soak` no longer presses Attack by default (`--attack` does): the cycle spells on a fixed board, and a real attack takes the tiles away.

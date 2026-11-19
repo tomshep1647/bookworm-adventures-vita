@@ -34,6 +34,7 @@ static unsigned rnd(unsigned n) { rnd_state = rnd_state * 1103515245u + 12345u; 
 enum { EV_PHASE, EV_CELL, EV_SLOT, EV_RCLICK, EV_KEY, EV_ATTACK, EV_RANDOM, EV_EXPECT };
 typedef struct { int at, kind, a, b; } Ev;
 static Ev g_ev[160]; static int g_nev, g_cycle_len;
+static int soak_attack;      /* 0: the cycle never presses Attack (the word-building soak on a fixed board); since M5 an attack really removes the word's tiles */
 static void ev(int at, int kind, int a, int b) { Ev e = {at, kind, a, b}; g_ev[g_nev++] = e; }
 static void build_cycle(void) {
     int t = 0;
@@ -96,6 +97,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--soft-mb") && i + 1 < argc) soft_mb = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--no-freeze")) freeze = 0;
         else if (!strcmp(argv[i], "--quiet")) verbose = 0;
+        else if (!strcmp(argv[i], "--attack")) soak_attack = 1;            /* press Attack on the valid words (since M5 a real attack: the word leaves, the enemy answers) */
         else if (!strcmp(argv[i], "--no-collect")) collect = 0;      /* no forced collections, like the Vita loop of build 2c7fea8: the heap column is then live + garbage (the sawtooth) */
         else data = argv[i];
     }
@@ -152,7 +154,7 @@ int main(int argc, char **argv) {
             case EV_SLOT: x = 400 - e->b * 25 + e->a * 50 + 25; y = 128 + 22; click(x, y, 1); clears++; break;
             case EV_RCLICK: click(700, 200, 3); clears++; break;
             case EV_KEY: eng_battle_key(e->a); if (e->a == GFX_KEY_CIRCLE || e->a == GFX_KEY_TRIANGLE) clears++; else if (e->a == GFX_KEY_CROSS) clicks++; break;
-            case EV_ATTACK: { char wb[64]; int v, l; eng_battle_word(wb, sizeof wb, &v, &l); if (v && l) { eng_battle_key(GFX_KEY_ENTER); attacks++; } break; }
+            case EV_ATTACK: { char wb[64]; int v, l; eng_battle_word(wb, sizeof wb, &v, &l); if (v && l) { if (soak_attack) eng_battle_key(GFX_KEY_ENTER); attacks++; } break; }
             case EV_EXPECT: { char wb[64]; int v, l, n = eng_battle_word(wb, sizeof wb, &v, &l);
                 if (n != e->a || !!v != e->b) { if (expect_bad++ < 5) printf("FAIL soak: frame %d expected %d tiles (%s), got %d tiles '%s' (%s)\n", f, e->a, e->b ? "valid" : "not valid", n, wb, v ? "valid" : "not valid"); }
                 break; }
@@ -207,7 +209,7 @@ int main(int argc, char **argv) {
         printf("gc pauses at safe points (%s, soft %d MB%s): %lu pauses in %lu cycles, longest %.3f ms, mean %.3f ms, total %.1f ms; most slices in one cycle %lu; atomic step longest %.3f ms (%lu units)\n  distribution: %s\n",
                stw ? "stop-the-world" : "incremental", soft_mb, stw ? "" : ", time-sliced", es.slices, es.cycles, es.worst_s * 1000, es.slices ? es.total_s * 1000 / (double)es.slices : 0, es.total_s * 1000, es.most_slices, g.atomic_longest * 1000, g.atomic_units, ht);
         if (!stw && slice_ms <= 2.0 && es.worst_s * 1000 > slice_ms + 6.0) { printf("FAIL soak: a collector slice took %.2f ms (slice %.1f ms)\n", es.worst_s * 1000, slice_ms); slice_bad = 1; } }
-    printf("soak: %d frames, %d cycles, %d clicks, %d attacks, %d clears/removals, %d missing native(s)\n", frames, nw, clicks, attacks, clears, eng_missing_count());
+    printf("soak: %d frames, %d cycles, %d clicks, %d attack points (%s), %d clears/removals, %d missing native(s)\n", frames, nw, clicks, attacks, soak_attack ? "pressed" : "not pressed: --attack", clears, eng_missing_count());
     int bad = expect_bad + slice_bad;
     {   FastStats fs = fast_stats(0);   /* the C fast path (src/engine/fastpath.c): it must run, and on the real objects no guard should fail */
         printf("fast path %s: Particle:Update %lu in C, %lu in Lua (guard); AnimationClass:Update %lu in C, %lu in Lua (guard)\n", fast_enabled ? "on" : "off (--no-fast)", fs.part_fast, fs.part_slow, fs.anim_fast, fs.anim_slow);
