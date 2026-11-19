@@ -221,11 +221,10 @@ Pressing Attack (button, Enter, 4, or □) on a valid word runs the game's own L
   - tile **`GetRow`/`GetCol`/`IsFalling`**, **`gTileEngine.mCObj:CreateTile/DeleteTile`** (scratch tiles for the best-words scroll after an enemy dies; argument meaning unknown),
     **`Image:GetCelRect`**, **`Graphics:GetColorizeImages`**, silent stubs `sexy.PlaySample` and `Tooltip:SlideActivationRegion`.
   - `DeselectAllTiles` is ignored while a submitted word is in play (the death path calls it mid-attack; it used to put the word back).
-- **The word** (TASKS.md T1, the owner's answer, 2026-11-19): it stays in the row while Lex attacks, drawn **behind the creatures** (before `DrawCreatures`) so it
-  never hides Lex's animation, and leaves when the attack is over (the BattleEngine leaves `BE_ATTACK`: tiles deleted, board refilled, M6). Script evidence: no
-  script draws or keeps the submitted tiles; `BattleEngine:SubmitTiles` only copies `mSubmittedTilePtrs` into `mSubmittedTileTables` for scoring and the profile's
-  `EnemyTopWords`; the row was the C++ Board's. Fly or fade: question 4. Input is ignored while the word is out; Attack is dim. Test: `attack_test.py`
-  (`frame` command: word-row tiles drawn and whether behind the creatures).
+- **The word** (TASKS.md T1, the owner, 2026-11-19, from the original game): it disappears when Attack is pressed (not drawn from the next frame) and
+  is not on screen during Lex's attack. The tile objects live on (the scripts hold them in `mSubmittedTileTables`) until the BattleEngine leaves `BE_ATTACK`,
+  then they are deleted and the board refills (M6); their cells show as gaps meanwhile. Script evidence: no script draws or keeps the submitted tiles. Input is
+  ignored while the word is out; Attack is dim. Test: `attack_test.py` (`frame` command: word-row tiles drawn).
 - **Damage is the scripts':** `gDamageByWordLength[round(sum of letter values) - 1]` (`math.round` = half up, so question 10 is settled by the script: 11.5 -> 12),
   plus gem bonuses rounded up to a quarter heart, plus `base x OffenseBonusPct`. **Test (`tests/attack_test.py`, `make test`):** computes the expected damage from the readme's
   tables and checks the log line `attack over: WORD did X damage (enemy health A -> B)`: BUD (3 letters, 3.25 -> 3: 0.5), POINTED (7, 7.25 -> 7: 2), DESCRIPTION

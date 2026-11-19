@@ -520,10 +520,10 @@ static void refill(void) {
     if (nf) call_global_m("gBattleEngine", "CreateBonusTiles", fresh, nf, NULL);
     eng_log("refill: %d tile(s) fell into gaps, %d new tile(s) (placeholder letters) fell in from the top; CreateBonusTiles(%d tiles)", fell, nf, nf);
 }
-/* The submitted word (TASKS.md T1, the owner's answer): it stays in the row while Lex attacks, drawn behind the creatures so it never hides Lex's animation
- * (eng_battle_draw), and leaves when the attack is over (the BattleEngine leaves BE_ATTACK): its tiles are deleted here and the board refills (M6).
- * Script evidence: no script draws or keeps the submitted tiles (BattleEngine:SubmitTiles only copies them into mSubmittedTileTables for scoring and the profile's
- * EnemyTopWords); the row was the C++ Board's. Fly or fade: question 4 in docs/battle_questions.md. TODO(verify) */
+/* The submitted word (TASKS.md T1, the owner, 2026-11-19): it disappears when Attack is pressed (not drawn from the next frame, eng_battle_draw) and is not on
+ * screen during Lex's attack. Its tiles are deleted here, when the attack is over (the BattleEngine leaves BE_ATTACK), and the board refills (M6).
+ * Script evidence: no script draws or keeps the submitted tiles (BattleEngine:SubmitTiles only copies them into mSubmittedTileTables for scoring and the
+ * profile's EnemyTopWords); the row was the C++ Board's. */
 static void refill_after_attack(int from, int to) {
     if (!g_submitted || from != 4 || to == 4) return;
     int n = g_nword, cells[GRID_N * GRID_N];
@@ -1156,7 +1156,8 @@ void eng_battle_draw(Painter *pt) {
     PH();
     call_global_m("gBattleEngine", "DrawBottomLayer", &g, 1, NULL); PH();
     g_word_drawn = 0; g_word_behind = 0;
-    if (g_submitted) { board_draw_word(g, 1); SCREEN_GX->depth = 0; }   /* the owner: the word stays while Lex attacks, but must not hide Lex: behind the creatures */
+    /* a submitted word is not drawn at all: the owner (2026-11-19, from the original game): the word disappears when Attack is pressed and is not on
+     * screen during Lex's attack. Its tile objects stay alive (the scripts hold them) until the attack is over, then the board refills. */
     call_global_m("gBattleEngine", "DrawCreatures", &g, 1, NULL); PH();
     SCREEN_GX->depth = 0;
     {   /* the hearts: no script calls HealthBar:Draw (grep), so the C++ battle widget did, over the top panel; both creatures' bars. TODO(verify) the order. */

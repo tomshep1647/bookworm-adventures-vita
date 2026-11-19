@@ -74,14 +74,13 @@ attack_case("DSBTUBRRAOJUUTIA", "BUD", [(0, "AmethystTile")])            # 0.5 +
 # 2b. a 3-letter word from the lower rows, so the tiles above it must fall: J U T (3.75 -> 4: 0.75)
 outj, _ = attack_case("DSBTUBRRAOJUUTIA", "JUT", cells=[10, 11, 13])
 
-# 2c. (T1, the owner's answer) the submitted word stays while Lex attacks, drawn behind the creatures (it must not hide Lex), and leaves when the attack is over
+# 2c. (T1, the owner) the submitted word disappears when Attack is pressed: drawn before, not drawn from the next frame through Lex's attack and after it
 cl, _ = clicks("DSBTUBRRAOJUUTIA", "BUD")
 out = run("DSBTUBRRAOJUUTIA", "wait 0.3;" + cl + ";wait 1;frame;key enter;wait 0.02;frame;wait 0.5;frame;wait 6;frame")
-fr = re.findall(r"^frame: word row tiles drawn (\d+)( behind the creatures)?$", out, re.M)
-check(len(fr) == 4 and fr[0] == ("3", ""), "T1: before Attack the word row draws BUD's 3 tiles in front (%s)" % fr[:1])
-check(len(fr) == 4 and fr[1] == fr[2] == ("3", " behind the creatures"), "T1: during Lex's attack (0.02 and 0.5 s after) the word stays, drawn behind the creatures (%s)" % fr[1:3])
-a_over = out.find("attack over: BUD ")
-check(a_over >= 0 and len(fr) == 4 and fr[3][0] == "0" and out.rfind("frame: ") > a_over, "T1: after the attack is over the word row is empty (%s)" % fr[3:])
+fr = re.findall(r"^frame: word row tiles drawn (\d+)", out, re.M)
+check(len(fr) == 4 and fr[0] == "3", "T1: before Attack the word row draws BUD's 3 tiles (%s)" % fr[:1])
+check(len(fr) == 4 and fr[1:] == ["0", "0", "0"], "T1: from the frame after Attack (0.02 s, 0.5 s, after the attack) the word is not drawn (%s)" % fr[1:])
+check(re.search(r"^attack over: BUD ", out, re.M) is not None, "T1: the attack still runs and ends with the word gone")
 
 # 2d. (T2) pad focus on Scramble, Attack and Menu, grey buttons skipped (the owner's choice); X activates, Square stays a direct submit
 def focus_run(word, keys):

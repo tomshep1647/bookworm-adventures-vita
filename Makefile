@@ -200,6 +200,8 @@ $(VB)/obj/%.o: %.c $(wildcard src/*/*.h) | $(B)
 $(VB)/build_id.stamp: FORCE
 	@mkdir -p $(VB); echo '$(BUILD_ID)' | cmp -s - $@ || echo '$(BUILD_ID)' > $@
 $(VB)/obj/src/vita/main.o: $(VB)/build_id.stamp
+# engine.c includes battle.inc: without this the Vita object kept an old battle.inc (the PC rules list it themselves)
+$(VB)/obj/src/engine/engine.o: src/engine/battle.inc
 .PHONY: FORCE
 FORCE:
 # vmtest.c becomes a function the Vita app calls (Triangle on the test screen)
