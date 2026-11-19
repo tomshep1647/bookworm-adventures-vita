@@ -189,6 +189,11 @@ static int i_Create(VM *Lx, Value *a, int n) {
     if (canvas_init(&e->cv, w, h) != 0) { e->state = -1; return 0; }
     e->is_canvas = 1; e->state = 1;
     e->img.w = w; e->img.h = h; e->img.rgba = e->cv.px;
+    /* T3: a created image records what is drawn into it (canvas.h, deferred) and is replayed through the GPU painter when drawn to the screen
+     * (draw_img); its pixels are rasterized only when something reads them (canvas_materialize). The arena cache (BattleEngine's
+     * !__ARENA_STATIC_BG_CACHED_IMAGE) cost ~100-450 ms per re-render in software on the Vita. */
+    canvas_set_deferrable(&e->cv, 1);
+    canvas_clear(&e->cv, (Rgba){0, 0, 0, 0});
     return 0;
 }
 static int i_Clear(VM *Lx, Value *a, int n) {
@@ -386,6 +391,11 @@ static void draw_img(EGfx *gx, EImg *e, int sx, int sy, int sw, int sh, int dx, 
     if (gx_screen(gx)) {
         if (!g_pt || !e || e->state != 1) return;
         GState *s = &gx->st[gx->depth];
+        if (e->is_canvas && e->cv.deferred) {   /* a created image drawn plainly: replay its recorded draws (no upload); anything else needs its pixels */
+            int plain = s->mode != CANVAS_ADDITIVE && !s->scaled && (!s->colorize || (s->color.r == 255 && s->color.g == 255 && s->color.b == 255 && s->color.a == 255));
+            if (plain && canvas_replay(&e->cv, g_pt, sx, sy, sw, sh, dx + s->tx, dy + s->ty)) return;
+            canvas_materialize(&e->cv);
+        }
         char ckey[160];
         const char *key = e->key;
         if (e->is_canvas) { snprintf(ckey, sizeof ckey, "%s#%u", e->key, e->version); key = ckey; }   /* a created image changes: its version is part of the cache key */
@@ -403,6 +413,7 @@ static void draw_img(EGfx *gx, EImg *e, int sx, int sy, int sw, int sh, int dx, 
     Canvas *c = gfx_canvas(gx);
     if (!c || !e || e->state != 1) return;
     GState *s = &gx->st[gx->depth];
+    if (e->is_canvas) { canvas_materialize(&e->cv); canvas_materialize(c); }   /* a created image as the source: its pixels now, and the target draws at once (the source may change) */
     canvas_blit(c, &e->img, sx, sy, sw, sh, dx + s->tx, dy + s->ty, s->colorize ? &s->color : NULL, s->mode);
 }
 /* the source part sx,sy,sw,sh drawn into dx,dy,dw,dh (stretched when the sizes differ) */
@@ -411,6 +422,7 @@ static void draw_img_scaled(EGfx *gx, EImg *e, int sx, int sy, int sw, int sh, i
     GState *s = &gx->st[gx->depth];
     if (gx_screen(gx)) {
         if (!g_pt || !e || e->state != 1) return;
+        if (e->is_canvas) canvas_materialize(&e->cv);        /* stretched: drawn from its pixels */
         char ckey[160];
         const char *key = e->key;
         if (e->is_canvas) { snprintf(ckey, sizeof ckey, "%s#%u", e->key, e->version); key = ckey; }
@@ -422,6 +434,7 @@ static void draw_img_scaled(EGfx *gx, EImg *e, int sx, int sy, int sw, int sh, i
     }
     Canvas *c = gfx_canvas(gx);
     if (!c || !e || e->state != 1) return;
+    if (e->is_canvas) { canvas_materialize(&e->cv); canvas_materialize(c); }
     canvas_blit_scaled(c, &e->img, sx, sy, sw, sh, dx + s->tx, dy + s->ty, dw, dh, s->colorize ? &s->color : NULL, s->mode);
 }
 /* a Rect from common/Common.lua: a table {mX, mY, mWidth, mHeight} */
@@ -1002,6 +1015,7 @@ const Image *eng_image(const char *id, int *cols, int *rows) {
         if (strcmp(g_img[i].key, id) == 0) {
             EImg *e = img_get(i);
             if (!e || e->state != 1) return NULL;
+            if (e->is_canvas) canvas_materialize(&e->cv);        /* C callers read the pixels */
             if (cols) *cols = e->cols;
             if (rows) *rows = e->rows;
             return &e->img;

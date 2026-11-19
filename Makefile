@@ -28,12 +28,14 @@ pseudo:
 # exe names vs script calls (needs the owner's build/exe_strings_ascii.txt; never commit it)
 exe-api:
 	python3 tools/exe_api.py $(B)/exe_strings_ascii.txt $(B)/pseudo
-all: $(B)/pamscripts $(B)/pamnative $(B)/pamtest_c $(B)/pamdump $(B)/vitamenu $(B)/menuinput $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot $(B)/battle $(B)/soak $(B)/fxtest $(B)/fasttest $(B)/schedtest $(B)/gridcurtest $(if $(SDL_LIBS),$(B)/game)
+all: $(B)/pamscripts $(B)/pamnative $(B)/pamtest_c $(B)/pamdump $(B)/vitamenu $(B)/menuinput $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot $(B)/battle $(B)/soak $(B)/fxtest $(B)/fasttest $(B)/schedtest $(B)/gridcurtest $(B)/canvastest $(if $(SDL_LIBS),$(B)/game)
 
 $(B)/vmtest: $(VMSRC) src/vm/lvm.h tests/vmtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -Isrc/vm $(VMSRC) tests/vmtest.c -o $@ -lm
 $(B)/fasttest: $(VMSRC) src/vm/lvm.h src/engine/fastpath.c src/engine/fastpath.h tests/fasttest.c | $(B)
 	$(CC) $(CFLAGS) -std=gnu99 -Isrc/vm -Isrc/engine $(VMSRC) src/engine/fastpath.c tests/fasttest.c -o $@ -lm
+$(B)/canvastest: $(GFXSRC) src/gfx/canvas.h src/gfx/painter.h tests/canvastest.c | $(B)
+	$(CC) $(CFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) -Isrc/gfx $(GFXSRC) tests/canvastest.c -o $@ -lm
 $(B)/gridcurtest: src/engine/gridcur.c src/engine/gridcur.h tests/gridcurtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -Isrc/engine src/engine/gridcur.c tests/gridcurtest.c -o $@
 $(B)/schedtest: src/engine/ticksched.c src/engine/ticksched.h tests/schedtest.c | $(B)

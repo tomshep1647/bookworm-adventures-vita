@@ -13,7 +13,41 @@ int canvas_init(Canvas *c, int w, int h) {
     canvas_clear_clip(c);
     return 0;
 }
-void canvas_free(Canvas *c) { free(c->px); memset(c, 0, sizeof *c); }
+void canvas_free(Canvas *c) { free(c->px); free(c->ops); memset(c, 0, sizeof *c); }
+void canvas_set_deferrable(Canvas *c, int on) { if (!on) canvas_materialize(c); c->defer_ok = on; }
+static CanvasOp *rec(Canvas *c, int kind) {
+    if (c->nops == c->capops) {
+        int nc = c->capops ? c->capops * 2 : 64;
+        CanvasOp *no = (CanvasOp *)realloc(c->ops, sizeof *no * (size_t)nc);
+        if (!no) { canvas_materialize(c); return NULL; }              /* out of memory: draw at once */
+        c->ops = no; c->capops = nc;
+    }
+    CanvasOp *o = &c->ops[c->nops++];
+    memset(o, 0, sizeof *o);
+    o->kind = kind; o->cx0 = c->cx0; o->cy0 = c->cy0; o->cx1 = c->cx1; o->cy1 = c->cy1;
+    return o;
+}
+static void fill_px(Canvas *c, Rgba col) {
+    size_t n = (size_t)c->w * (size_t)c->h;
+    if (col.r == col.g && col.g == col.b && col.b == col.a) { memset(c->px, col.r, n * 4); return; }   /* transparent or white: one memset */
+    unsigned char px[4] = {col.r, col.g, col.b, col.a};
+    for (size_t i = 0; i < n; i++) memcpy(c->px + i * 4, px, 4);
+}
+void canvas_materialize(Canvas *c) {
+    if (!c->deferred) return;
+    c->deferred = 0;
+    int k0 = c->cx0, k1 = c->cy0, k2 = c->cx1, k3 = c->cy1;
+    fill_px(c, c->base);
+    for (int i = 0; i < c->nops; i++) {
+        const CanvasOp *o = &c->ops[i];
+        c->cx0 = o->cx0; c->cy0 = o->cy0; c->cx1 = o->cx1; c->cy1 = o->cy1;
+        if (o->kind == COP_FILL) canvas_fill_rect(c, o->dx, o->dy, o->dw, o->dh, o->col, CANVAS_NORMAL);
+        else if (o->kind == COP_BLIT) canvas_blit_scaled(c, &o->img, o->sx, o->sy, o->sw, o->sh, o->dx, o->dy, o->dw, o->dh, o->has_tint ? &o->col : NULL, CANVAS_NORMAL);
+        else canvas_blit_quad(c, &o->img, &o->q);
+    }
+    c->nops = 0;
+    c->cx0 = k0; c->cy0 = k1; c->cx1 = k2; c->cy1 = k3;
+}
 void canvas_clear_clip(Canvas *c) { c->cx0 = 0; c->cy0 = 0; c->cx1 = c->w; c->cy1 = c->h; }
 void canvas_set_clip(Canvas *c, int x, int y, int w, int h) {
     c->cx0 = x < 0 ? 0 : x; c->cy0 = y < 0 ? 0 : y;
@@ -22,10 +56,8 @@ void canvas_set_clip(Canvas *c, int x, int y, int w, int h) {
     if (c->cy1 < c->cy0) c->cy1 = c->cy0;
 }
 void canvas_clear(Canvas *c, Rgba col) {
-    size_t n = (size_t)c->w * (size_t)c->h;
-    if (col.r == col.g && col.g == col.b && col.b == col.a) { memset(c->px, col.r, n * 4); return; }   /* transparent or white: one memset */
-    unsigned char px[4] = {col.r, col.g, col.b, col.a};
-    for (size_t i = 0; i < n; i++) memcpy(c->px + i * 4, px, 4);
+    if (c->defer_ok) { c->deferred = 1; c->nops = 0; c->base = col; return; }   /* a recording starts: no pixels written yet */
+    fill_px(c, col);
 }
 
 /* src over dst; dst alpha is kept at least as opaque as before (the screen is opaque) */
@@ -47,6 +79,10 @@ static inline void blend(unsigned char *d, unsigned r, unsigned g, unsigned b, u
 }
 
 void canvas_fill_rect(Canvas *c, int x, int y, int w, int h, Rgba col, int mode) {
+    if (c->deferred) {
+        if (mode != CANVAS_NORMAL) canvas_materialize(c);
+        else { CanvasOp *o = rec(c, COP_FILL); if (o) { o->dx = x; o->dy = y; o->dw = w; o->dh = h; o->col = col; return; } }
+    }
     int x0 = x < c->cx0 ? c->cx0 : x, y0 = y < c->cy0 ? c->cy0 : y;
     int x1 = x + w > c->cx1 ? c->cx1 : x + w, y1 = y + h > c->cy1 ? c->cy1 : y + h;
     for (int j = y0; j < y1; j++)
@@ -56,6 +92,13 @@ void canvas_fill_rect(Canvas *c, int x, int y, int w, int h, Rgba col, int mode)
 void canvas_blit_scaled(Canvas *c, const Image *img, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh,
                         const Rgba *tint, int mode) {
     if (!img || !img->rgba || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || (tint && tint->a == 0)) return;
+    if (c->deferred) {
+        if (mode != CANVAS_NORMAL) canvas_materialize(c);
+        else {
+            CanvasOp *o = rec(c, COP_BLIT);
+            if (o) { o->img = *img; o->sx = sx; o->sy = sy; o->sw = sw; o->sh = sh; o->dx = dx; o->dy = dy; o->dw = dw; o->dh = dh; o->has_tint = tint != NULL; if (tint) o->col = *tint; return; }
+        }
+    }
     /* clamp the source rect to the image */
     if (sx < 0 || sy < 0 || sx + sw > img->w || sy + sh > img->h) {
         if (sx < 0 || sy < 0 || sx >= img->w || sy >= img->h) return;
@@ -104,6 +147,10 @@ void canvas_blit(Canvas *c, const Image *img, int sx, int sy, int sw, int sh, in
 
 void canvas_blit_quad(Canvas *c, const Image *img, const GfxQuad *q) {
     if (!img || !img->rgba || q->sw <= 0 || q->sh <= 0 || q->dw <= 0 || q->dh <= 0 || q->a == 0) return;   /* alpha 0 draws nothing (pam parts fading in/out) */
+    if (c->deferred) {
+        if (q->blend != GFX_BLEND_ALPHA) canvas_materialize(c);
+        else { CanvasOp *o = rec(c, COP_QUAD); if (o) { o->img = *img; o->q = *q; return; } }
+    }
     float ca = cosf(q->angle), sa = sinf(q->angle);
     float pvx = q->dx + q->cx, pvy = q->dy + q->cy;
     float xs[4] = {q->dx, q->dx + q->dw, q->dx, q->dx + q->dw}, ys[4] = {q->dy, q->dy, q->dy + q->dh, q->dy + q->dh};
@@ -210,6 +257,7 @@ static void chunk(FILE *f, const char *type, const unsigned char *data, size_t n
 }
 
 int canvas_write_png(const Canvas *c, const char *path) {
+    canvas_materialize((Canvas *)c);
     crc_init();
     size_t raw_n = (size_t)c->h * (1 + (size_t)c->w * 3);
     unsigned char *raw = (unsigned char *)malloc(raw_n);

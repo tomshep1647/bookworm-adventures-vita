@@ -165,6 +165,9 @@ if [ -f input/main.pak ]; then
     echo "update schedule: 100 Hz over 60 Hz frames, jitter, 59.94 Hz, ms clocks, drops (tests/schedtest.c)"
     ./build/schedtest > build/schedtest.out 2>&1 || { grep -E '^FAIL' build/schedtest.out; tail -1 build/schedtest.out; exit 1; }
     grep -E '^schedtest' build/schedtest.out
+    echo "canvas: deferred drawing (record, materialize, replay through a painter) against drawing at once (tests/canvastest.c)"
+    ${CANVASTEST:-./build/canvastest} > build/canvastest.out 2>&1 || { grep -E '^FAIL' build/canvastest.out | head; tail -1 build/canvastest.out; exit 1; }
+    tail -1 build/canvastest.out
     echo "fast path: C Particle/AnimationClass:Update against the original Lua on random object pairs, every field after every call (tests/fasttest.c)"
     ${FASTTEST:-./build/fasttest} build/extracted > build/fasttest.out 2>&1 || { grep -E '^FAIL' build/fasttest.out | head; tail -1 build/fasttest.out; exit 1; }
     grep -E '^fasttest' build/fasttest.out

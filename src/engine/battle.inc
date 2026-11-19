@@ -1047,6 +1047,7 @@ static int s_GetOffsetRectFromImage(VM *Lx, Value *a, int n) {
     (void)Lx;
     EImg *e = self_img(a, n);
     int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1;
+    if (e && e->is_canvas) canvas_materialize(&e->cv);
     if (e && e->state == 1)
         for (int y = 0; y < e->img.h; y++)
             for (int x = 0; x < e->img.w; x++) {

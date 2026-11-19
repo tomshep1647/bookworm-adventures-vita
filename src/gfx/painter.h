@@ -23,6 +23,12 @@ struct Painter {
 
 typedef struct { Painter base; Canvas *canvas; } CanvasPainter;
 void canvas_painter_init(CanvasPainter *p, Canvas *c);
+/* Draw the sx,sy,sw,sh part of a deferred canvas (canvas.h) at dx,dy by replaying its recorded ops through p, instead of uploading its pixels.
+ * Returns 0 (nothing drawn) if c is not deferred. Each op keeps its recorded clip, intersected with the destination rect; the painter's clip is
+ * off afterwards. Source images get the texture key "cvop:<pixel address>". Differences from drawing the rasterized canvas: semi-transparent
+ * pixels blend straight onto the screen instead of onto the canvas's transparent base first (the canvas darkens them), and filtering is the
+ * painter's. TODO(verify) against the original. */
+int canvas_replay(const Canvas *c, Painter *p, int sx, int sy, int sw, int sh, int dx, int dy);
 
 /* ---- GPU painter ---- */
 #define PG_MAX_TEX 512

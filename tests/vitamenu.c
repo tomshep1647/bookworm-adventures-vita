@@ -164,7 +164,7 @@ static void poll(void) {
 static void present(void *u, const uint32_t *px) {
     (void)u;
     if (g_frame == 28 && !g_saved) {
-        Canvas c = {(unsigned char *)(uintptr_t)px, SW, SH, 0, 0, SW, SH};
+        Canvas c; memset(&c, 0, sizeof c); c.px = (unsigned char *)(uintptr_t)px; c.w = SW; c.h = SH; c.cx1 = SW; c.cy1 = SH;
         canvas_write_png(&c, "build/vita-menu.png");
         g_saved = 1;
     }
