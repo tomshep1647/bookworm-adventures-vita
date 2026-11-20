@@ -62,6 +62,7 @@ struct VM {
     UpVal *openup;
     jmp_buf *errjmp;
     char errmsg[1024];
+    char errtrace[512];       /* the Lua call chain at the last error, innermost first ("src:line <- src:line ..."); errmsg is unchanged */
     Value rbuf[RBUF];
     int nret;
     int depth;
@@ -90,6 +91,9 @@ int table_len(Table *t);
 int table_next(Table *t, Value key, Value *ok, Value *ov);
 
 void vm_error(VM *L, const char *fmt, ...);
+/* optional: called when a global read finds nothing (after the case fallback for names spelled two ways); a non-nil result is used. The engine resolves
+ * resource constants in another case there (ArtemisBow asks for IMAGE_TREASURE_1_1_sml, the manifest says TREASURE_1_1_SML). */
+extern Value (*vm_global_miss)(VM *L, Str *name);
 Proto *vm_load(VM *L, const uint8_t *data, size_t len);
 Closure *vm_closure(Proto *p);
 Proto *vm_newproto(void);

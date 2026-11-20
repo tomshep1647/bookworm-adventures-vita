@@ -1014,8 +1014,22 @@ static Value app_object(void) {
 
 static unsigned char *read_hook(const char *rel, size_t *len) { return fs_read(rel, len); }
 
+/* a global that is not there: resource constants (IMAGE_, SOUND_, FONT_, MUSIC_ ...) asked for in another case resolve to the manifest's uppercase
+ * name (treasures/ArtemisBow.lua builds "IMAGE_TREASURE_" .. book .. "_" .. n .. "_sml"; resources.xml has TREASURE_1_1_SML with idprefix IMAGE_, and the
+ * altar shows the bow in the original, so its engine resolved it). TODO(verify) whether the original was case-insensitive for every global. */
+static Value global_miss(VM *Lx, Str *name) {
+    static const char *const pre[] = {"IMAGE_", "SOUND_", "FONT_", "MUSIC_", NULL};
+    int ok = 0;
+    for (int i = 0; pre[i]; i++) if (strncmp(name->s, pre[i], strlen(pre[i])) == 0) ok = 1;
+    if (!ok || name->len >= 128) return NILV;
+    char up[128]; int changed = 0;
+    for (int i = 0; i <= name->len; i++) { char c = name->s[i]; up[i] = (char)toupper((unsigned char)c); if (up[i] != c) changed = 1; }
+    if (!changed) return NILV;
+    return table_gets(Lx->globals, up);
+}
 int eng_init(const char *data, char *err, int errsz) {
     canvas_materialize_hook = mat_hook;
+    vm_global_miss = global_miss;
     if (fs_mount(data, err, errsz) != 0) return -1;
     if (res_load(&g_man, "properties/resources.xml") != 0) { snprintf(err, (size_t)errsz, "%s", g_man.err); return -1; }
     {   /* the other manifests main.LoadRequiredScripts names (book maps, tiles, treasures, creatures' groups): same format, appended; images stay lazy */
@@ -1086,8 +1100,9 @@ static int call_with(const char *what, Value fn, const Value *args, int nargs, V
     base[0] = fn;
     for (int i = 0; i < nargs; i++) base[1 + i] = args[i];
     L->top = base + 1 + nargs;
+    L->errtrace[0] = 0;
     int r = vm_pcall(L, base, nargs);
-    if (r < 0) { eng_log("FAIL %s: %s", what, L->errmsg); return -1; }
+    if (r < 0) { eng_log("FAIL %s: %s%s%s%s", what, L->errmsg, L->errtrace[0] ? " (called from " : "", L->errtrace, L->errtrace[0] ? ")" : ""); return -1; }
     if (res) *res = base;
     return r;
 }

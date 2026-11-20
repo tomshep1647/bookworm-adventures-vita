@@ -26,8 +26,9 @@ static int call_fn(const char *what, Value fn, const Value *args, int nargs, Val
     base[0] = fn;
     for (int i = 0; i < nargs; i++) base[1 + i] = args[i];
     L->top = base + 1 + nargs;
+    L->errtrace[0] = 0;
     int r = vm_pcall(L, base, nargs);
-    if (r < 0) { eng_log("FAIL %s: %s", what, L->errmsg); L->top = base; return -1; }
+    if (r < 0) { eng_log("FAIL %s: %s%s%s%s", what, L->errmsg, L->errtrace[0] ? " (called from " : "", L->errtrace, L->errtrace[0] ? ")" : ""); L->top = base; return -1; }
     if (out) *out = r > 0 ? base[0] : NILV;
     L->top = base;
     return r;
@@ -602,6 +603,12 @@ void eng_battle_board(char out[GRID_N * GRID_N + 1]) {
 void eng_battle_mouse(int x, int y, int button, int down) {
     g_mx = x; g_my = y;
     if (global_v("gBattleEngine").t != T_TABLE) return;
+    {   /* T7: the C++ Board passed every click on to the scripts' Board (gLuaBoard:MouseDown/MouseUp), which hands it to gBattleEngine:MouseDown/MouseUp:
+         * the chapter's end ("click anywhere to continue"), skipping an enemy's intro, the items. The grid and the buttons stay ours (below). */
+        Value args[4] = {vnum(x), vnum(y), vnum(button), vnum(1)};
+        call_global_m("gLuaBoard", down ? "MouseDown" : "MouseUp", args, 4, NULL);
+        if (global_v("gBattleEngine").t != T_TABLE) return;
+    }
     if (button == 1 && !down) { g_attack_down = 0; return; }
     if (!down) return;
     if (g_submitted) return;                                            /* the word is out: nothing to select or clear until the attack is over */
@@ -629,6 +636,10 @@ void eng_battle_key(int key) {
     if (global_v("gBattleEngine").t != T_TABLE) return;
     int n = GRID_N * GRID_N;
     focus_check();
+    if (!strcmp(eng_battle_state_name(), "END_CHAPTER") && (key == GFX_KEY_CROSS || key == GFX_KEY_SQUARE || key == GFX_KEY_ENTER)) {     /* END_CHAPTER: the pad has no "click anywhere" */
+        eng_battle_mouse(400, 300, 1, 1); eng_battle_mouse(400, 300, 1, 0);
+        return;
+    }
     switch (key) {
     case GFX_KEY_ENTER: case GFX_KEY_4: case GFX_KEY_SQUARE: do_attack(); break;                 /* readme: Enter or 4; Vita: square */
     case GFX_KEY_BACKSPACE: case GFX_KEY_CIRCLE: if (g_nword && !g_submitted) deselect_from(g_nword - 1); break;  /* the last tile */
@@ -943,6 +954,26 @@ int eng_battle_start(void) {
  * gCApp:GetWordWrappedHeight(text, width, lineSpacing, font) -> height in pixels: greedy word wrap at `width` (explicit '\n' breaks a line), each line costs
  * lineSpacing, -1 meaning the font's own line spacing (SexyApp's WriteWordWrapped convention, TODO(verify): the original's rounding and its handling of
  * very long words and of the '#' highlight marks, which are not counted here). Lines are separated at spaces only. */
+/* "^RRGGBB^" colour codes inside text (common.DrawHilitedTextWrapped builds them: "^C80000^" red, "^" .. def_color .. "^"): no width; they set the colour
+ * of what follows (alpha stays the current colour's). TODO(verify) SexyApp's exact syntax beyond these call sites. */
+static int color_code(const char *p, Rgba *out) {
+    if (p[0] != '^') return 0;
+    unsigned v = 0;
+    for (int i = 1; i <= 6; i++) {
+        char c = p[i]; int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (d < 0) return 0;
+        v = v * 16 + (unsigned)d;
+    }
+    if (p[7] != '^') return 0;
+    if (out) { out->r = (unsigned char)(v >> 16); out->g = (unsigned char)(v >> 8); out->b = (unsigned char)v; }
+    return 8;
+}
+static int text_width(const Font *f, const char *s, int len) {     /* the width of s[0..len) without colour codes */
+    char b[300]; int k = 0;
+    for (int i = 0; i < len && k < (int)sizeof b - 1; ) { int c = color_code(s + i, NULL); if (c) { i += c; continue; } b[k++] = s[i++]; }
+    b[k] = 0;
+    return font_string_width(f, b);
+}
 static int wrap_lines(const Font *f, const char *s, int width) {
     int lines = 1, x = 0, sp = font_string_width(f, " ");
     const char *p = s;
@@ -952,7 +983,7 @@ static int wrap_lines(const Font *f, const char *s, int width) {
         const char *e = p; char w[256]; size_t k = 0;
         while (*e && *e != ' ' && *e != '\n') { if (k < sizeof w - 1) w[k++] = *e; e++; }
         w[k] = 0;
-        int ww = font_string_width(f, w);
+        int ww = text_width(f, w, (int)k);
         if (x > 0 && x + ww > width) { lines++; x = 0; }
         x += ww; p = e;
     }
@@ -1013,20 +1044,32 @@ static int g_DrawImageBox(VM *Lx, Value *a, int n) {
 /* WriteWordWrapped(text, x, y, width, height, lineSpacing, justification [, measureOnly]) with the current font and colour. Justification: the call sites that
  * must be centred (chapter title in a 272 px box, "You have completed Book n!" over the full width) pass 0, so 0 = centred, -1 = left, 1 = right (SexyApp's
  * convention); TODO(verify) full justification (2). The first baseline is y + ascent. Numbers are formatted like tostring. Returns the height used. */
-typedef struct { EGfx *gx; GState *st; const Font *f; const char *fid; } WWCtx;
-static void ww_line(WWCtx *c, const char *s, int len, int x, int y, int width, int just) {
-    char buf[300];
-    if (len > (int)sizeof buf - 1) len = (int)sizeof buf - 1;
-    memcpy(buf, s, (size_t)len); buf[len] = 0;
-    int w = font_string_width(c->f, buf), px = just < 0 ? x : just == 0 ? x + (width - w) / 2 : x + width - w;
+typedef struct { EGfx *gx; GState *st; const Font *f; const char *fid; Rgba col; } WWCtx;     /* col: the colour so far (colour codes change it) */
+static void ww_run(WWCtx *c, const char *buf, int px, int y) {
     if (gx_screen(c->gx) && g_pt) {
-        PTextCtx t = {g_pt, c->st->color, c->fid, c->f};
+        PTextCtx t = {g_pt, c->col, c->fid, c->f};
         font_draw(c->f, buf, px + c->st->tx, y + c->st->ty, ptext_blit, &t);
     } else {
         Canvas *cv = gfx_canvas(c->gx);
         if (!cv) return;
-        TextCtx t = {cv, &c->st->color, c->st->mode};
+        TextCtx t = {cv, &c->col, c->st->mode};
         font_draw(c->f, buf, px + c->st->tx, y + c->st->ty, text_blit, &t);
+    }
+}
+static void ww_line(WWCtx *c, const char *s, int len, int x, int y, int width, int just) {
+    int w = text_width(c->f, s, len), px = just < 0 ? x : just == 0 ? x + (width - w) / 2 : x + width - w;
+    char buf[300]; int k = 0;
+    for (int i = 0; i <= len; ) {
+        Rgba nc = c->col; int cc = i < len ? color_code(s + i, &nc) : 0;
+        if (i == len || cc) {                       /* the run so far, in the current colour */
+            buf[k] = 0;
+            if (k) { ww_run(c, buf, px, y); px += font_string_width(c->f, buf); }
+            k = 0;
+            if (i == len) break;
+            c->col = nc; i += cc; continue;
+        }
+        if (k < (int)sizeof buf - 1) buf[k++] = s[i];
+        i++;
     }
 }
 static int g_WriteWordWrapped(VM *Lx, Value *a, int n) {
@@ -1040,13 +1083,13 @@ static int g_WriteWordWrapped(VM *Lx, Value *a, int n) {
     int x = (int)num_arg(a, n, 2, 0), y = (int)num_arg(a, n, 3, 0), width = (int)num_arg(a, n, 4, 0), sp = (int)num_arg(a, n, 6, -1), just = (int)num_arg(a, n, 7, -1);
     int measure = n > 8 && a[8].t == T_BOOL && a[8].v.b;
     if (sp < 0) sp = font_line_spacing(&f->font);
-    WWCtx c = {gx, st, &f->font, g_man.res[f->res].id};
+    WWCtx c = {gx, st, &f->font, g_man.res[f->res].id, st->color};
     int base = y + font_ascent(&f->font), lines = 0, spw = font_string_width(&f->font, " ");
     const char *p = s, *ls = s; int lw = 0, ll = 0;                /* current line: start, width so far, length */
     while (1) {
         const char *e = p; int ww;
         while (*e && *e != ' ' && *e != '\n') e++;
-        { char w[256]; int k = (int)(e - p); if (k > 255) k = 255; memcpy(w, p, (size_t)k); w[k] = 0; ww = font_string_width(&f->font, w); }
+        ww = text_width(&f->font, p, (int)(e - p));
         if (ll > 0 && lw + spw + ww > width) { if (!measure) ww_line(&c, ls, ll, x, base + lines * sp, width, just); lines++; ls = p; lw = ww; ll = (int)(e - p); }
         else { lw += (ll > 0 ? spw : 0) + ww; ll = (int)(e - ls); }
         p = e;
@@ -1147,15 +1190,53 @@ static void add_methods(const char *cls, const Reg *r) {
     Value m = table_gets(reg(cls), "__methods");
     for (; r->name; r++) table_sets(L, m.v.h, r->name, vcf(r->fn));
 }
+/* gCApp:BreakupString(text) -> {{mStr, mRed}, ...} (0-based): the text split at its '#' marks, the parts between a pair of marks red (treasure lore and
+ * the altar's description; common.DrawHilitedTextWrapped draws them with colour codes). Evidence: the only callers feed it lore strings, which carry
+ * '#' in pairs (120 in 40 strings), and use the result only through DrawHilitedTextWrapped's mStr / mRed. TODO(verify) empty parts. */
+static int a_BreakupString(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    const char *s = str_arg(a, n, 1);
+    Table *t = vm_newtable();
+    Value tv = vtab(t);
+    if (!s) return vm_ret(L, tv);
+    int red = 0, idx = 0;
+    for (const char *p = s; ; ) {
+        const char *e = strchr(p, '#');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        if (len > 0) {
+            Table *part = vm_newtable();
+            table_set(L, t, vnum(idx++), vtab(part));             /* rooted in t before the next allocation */
+            table_sets(L, part, "mStr", vstr(vm_str(p, len)));
+            table_sets(L, part, "mRed", vbool(red));
+        }
+        if (!e) break;
+        red = !red; p = e + 1;
+    }
+    return vm_ret(L, tv);
+}
+/* the skipped conversation panel: the callback names the scripts give it, fired on the next update after Activate (cp_tick). One dialog at a time;
+ * a new name replaces the old one. TODO(verify) the order the C++ fired them in (finished, generic completion, inactive is a guess). */
+static char g_cp_cb[3][64]; static int g_cp_pending;
+static int cp_set(int i, Value *a, int n) { const char *s = str_arg(a, n, 0); snprintf(g_cp_cb[i], sizeof g_cp_cb[i], "%s", s ? s : ""); return 0; }
+static int cp_SetFinished(VM *Lx, Value *a, int n) { (void)Lx; return cp_set(0, a, n); }
+static int cp_SetGeneric(VM *Lx, Value *a, int n) { (void)Lx; return cp_set(1, a, n); }
+static int cp_SetInactive(VM *Lx, Value *a, int n) { (void)Lx; return cp_set(2, a, n); }
+static int cp_Activate(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; g_cp_pending = 1; return 0; }
+static void cp_tick(void) {
+    if (!g_cp_pending) return;
+    g_cp_pending = 0;
+    char cb[3][64]; memcpy(cb, g_cp_cb, sizeof cb); memset(g_cp_cb, 0, sizeof g_cp_cb);
+    for (int i = 0; i < 3; i++) if (cb[i][0]) { eng_log("dialog skipped (the conversation panel is not built): %s", cb[i]); call_named(cb[i], NULL, 0); }
+}
 static void battle_register(void) {
     static const Reg app_b[] = {
-        {"MakeTooltip", a_MakeTooltip}, {"GetWordWrappedHeight", a_GetWordWrappedHeight}, {"RemoveTooltip", c_noop}, {"EnableTooltips", c_noop}, {"CloseCutScene", c_noop}, {"ClearUpdateBacklog", c_noop},
+        {"MakeTooltip", a_MakeTooltip}, {"BreakupString", a_BreakupString}, {"GetWordWrappedHeight", a_GetWordWrappedHeight}, {"RemoveTooltip", c_noop}, {"EnableTooltips", c_noop}, {"CloseCutScene", c_noop}, {"ClearUpdateBacklog", c_noop},
         {"CanShowTilePips", a_true}, {"SmoothScrolling", a_true}, {"Is3DAccelerated", a_true}, {"DoingCurtainTransition", a_DoingCurtainTransition}, {"DoCurtainTransition", a_DoCurtainTransition}, {"ReturnToChapterSelect", a_ReturnToChapterSelect},
         {"ShowingConversationPanel", a_false}, {"ShowingStatsBook", a_false}, {"RegistryRead", a_RegistryRead}, {"RegistryWrite", c_noop}, {NULL, NULL}};
     add_methods("App", app_b);
     {   /* convpanel.*: the conversation panel (speech boxes with portraits) is C++ in the exe (27 names in its strings, 25 called by the scripts). Not built yet:
-         * every call is a logged no-op, Active() says false. Callbacks the scripts register (completion, finished) therefore never fire: dialogs are skipped
-         * and anything that waits for one stays waiting (docs/battle_questions.md, "dialogs"). */
+         * every call is a logged no-op, Active() says false, and the dialog is skipped. Its callbacks (finished, generic completion, inactive) fire on the
+         * update after Activate, as if the player had clicked through it (T7: the chapter's boss waits for Book1's NextEnemyDialogComplete). */
         static const char *const cp[] = {"Activate", "SetInactiveCallback", "AddTextPage", "SetGenericCompletionCallback", "AlignAnim", "SetContinueTextColor",
             "SetTextRect", "SetInnerColor", "SetAnim", "AddNewPanel", "SetUpdateCallback", "SetFinishedCallback", "SlidePortrait", "SetScreenColor", "SetDrawPriority",
             "SetDefaults", "OffsetPanelY", "New", "DontSlidePortrait", "SetDrawCallback", "SetStartedCallback", "SetDisappearingCallback", "SetAnimXY", "SetDimensions",
@@ -1163,6 +1244,10 @@ static void battle_register(void) {
         Table *ct = vm_newtable(), *cmt = new_class("convpanel", NULL, cp);
         for (int i = 0; cp[i]; i++) table_sets(L, ct, cp[i], vcf(c_stub_logged));
         table_sets(L, ct, "Active", vcf(c_false));
+        table_sets(L, ct, "Activate", vcf(cp_Activate));                          /* T7: the dialog is skipped, its callbacks still fire (cp_tick) */
+        table_sets(L, ct, "SetFinishedCallback", vcf(cp_SetFinished));
+        table_sets(L, ct, "SetGenericCompletionCallback", vcf(cp_SetGeneric));
+        table_sets(L, ct, "SetInactiveCallback", vcf(cp_SetInactive));
         vm_setmeta(ct, cmt);
         table_sets(L, L->globals, "convpanel", vtab(ct));
     }
@@ -1218,7 +1303,8 @@ EngBattleStats eng_battle_stats(int reset) { EngBattleStats s = g_bst; if (reset
 int eng_battle_update(double dt) {
     if (global_v("gBattleEngine").t != T_TABLE) return 0;
     battle_curtain_tick(dt);
-    if (g_battle_over) return 0;             /* the original left the battle screen here (ReturnToChapterSelect) */
+    if (g_battle_over) return 0;
+    cp_tick();             /* the original left the battle screen here (ReturnToChapterSelect) */
     double t0 = vm_gc_clock ? vm_gc_clock() : 0;
     unsigned long dropped0 = g_ts.dropped, snapped0 = g_ts.snapped;
     int run = ticksched_advance(&g_ts, dt, BATTLE_MAX_TICKS);              /* whole 1/300 s units, 60 Hz frames snapped: 1,2,2 updates per frame (src/engine/ticksched.c) */
@@ -1695,6 +1781,7 @@ static void battle_reset(void) {
     g_cur_dir = g_cur_hidden = g_cur_last = g_cur_pad = 0; g_focus = g_focus_col = 0;
     g_pool_n = 0; g_word_drawn = g_word_behind = 0; g_cur_ticks = 0;
     g_battle_over = 0; g_curtain_cb[0] = 0; g_novl = 0;
+    memset(g_cp_cb, 0, sizeof g_cp_cb); g_cp_pending = 0;
     memset(&g_bst, 0, sizeof g_bst); g_be_state = -1;
     g_img_log_lazy = 0;
 }

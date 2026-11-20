@@ -578,6 +578,17 @@ void vm_error(VM *L, const char *fmt, ...) {
         const char *src = f->p->src ? f->p->src->s : "?"; if (*src == '@') src++;
         snprintf(L->errmsg, sizeof L->errmsg, "%s:%d: %s", src, line, msg);
     } else snprintf(L->errmsg, sizeof L->errmsg, "%s", msg);
+    if (L->depth > 0) {     /* a re-raise with no frames (on the way out of a pcall) keeps the trace of the original error */
+        int o = 0; L->errtrace[0] = 0;
+        for (int d = L->depth - 1; d >= 0 && o < (int)sizeof L->errtrace - 80; d--) {
+            Frame *f = &L->fr[d];
+            if (!f->p) continue;
+            int idx = (int)(f->pc - f->p->code) - 1; if (idx < 0) idx = 0;
+            int line = (f->p->line && idx < f->p->nline) ? f->p->line[idx] : 0;
+            const char *src = f->p->src ? f->p->src->s : "?"; if (*src == '@') src++;
+            o += snprintf(L->errtrace + o, sizeof L->errtrace - (size_t)o, "%s%s:%d", o ? " <- " : "", src, line);
+        }
+    }
     if (L->errjmp) longjmp(*L->errjmp, 1);
     fprintf(stderr, "unprotected error: %s\n", L->errmsg); abort();
 }
@@ -762,6 +773,7 @@ static Value icase_get(VM *L, Table *t, Str *key) {
     return real.t == T_STR ? table_get(t, real) : NILV;
 }
 
+Value (*vm_global_miss)(VM *L, Str *name);
 static Value vm_index_gen(VM *L, Value obj, Value key);
 /* table[string]: own field, then the case fallback, then the __index chain while it consists of tables (the scripts' class pattern). Anything else: vm_index_gen. */
 static inline Value vm_index(VM *L, Value obj, Value key) {
@@ -771,6 +783,7 @@ static inline Value vm_index(VM *L, Value obj, Value key) {
             const Value *p = tget_str(t, s);
             if (p && p->t != T_NIL) return *p;
             if ((t->icase && t != L->globals) || str_collides(s)) { Value v = icase_get(L, t, s); if (v.t != T_NIL) return v; }
+            if (t == L->globals && vm_global_miss) { Value v = vm_global_miss(L, s); if (v.t != T_NIL) return v; }
             if (!t->meta) return NILV;
             p = tget_str(t->meta, S_index);
             if (!p || p->t == T_NIL) return NILV;

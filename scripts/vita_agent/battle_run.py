@@ -13,7 +13,8 @@ VA = os.environ.get("VITA_AGENT", os.path.expanduser("~/vita-agent-use/vita-agen
 OUT = "build/device"
 LOG = OUT + "/log.txt"
 TURNS = int(sys.argv[sys.argv.index("--turns") + 1]) if "--turns" in sys.argv else 4
-ENEMIES = int(sys.argv[sys.argv.index("--enemies") + 1]) if "--enemies" in sys.argv else 1   # keep playing until this many enemies died (T5: 2, Spearman then Warrior)
+CHAPTER = "--chapter" in sys.argv                                                              # T7: all six enemies of chapter 1, then the chapter's end (Cross on the treasure) and the curtain
+ENEMIES = 6 if CHAPTER else int(sys.argv[sys.argv.index("--enemies") + 1]) if "--enemies" in sys.argv else 1   # keep playing until this many enemies died (T5: 2, Spearman then Warrior)
 DEFEAT = "--defeat" in sys.argv                                                                # debug mode + Triangle: Lex at a quarter heart; the enemy's reply is a defeat and the chapter restarts
 SHORT = "--short" in sys.argv or DEFEAT                                                                  # the best 3-letter word each turn, so the enemy lives and attacks (T4)
 LETTER = {**{c: 1.0 for c in "AEIOUDGLNRST"}, **{c: 1.25 for c in "BCFHMP"}, **{c: 1.5 for c in "VWY"}, **{c: 1.75 for c in "JK"}, "X": 2.0, "Z": 2.0, "Q": 2.75}
@@ -127,10 +128,20 @@ def main():
             dead += 1
             say("turn %d: the enemy died (%d of %d); capturing the stage change" % (turn, dead, ENEMIES))
             shots = captures("stage%s" % ("" if dead == 1 else "%d" % dead), 16, 0.6)
-            m2, txt = wait_for(r"battle state: RESTART_BATTLE -> IDLE", mark, 40)
+            m2, txt = wait_for(r"battle state: RESTART_BATTLE -> (IDLE|END_CHAPTER)", mark, 40)
             say("stage change: %s; %d screenshots" % ("RESTART_BATTLE -> IDLE seen" if m2 else "no RESTART_BATTLE -> IDLE within 40 s", len(shots)))
             for l in re.findall(r"^.*(?:refilled|MISSING native|FAIL|slow battle frame).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
-            if dead >= ENEMIES: return 0
+            if dead >= ENEMIES:
+                if not CHAPTER: return 0
+                m3, txt = wait_for(r"battle state: [A-Z_]+ -> END_CHAPTER", mark, 40)
+                say("chapter: %s" % ("END_CHAPTER reached" if m3 else "no END_CHAPTER within 40 s"))
+                if not m3: return 1
+                time.sleep(4); captures("chapter_end", 3, 0.5)
+                mark2 = len(txt); press("CROSS")
+                captures("chapter_curtain", 8, 0.3)
+                m4, txt = wait_for(r"battle over: .*", mark2, 30)
+                say("chapter: %s" % (m4.group(0).split("] ", 1)[-1] if m4 else "no 'battle over' line within 30 s"))
+                return 0 if m4 else 1
             if not m2: return 1
             time.sleep(3)
             continue

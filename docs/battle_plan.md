@@ -319,3 +319,17 @@ unlinked) and the board refills (`refill` in battle.inc; no script does this, it
 - **Vita (driven by the agent), `scripts/vita_agent_test.sh --defeat`:** curtain and loading screen from the menu; debug mode (Select) + Triangle sets Lex
   to a quarter heart; the Spearman's hit, the death, the curtain closing, restart in 5.64 s, the curtain opening on a new board with Lex at 3 hearts.
   No memory growth from the restart (malloc 69.6 MB after vs 77.5 MB after the first preload).
+
+## 15. T7: chapter 1 end to end (PC: attack_test; Vita: see the commit)
+What broke, in the order the chapter found it:
+- **`App:BreakupString`** (Alexander drops a treasure; its altar text): built. Splits at the '#' marks into a 0-based list of `{mStr, mRed}`
+  (common.DrawHilitedTextWrapped joins them with colour codes). `WriteWordWrapped` and `GetWordWrappedHeight` now honour `^RRGGBB^` codes (no width,
+  they change the colour; TODO(verify) SexyApp's full syntax).
+- **Resource names in another case:** treasures/ArtemisBow.lua builds `"IMAGE_TREASURE_" .. book .. "_" .. n .. "_sml"`; the manifest has
+  `TREASURE_1_1_SML`. A new VM hook (`vm_global_miss`) lets the engine resolve `IMAGE_/SOUND_/FONT_/MUSIC_` globals in uppercase on a miss.
+- **The boss never started:** OnPanComplete shows a pre-boss dialog (Book1, convpanel) whose completion callback (`NextEnemyDialogComplete`) starts the
+  boss sequence. The conversation panel now skips each dialog but fires its finished / generic completion / inactive callbacks on the next update.
+- **The chapter's end waited for a click:** clicks now also go to the scripts' Board (`gLuaBoard:MouseDown/MouseUp` -> `gBattleEngine`), as the C++
+  board did; on the pad, Cross (or Square, Enter) at END_CHAPTER is a click in the middle of the screen. Then the treasure dialog's callback, the
+  curtain and `ReturnToChapterSelect(won)`: the placeholder line (what comes next is the owner's call, NEEDS_HUMAN.md).
+- **Errors now carry the Lua call chain** (`errtrace`, logged with FAIL): it found the ArtemisBow line at once.
