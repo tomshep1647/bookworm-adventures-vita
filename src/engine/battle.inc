@@ -337,6 +337,10 @@ static void word_changed(void) {
     word_text(w, sizeof w);
     int was = g_valid;
     g_valid = g_nword >= 3 && eng_dict_check(w);
+    /* T5: the button's disabled state is recomputed with the word (TODO(verify), inferred): in a battle the scripts only ever disable Attack
+     * (CreatureBaseClass:Purify when the board holds no valid word after a win, StunEffect), never re-enable it; only the minigames call
+     * SetAttackDisabled(false). Kept sticky, Attack stayed grey for the whole next stage. Cleared before ValidWordSpelled so a script can disable it again there. */
+    g_attack_disabled = 0;
     Value args[2 + GRID_N * GRID_N];
     args[0] = vbool(g_valid); args[1] = vnum(g_nword);
     for (int k = 0; k < g_nword; k++) args[2 + k] = g_grid[g_word[k]];
@@ -868,13 +872,15 @@ static void slow_native(VM *Lx, CFn f, double sec) {
 static int a_false(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(0)); }
 static int a_true(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(1)); }
 
-/* the curtain transition (see a_DoCurtainTransition) */
+/* the curtain transition (see a_DoCurtainTransition) and the Board's overlay callbacks (c_AddOverlayCallback) */
+#define OVL_MAX 8
+static char g_ovl[OVL_MAX][64]; static int g_novl;
 static struct { int active, closing; double t; char cb[64]; } g_curtain;
 static int g_battle_over;          /* ReturnToChapterSelect was called: the battle screen is gone in the original (the map screen is not built) */
 int eng_battle_start(void) {
     Value args[4], out;
     g_pool_n = 0;                                                         /* the pool lives in this VM's registry */
-    memset(&g_curtain, 0, sizeof g_curtain); g_battle_over = 0;
+    memset(&g_curtain, 0, sizeof g_curtain); g_battle_over = 0; g_novl = 0;
     {   char m[256]; fast_install(L, m, sizeof m); eng_log("%s", m); fast_set_cel_natives(i_GetCelWidth, i_GetCelHeight);
         fast_install_fai(L, m, sizeof m); eng_log("%s", m); }
     vm_slow_native_cb = slow_native; vm_slow_native_s = 0.020;   /* T3 diagnostics */   /* Particle/AnimationClass:Update in C (src/engine/fastpath.c) */
@@ -1068,6 +1074,38 @@ static int s_GetOffsetRectFromImage(VM *Lx, Value *a, int n) {
     L->rbuf[0] = vnum(x0); L->rbuf[1] = vnum(y0); L->rbuf[2] = vnum(x1 - x0 + 1); L->rbuf[3] = vnum(y1 - y0 + 1);
     return 4;
 }
+/* ---- overlay callbacks (T5) ----
+ * gBoard:AddOverlayCallback("obj:Method") / RemoveOverlayCallback(same): the C++ Board drew the registered callbacks over the battle, in the order added
+ * (TODO(verify) the order and duplicates; a second Add of the same name is ignored here). The battle registers gBattleEngine:DrawOverlay during the attack and
+ * the end-of-chapter overlays; before T5 our draw called DrawOverlay every frame. */
+static int c_AddOverlayCallback(VM *Lx, Value *a, int n) {
+    (void)Lx; const char *cb = str_arg(a, n, 1);
+    if (!cb) return 0;
+    for (int i = 0; i < g_novl; i++) if (!strcmp(g_ovl[i], cb)) return 0;
+    if (g_novl < OVL_MAX) snprintf(g_ovl[g_novl++], sizeof g_ovl[0], "%s", cb); else eng_log("overlay callbacks: more than %d, %s dropped", OVL_MAX, cb);
+    return 0;
+}
+static int c_HasOverlays(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(g_novl > 0)); }
+static int c_RemoveOverlayCallback(VM *Lx, Value *a, int n) {
+    (void)Lx; const char *cb = str_arg(a, n, 1);
+    for (int i = 0; cb && i < g_novl; i++)
+        if (!strcmp(g_ovl[i], cb)) { memmove(g_ovl[i], g_ovl[i + 1], sizeof g_ovl[0] * (size_t)(g_novl - i - 1)); g_novl--; break; }
+    return 0;
+}
+/* calls "obj:Method" (method on a global) or "obj.Function" (a function in a global table) with the given arguments */
+static void call_named(const char *name, Value *args, int nargs) {
+    char obj[64], *m; snprintf(obj, sizeof obj, "%s", name);
+    if ((m = strpbrk(obj, ":.")) == NULL) return;
+    int colon = *m == ':'; *m++ = 0;
+    if (colon) call_global_m(obj, m, args, nargs, NULL);
+    else { Value f = idx_get(global_v(obj), m); if (f.t == T_LFUNC || f.t == T_CFUNC) call_fn(name, f, args, nargs, NULL); }
+}
+static void overlays_draw(Value g) {
+    char copy[OVL_MAX][64]; int k = g_novl;      /* a callback may add or remove callbacks */
+    memcpy(copy, g_ovl, sizeof copy);
+    for (int i = 0; i < k; i++) { call_named(copy[i], &g, 1); g_gfx[hidden_id(g, "__gfx")].depth = 0; }
+}
+
 /* ---- the curtain transition (T4) ----
  * gCApp:DoCurtainTransition(close, "obj:Method", ms): the C++ App closed a curtain over the screen, called the callback once it was closed (the callback swaps
  * screens: BattleEngine:CurtainCallbackRTCS calls ReturnToChapterSelect), and opened it again on DoCurtainTransition(false, ...). While it runs,
@@ -1100,15 +1138,11 @@ static void curtain_tick(double dt) {
     g_curtain.t = 1;
     if (!g_curtain.closing) { g_curtain.active = 0; return; }
     if (g_curtain.cb[0]) {        /* "obj:Method" or "obj.Function" on a global */
-        char obj[64], *m; snprintf(obj, sizeof obj, "%s", g_curtain.cb);
+        char obj[64]; snprintf(obj, sizeof obj, "%s", g_curtain.cb);
         g_curtain.cb[0] = 0;      /* once; the callback may start the opening */
         g_curtain.active = 0;     /* closed: a DoCurtainTransition(false) in the callback opens it, otherwise it stays closed (curtain_closed) */
         g_curtain.closing = 1; g_curtain.t = 1;
-        if ((m = strpbrk(obj, ":.")) != NULL) {
-            int colon = *m == ':'; *m++ = 0;
-            if (colon) call_global_m(obj, m, NULL, 0, NULL);
-            else { Value f = idx_get(global_v(obj), m); if (f.t == T_LFUNC || f.t == T_CFUNC) call_fn(obj, f, NULL, 0, NULL); }
-        }
+        call_named(obj, NULL, 0);
         if (!g_curtain.active) g_curtain.closing = 2;     /* stays closed */
     }
 }
@@ -1145,7 +1179,7 @@ static void battle_register(void) {
         vm_setmeta(ct, cmt);
         table_sets(L, L->globals, "convpanel", vtab(ct));
     }
-    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_false}, {"IsHilited", c_IsHilited}, {"LuaSetScale", c_noop}, {"IsSelected", c_false}, {"ValidateWord", c_ValidateWord}, {"DeselectAllTiles", c_DeselectAllTiles}, {"RehupMouse", c_RehupMouse}, {"CursorIsOverGrid", c_false}, {"GetRow", c_GetRow}, {"GetCol", c_GetCol}, {"IsFalling", c_IsFalling},
+    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_HasOverlays}, {"IsHilited", c_IsHilited}, {"LuaSetScale", c_noop}, {"IsSelected", c_false}, {"ValidateWord", c_ValidateWord}, {"DeselectAllTiles", c_DeselectAllTiles}, {"RehupMouse", c_RehupMouse}, {"AddOverlayCallback", c_AddOverlayCallback}, {"RemoveOverlayCallback", c_RemoveOverlayCallback}, {"CursorIsOverGrid", c_false}, {"GetRow", c_GetRow}, {"GetCol", c_GetCol}, {"IsFalling", c_IsFalling},
                                 {"CreateTile", c_CreateTile}, {"DeleteTile", c_DeleteTile}, {NULL, NULL}};
     add_methods("CObj", cobj_b);
     Value sx = table_gets(L->globals, "sexy");
@@ -1289,7 +1323,7 @@ void eng_battle_draw(Painter *pt) {
     SCREEN_GX->depth = 0;
     cursor_draw(pt); PH();
     call_global_m("gBattleEngine", "DrawTopmostLayer", &g, 1, NULL); PH();
-    call_global_m("gBattleEngine", "DrawOverlay", &g, 1, NULL); PH();
+    overlays_draw(g); PH();       /* gBoard's overlay callbacks (gBattleEngine:DrawOverlay while registered) */
     {   int ca = g_battle_over && !(g_curtain.active && g_curtain.closing) ? 255 : curtain_alpha();     /* the curtain transition's stand-in fade, over everything */
         if (ca > 0) pt->fill(pt, 0, 0, 800, 600, (Rgba){0, 0, 0, (unsigned char)ca});
         if (g_battle_over && ca == 255) {     /* our own placeholder line (not game text): the battle has ended and the next screen is not built */

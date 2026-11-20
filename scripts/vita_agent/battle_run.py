@@ -4,7 +4,8 @@
 Each turn: read the current board from the game's log (`battle 3/4: the 4x4 board ...` at the start, `refilled: ...` after an attack), pick the word with the
 highest value from the game's own dictionary (build/extracted/data/compressed.txt, decoded as CLAUDE.md describes), tap its tiles on the front panel, press
 Square (Attack), and take screenshots while the attack plays. Stops after the enemy dies and the next stage is up (screenshots of the change), or after
---turns. Output in build/device/: attack_T_NN.jpg, stage_NN.jpg, battle_run.txt (what happened, from the log). Needs the game in the battle, a paired Vita.
+--turns. --enemies N plays on through N stage changes (stage2_NN.jpg...), --short plays 3-letter words so the enemy attacks (enemy_T_NN.jpg).
+Output in build/device/: attack_T_NN.jpg, stage_NN.jpg, battle_run.txt (what happened, from the log). Needs the game in the battle, a paired Vita.
 """
 import json, math, os, re, subprocess, sys, time
 
@@ -12,6 +13,8 @@ VA = os.environ.get("VITA_AGENT", os.path.expanduser("~/vita-agent-use/vita-agen
 OUT = "build/device"
 LOG = OUT + "/log.txt"
 TURNS = int(sys.argv[sys.argv.index("--turns") + 1]) if "--turns" in sys.argv else 4
+ENEMIES = int(sys.argv[sys.argv.index("--enemies") + 1]) if "--enemies" in sys.argv else 1   # keep playing until this many enemies died (T5: 2, Spearman then Warrior)
+SHORT = "--short" in sys.argv                                                                  # the best 3-letter word each turn, so the enemy lives and attacks (T4)
 LETTER = {**{c: 1.0 for c in "AEIOUDGLNRST"}, **{c: 1.25 for c in "BCFHMP"}, **{c: 1.5 for c in "VWY"}, **{c: 1.75 for c in "JK"}, "X": 2.0, "Z": 2.0, "Q": 2.75}
 report = []
 
@@ -45,7 +48,7 @@ def best_word(board, words):
     tiles = list(board)
     best = None
     for w in words:
-        if len(w) < 3 or len(w) > 16: continue
+        if len(w) < 3 or len(w) > (3 if SHORT else 16): continue
         need = w.replace("QU", "Q")
         cells, used, ok = [], set(), True
         for ch in need:
@@ -99,6 +102,7 @@ def main():
     m = list(re.finditer(r"the 4x4 board ([A-Z]{16})", txt))
     if not m: say("no board in the log: is the battle up?"); return 1
     board = m[-1].group(1)
+    dead = 0
     for turn in range(1, TURNS + 1):
         mark = len(txt)
         b = best_word(board, words)
@@ -109,26 +113,33 @@ def main():
         time.sleep(1.5)
         agent("screen", "capture", "--output", "%s/word_%d.jpg" % (OUT, turn), check=False)
         press("SQUARE")
-        shots = captures("attack_%d" % turn, 8, 0.25)
+        shots = captures("attack_%d" % turn, 8 if not SHORT else 20, 0.25)   # --short: long enough to cover the enemy's reply too (it starts ~3 s after Square)
         say("turn %d: %d attack screenshots (%s .. %s)" % (turn, len(shots), shots[0] if shots else "-", shots[-1] if shots else "-"))
         m, txt = wait_for(r"^.*attack over: .*$", mark, 40)
         if not m: say("turn %d: no 'attack over' line within 40 s" % turn); return 1
         say("turn %d: %s" % (turn, m.group(0).split("] ", 1)[-1][:220]))
-        if re.search(r"battle state: ATTACK -> DYING", txt[mark:]):
-            say("turn %d: the enemy died; capturing the stage change" % turn)
-            shots = captures("stage", 16, 0.6)
-            m2, txt = wait_for(r"battle state: RESTART_BATTLE -> IDLE", mark, 40)
-            say("stage change: %s; %d screenshots" % ("RESTART_BATTLE -> IDLE seen" if m2 else "no RESTART_BATTLE -> IDLE within 40 s", len(shots)))
-            for l in re.findall(r"^.*(?:refilled|MISSING native|FAIL).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
-            return 0
         rb = re.findall(r"refilled: ([A-Z]{16})", txt[mark:])
         if not rb: say("turn %d: no refilled board in the log" % turn); return 1
         board = rb[-1]
+        if re.search(r"battle state: ATTACK -> DYING", txt[mark:]):
+            dead += 1
+            say("turn %d: the enemy died (%d of %d); capturing the stage change" % (turn, dead, ENEMIES))
+            shots = captures("stage%s" % ("" if dead == 1 else "%d" % dead), 16, 0.6)
+            m2, txt = wait_for(r"battle state: RESTART_BATTLE -> IDLE", mark, 40)
+            say("stage change: %s; %d screenshots" % ("RESTART_BATTLE -> IDLE seen" if m2 else "no RESTART_BATTLE -> IDLE within 40 s", len(shots)))
+            for l in re.findall(r"^.*(?:refilled|MISSING native|FAIL|slow battle frame).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
+            if dead >= ENEMIES: return 0
+            if not m2: return 1
+            time.sleep(3)
+            continue
+        shots = captures("enemy_%d" % turn, 8, 0.4)             # the enemy's turn (T4): its attack on Lex
+        say("turn %d: %d enemy-turn screenshots" % (turn, len(shots)))
         t0 = time.time()                                          # the player's turn is back: the second SWAP -> IDLE after the submit (Lex's, then the enemy's)
         while time.time() - t0 < 40 and len(re.findall(r"battle state: SWAP -> IDLE", txt[mark:])) < 2:
             time.sleep(2); txt = log_text()
+        for l in re.findall(r"^.*(?:battle over|curtain).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
         time.sleep(3)
-    say("no stage change after %d turns" % TURNS)
+    say("%d of %d enemies died in %d turns" % (dead, ENEMIES, TURNS))
     return 1
 
 if __name__ == "__main__":

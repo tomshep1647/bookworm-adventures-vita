@@ -69,7 +69,7 @@ int main(int argc, char **argv) {
                bs.ticks ? rows[i].self_s * 1000 / (double)bs.ticks : 0, bs.ticks ? rows[i].insn / bs.ticks : 0, bs.ticks ? (double)rows[i].calls / (double)bs.ticks : 0);
     }
     if (script) {      /* input as a list of commands: click X Y [BUTTON] | key NAME | wait SECS | word | eval LUA (no ';')  (separated by ;) */
-        char buf[1000]; snprintf(buf, sizeof buf, "%s", script);
+        static char buf[20000]; if (strlen(script) >= sizeof buf) { fprintf(stderr, "script too long (%lu chars, max %lu)\n", (unsigned long)strlen(script), (unsigned long)sizeof buf - 1); return 1; } snprintf(buf, sizeof buf, "%s", script);
         char *next;
         for (char *cmd = buf; cmd && *cmd; cmd = next) {     /* not strtok: the engine uses it */
             next = strchr(cmd, ';');

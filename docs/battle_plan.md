@@ -279,3 +279,17 @@ unlinked) and the board refills (`refill` in battle.inc; no script does this, it
 - **Missing natives:** none reached in a turn or through Lex's death. `GetImage(path, tag)` returns a separate copy under the tag plus `is_new`; the
   scripts convert it themselves with the new `gCApp:MakeSepia` (Book.lua, the chapters' mini-maps) and `gCApp:MakeGrayscale` + `img:SetNumCols`
   (BattleEngine, the status icons, timed mode only). Colour weights TODO(verify).
+
+## 13. Results: T5, victory and the Warrior (PC tests green; ran on the Vita, driven by the agent, 2026-11-20)
+- **Attack stayed grey for the whole second stage.** After a win, `CreatureBaseClass:Purify` calls `gBoard:SetAttackDisabled(true, false)` when the
+  board holds no valid word. In a battle the scripts never call it with false (only the minigames do), so the C++ Board must have recomputed the button
+  with the word. Our flag is now cleared at every word change, before `TileEngine:ValidWordSpelled` (TODO(verify), inferred).
+- **Overlay callbacks:** `gBoard:AddOverlayCallback("obj:Method")` / `RemoveOverlayCallback` / `HasOverlays` keep a list. The draw calls the
+  registered ones (the battle registers `gBattleEngine:DrawOverlay` for the word-power effect of long words) instead of calling DrawOverlay every frame.
+  Reached on the Vita with a 10-letter word (they were MISSING).
+- **The RIP marker:** the gravestone ("enemy defeated") appears where the enemy fell, and the arena scrolls on to the next enemy (PC frames).
+- attack_test plays 9 turns of 3-letter words: Spearman (stage 1) dies, Warrior (stage 2) dies, War Hound (stage 3) arrives, Lex alive, no MISSING native.
+- **Vita** (`VITA_SLOW_PROF=2 scripts/vita_agent_test.sh --enemies 2 --short --turns 12`): 6 turns, the Spearman and the Warrior both killed, the
+  enemies' attacks took Lex's hearts down by quarters, both stage changes reached IDLE, no MISSING native.
+- **Stage-change frame (T3) still over 50 ms on the Vita:** 54 ms without the profiler (update tick 44 ms). With the profiler on, the tick's time is
+  `AnimationClass:new` x241 (the gravestone's and scroll's animations), `WordScroll` line 42 (one call, mostly natives) and `Gravestone` line 5.

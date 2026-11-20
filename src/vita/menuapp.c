@@ -337,7 +337,10 @@ int menuapp_run(const MenuAppCfg *cfg) {
             gfx_painter_scene(&gp, "battle", TEX_BUDGET);        /* TODO: base the budget on the texprobe measurement (docs/vita.md) */
             eng_set_painter(&gp.base);
             eng_cursor_overlay = 1;                             /* the D-pad cursor frame over the board (ours; the original had a mouse) */
-            eng_slow_tick_prof = 0;      /* T3 diagnostics: 2 profiles the updates of the attack, death and stage change (slows them); a slow one prints its top functions */
+#ifndef VITA_SLOW_PROF
+#define VITA_SLOW_PROF 0
+#endif
+            eng_slow_tick_prof = VITA_SLOW_PROF;      /* make vita VITA_SLOW_PROF=2 (T3 diagnostics): 2 profiles the updates of the attack, death and stage change (slows them); a slow one prints its top functions */
             int rc = eng_battle_start();
             log_line("battle: start %s in %.2f s, %d missing native(s)", rc == 0 ? "ok" : "FAILED", cfg->now() - bs, eng_missing_count());
             log_gc_mem("after battle start");

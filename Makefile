@@ -202,6 +202,13 @@ $(VB)/obj/%.o: %.c $(wildcard src/*/*.h) | $(B)
 $(VB)/build_id.stamp: FORCE
 	@mkdir -p $(VB); echo '$(BUILD_ID)' | cmp -s - $@ || echo '$(BUILD_ID)' > $@
 $(VB)/obj/src/vita/main.o: $(VB)/build_id.stamp
+# make vita VITA_SLOW_PROF=2: the battle profiles the updates of the attack, death and stage change and logs a slow one's top functions (T3 diagnostics;
+# slows those updates). The stamp rebuilds menuapp.o when the value changes.
+VITA_SLOW_PROF ?= 0
+$(VB)/slowprof.stamp: FORCE
+	@mkdir -p $(VB); echo '$(VITA_SLOW_PROF)' | cmp -s - $@ || echo '$(VITA_SLOW_PROF)' > $@
+$(VB)/obj/src/vita/menuapp.o: $(VB)/slowprof.stamp
+$(VB)/obj/src/vita/menuapp.o: VCFLAGS += -DVITA_SLOW_PROF=$(VITA_SLOW_PROF)
 # engine.c includes battle.inc: without this the Vita object kept an old battle.inc (the PC rules list it themselves)
 $(VB)/obj/src/engine/engine.o: src/engine/battle.inc
 .PHONY: FORCE

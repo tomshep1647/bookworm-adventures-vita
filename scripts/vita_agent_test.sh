@@ -33,6 +33,6 @@ sleep 15                                                    # 10 s of battle sta
 "$VA" screen capture --output "$OUT/battle.jpg" > /dev/null
 "$VA" fs download ux0:data/bookworm/log.txt "$OUT/log.txt" --live > /dev/null
 # 3. play: spell the best word on the board, attack, screenshots of the attack; until the enemy dies, then screenshots of the stage change
-python3 scripts/vita_agent/battle_run.py || echo "battle run did not finish: see $OUT/battle_run.txt"
+python3 scripts/vita_agent/battle_run.py "$@" || echo "battle run did not finish: see $OUT/battle_run.txt"
 echo "device run: $OUT/menu.jpg, $OUT/battle.jpg, $OUT/attack_*.jpg, $OUT/stage_*.jpg, $OUT/battle_run.txt, $OUT/log.txt"
 grep -E "MISSING native|FAIL|battle ticks:" "$OUT/log.txt" | tail -5

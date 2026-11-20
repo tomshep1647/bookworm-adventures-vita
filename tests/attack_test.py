@@ -127,6 +127,21 @@ check(re.search(r"^curtain: closing, then gBattleEngine:CurtainCallbackRTCS", ou
 check(re.search(r"^battle over: ReturnToChapterSelect\(Lex lost\)", out, re.M) is not None, "T4: the callback runs ReturnToChapterSelect for a loss and the battle stops")
 check(re.search(r"MISSING native", out) is None, "T4: no MISSING native reached through Lex's death")
 
+# 2g. (T5) Spearman then Warrior to the end, played naturally (the best 3-letter word each turn, no health set): after the Spearman's death the arena moves on
+#     to the Warrior (stage 2), whose death brings stage 3. Found this way: Attack stayed grey for the whole second stage (Purify disables it after a win when
+#     no valid word is left; the scripts never re-enable it in a battle: the C++ recomputed it with the word)
+T = "autoword;wait 0.6;key enter;wait 12;eval return gBattleEngine.mStageNum;eval return gBattleEngine.mEnemyPtr.mName;eval return gBattleEngine.mPlayerPtr.mHealth"
+out = run("DESCRIPTIONAMLKU", ";".join([T] * 9))
+ev = re.findall(r"^eval: return gBattleEngine\.(\w+)(?:\.\w+)? => (.*)$", out, re.M)
+turns = [ev[i:i + 3] for i in range(0, len(ev) - 2, 3)]
+stages = [int(t[0][1]) for t in turns if t[0][1].isdigit()]
+names = {int(t[0][1]): t[1][1] for t in turns if t[0][1].isdigit()}
+check(stages[:1] == [1] and 2 in stages and 3 in stages and stages == sorted(stages), "T5: stages over 9 turns go 1 -> 2 -> 3 in order: %s" % stages)
+check(names.get(1) == "Trojan Spearman" and names.get(2) == "Trojan Warrior", "T5: stage 1 is the Spearman, stage 2 the Warrior: %s" % names)
+check(len(re.findall(r"^battle state: DYING -> RESTART_BATTLE", out, re.M)) == 2, "T5: two enemies died (the Spearman, then the Warrior)")
+check(all(float(t[2][1]) > 0 for t in turns), "T5: Lex is alive through both fights")
+check(len(re.findall(r"^attack over: ", out, re.M)) == 9 and re.search(r"MISSING native", out) is None, "T5: all 9 attacks ran and ended, no MISSING native reached")
+
 # 3. (M6) the used cells are refilled: the board line printed after the attack has 16 letters and no gap
 m = re.search(r"^board: ([A-Z.]{16})$", out11, re.M)
 if "--no-refill" not in sys.argv:
