@@ -340,7 +340,8 @@ int menuapp_run(const MenuAppCfg *cfg) {
 #ifndef VITA_SLOW_PROF
 #define VITA_SLOW_PROF 0
 #endif
-            eng_slow_tick_prof = VITA_SLOW_PROF;      /* make vita VITA_SLOW_PROF=2 (T3 diagnostics): 2 profiles the updates of the attack, death and stage change (slows them); a slow one prints its top functions */
+            eng_slow_tick_prof = VITA_SLOW_PROF;
+            if (VITA_SLOW_PROF) eng_slow_native_ms = 1;     /* with the profiler: natives over 1 ms are logged too */      /* make vita VITA_SLOW_PROF=2 (T3 diagnostics): 2 profiles the updates of the attack, death and stage change (slows them); a slow one prints its top functions */
             int rc = eng_battle_start();
             log_line("battle: start %s in %.2f s, %d missing native(s)", rc == 0 ? "ok" : "FAILED", cfg->now() - bs, eng_missing_count());
             log_gc_mem("after battle start");

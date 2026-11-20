@@ -883,7 +883,7 @@ int eng_battle_start(void) {
     memset(&g_curtain, 0, sizeof g_curtain); g_battle_over = 0; g_novl = 0;
     {   char m[256]; fast_install(L, m, sizeof m); eng_log("%s", m); fast_set_cel_natives(i_GetCelWidth, i_GetCelHeight);
         fast_install_fai(L, m, sizeof m); eng_log("%s", m); }
-    vm_slow_native_cb = slow_native; vm_slow_native_s = 0.020;   /* T3 diagnostics */   /* Particle/AnimationClass:Update in C (src/engine/fastpath.c) */
+    vm_slow_native_cb = slow_native; vm_slow_native_s = eng_slow_native_ms / 1000;   /* T3 diagnostics */   /* Particle/AnimationClass:Update in C (src/engine/fastpath.c) */
     /* a new profile: the keys the battle reads without a default. The C++ created them with the profile; the values are the minimum a level-1 start needs
      * (docs/battle_questions.md, "new profile defaults"). Each one is logged. */
     {
@@ -1212,6 +1212,7 @@ static EngBattleStats g_bst;
 static const char *const g_be_names[] = {"UNDEFINED", "INITIALIZED", "IDLE", "PRE_ATTACK", "ATTACK", "DEFEND", "SWAP", "RESTART_BATTLE", "DYING", "END_CHAPTER", "MISC"};
 static int g_be_state = -1;
 double eng_slow_tick_ms = 20;
+double eng_slow_native_ms = 20;
 int eng_slow_tick_prof;                /* 1: profile every update and print the top functions of a slow one (build/battle --slow-prof; costs time); 2: only in ATTACK, DYING, RESTART_BATTLE */          /* updates slower than this are logged with a breakdown (build/battle --slow-tick MS) */
 static void refill_after_attack(int from, int to);
 const char *eng_battle_state_name(void) { return g_be_state >= 0 && g_be_state <= 10 ? g_be_names[g_be_state] : "?"; }

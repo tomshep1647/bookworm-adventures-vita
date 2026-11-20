@@ -52,6 +52,7 @@ void canvas_blit_quad(Canvas *c, const Image *img, const GfxQuad *q);
 /* deferred drawing (see Canvas). The caller must keep every source image's pixels alive and unchanged while recorded; draws whose source can
  * change (another canvas) must call canvas_materialize on the target first. */
 void canvas_set_deferrable(Canvas *c, int on);
+extern void (*canvas_materialize_hook)(const Canvas *c);   /* debugging: called when a recording canvas is rasterized (T3) */
 void canvas_materialize(Canvas *c);        /* rasterize the recorded ops into px; the canvas stops recording until the next clear */
 /* write an 8-bit RGB PNG (stored deflate blocks, no compression). Returns 0. */
 int canvas_write_png(const Canvas *c, const char *path);

@@ -33,8 +33,10 @@ static void fill_px(Canvas *c, Rgba col) {
     unsigned char px[4] = {col.r, col.g, col.b, col.a};
     for (size_t i = 0; i < n; i++) memcpy(c->px + i * 4, px, 4);
 }
+void (*canvas_materialize_hook)(const Canvas *c);
 void canvas_materialize(Canvas *c) {
     if (!c->deferred) return;
+    if (canvas_materialize_hook) canvas_materialize_hook(c);
     c->deferred = 0;
     int k0 = c->cx0, k1 = c->cy0, k2 = c->cx1, k3 = c->cy1;
     fill_px(c, c->base);

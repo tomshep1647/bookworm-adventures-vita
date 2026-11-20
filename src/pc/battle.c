@@ -21,6 +21,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--prof")) prof = 1;
         else if (!strcmp(argv[i], "--slow-tick") && i + 1 < argc) eng_slow_tick_ms = atof(argv[++i]);
         else if (!strcmp(argv[i], "--slow-prof")) eng_slow_tick_prof = 1;
+        else if (!strcmp(argv[i], "--mat-trace")) eng_materialize_trace = 1;     /* log every created image that stops recording */
+        else if (!strcmp(argv[i], "--slow-native") && i + 1 < argc) { eng_slow_native_ms = atof(argv[++i]); eng_materialize_log_ms = eng_slow_native_ms; }   /* log natives slower than MS (default 20) */
         else if (!strcmp(argv[i], "--cursor")) eng_cursor_overlay = 1;      /* the Vita's D-pad cursor frame */
         else if (!strcmp(argv[i], "--board") && i + 1 < argc) eng_battle_fix_board(argv[++i]);
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) script = argv[++i];

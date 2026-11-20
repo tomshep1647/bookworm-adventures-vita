@@ -2,7 +2,7 @@
 
 ## 1. The Vita is back (thanks)
 Device runs this morning: T4 and T5 ran on the Vita (driven by the agent): Spearman and Warrior both played to the end, the enemies' attacks took Lex's
-hearts down, no missing natives. Still open: the stage-change frame is 54 ms (target 50), work continues.
+hearts down, no missing natives. T3 now meets its target on the Vita: the stage-change frame was 46.4 ms (one run).
 
 ## 2. A decision: what happens when Lex is defeated
 The original closes a curtain and goes back to the chapter map (C++ in the exe, not built). For now the battle stops and the screen shows

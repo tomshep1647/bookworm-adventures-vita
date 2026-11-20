@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 static unsigned g_r = 12345;
 static int pick(int n) { g_r = g_r * 1103515245u + 12345u; return (int)((g_r >> 8) % (unsigned)n); }
@@ -36,9 +37,15 @@ static void draw(Canvas *c, Image *imgs, int nimg, int opaque_only) {
 }
 
 int main(void) {
-    int fails = 0, rounds = 400, worst = 0;
+    int fails = 0, rounds = 400, worst = 0, worst3 = 0;
     Image imgs[4] = {mkimg(16, 16, 0), mkimg(40, 24, 0), mkimg(7, 33, 0), mkimg(64, 64, 0)};
     Image opq[3] = {mkimg(16, 16, 1), mkimg(30, 20, 1), mkimg(50, 40, 1)};
+    unsigned saved = g_r; g_r = 777;      /* the block images come from their own sequence: sections 1 and 2 keep the draws they were tuned on */
+    Image blk[3] = {mkimg(16, 16, 1), mkimg(32, 20, 1), mkimg(48, 40, 1)};      /* 4x4 blocks of one colour (section 3: a sampling shift of one pixel keeps the colour) */
+    g_r = saved;
+    for (int k = 0; k < 3; k++)
+        for (int y = 0; y < blk[k].h; y++)
+            for (int x = 0; x < blk[k].w; x++) memcpy(blk[k].rgba + ((size_t)y * blk[k].w + x) * 4, blk[k].rgba + ((size_t)(y & ~3) * blk[k].w + (x & ~3)) * 4, 4);
     for (int r = 0; r < rounds; r++) {
         /* 1. materialize == immediate, any sources, with additive draws mixed in */
         Canvas a, b;
@@ -73,8 +80,42 @@ int main(void) {
         if (g_exact ? diff != 0 : diff > 200 * 160 / 20) { printf("FAIL round %d: replay differs from the rasterized canvas in %d pixels (%d draws, %s)\n", r, diff, n, g_exact ? "exact" : "scaled/rotated"); fails++; }
         if (!g_exact && diff > worst) worst = diff;
         canvas_free(&cv); canvas_free(&s1); canvas_free(&s2);
+        /* 3. stretched replay (canvas_replay_scaled) == drawing the rasterized canvas stretched, unrotated opaque sources, the whole canvas: sampling twice
+         *    (rasterize, then stretch) and once (stretched ops) differ along edges only */
+        if (g_exact) {
+            static unsigned r3 = 4242; unsigned keep = g_r; g_r = r3;     /* its own random sequence (sections 1 and 2 keep theirs) */
+            Canvas sv, t1, t2;
+            canvas_init(&sv, 120, 100); canvas_init(&t1, 200, 160); canvas_init(&t2, 200, 160);
+            canvas_set_deferrable(&sv, 1); canvas_clear(&sv, (Rgba){0, 0, 0, 0});
+            for (int i = 0; i < 200 * 160 * 4; i++) t1.px[i] = t2.px[i] = (unsigned char)pick(256);
+            n = 1 + pick(20);
+            for (int i = 0; i < n; i++) draw(&sv, blk, 3, 1);
+            int dw = 60 + pick(130), dh = 50 + pick(100), ddx = pick(30), ddy = pick(30);      /* scales 0.5..1.6 */
+            CanvasPainter cp2; canvas_painter_init(&cp2, &t2);
+            if (!canvas_replay_scaled(&sv, &cp2.base, 0, 0, 120, 100, ddx, ddy, dw, dh)) { printf("FAIL round %d: stretched replay refused (no rotation)\n", r); fails++; }
+            canvas_materialize(&sv);
+            Image si = {sv.w, sv.h, sv.px};
+            canvas_blit_scaled(&t1, &si, 0, 0, 120, 100, ddx, ddy, dw, dh, NULL, CANVAS_NORMAL);
+            /* every pixel of the replay must appear in the rasterized result within one source pixel (canvas_blit_scaled samples at pixel corners, quads at
+             * pixel centres: a whole row or column can move by one source pixel, i.e. up to ceil(scale) screen pixels; nothing may be misplaced further) */
+            int d3 = 0, rad = (int)ceil((double)(dw > 120 * dh / 100 ? dw / 120.0 : dh / 100.0)); if (rad < 1) rad = 1;
+            for (int y = 0; y < 160; y++)
+                for (int x = 0; x < 200; x++) {
+                    const unsigned char *q2 = t2.px + ((size_t)y * 200 + x) * 4;
+                    int ok = 0;
+                    for (int yy = y - rad; yy <= y + rad && !ok; yy++)
+                        for (int xx = x - rad; xx <= x + rad && !ok; xx++)
+                            if (yy >= 0 && yy < 160 && xx >= 0 && xx < 200 && !memcmp(t1.px + ((size_t)yy * 200 + xx) * 4, q2, 4)) ok = 1;
+                    if (!ok) d3++;
+                }
+            if (d3 > dw * dh * 8 / 100) {        /* edges of ops, clips and blocks: up to 6.1% on small downscaled targets (more edge per area) in 400 rounds when written; a misplaced op gives tens of percent */ printf("FAIL round %d: stretched replay: %d of %d pixels found nowhere within one source pixel of the rasterized result (%dx%d)\n", r, d3, dw * dh, dw, dh); fails++; }
+            if (d3 * 1000 / (dw * dh) > worst3) worst3 = d3 * 1000 / (dw * dh);
+            canvas_free(&sv); canvas_free(&t1); canvas_free(&t2);
+            r3 = g_r; g_r = keep;
+        }
         if (fails > 5) break;
     }
-    printf("canvastest: %d rounds (materialize == immediate; replay == rasterized: exact without scale/rotation, otherwise at most %d of 32000 pixels differed), %d failed\n", rounds, worst, fails);
+    printf("canvastest: %d rounds (materialize == immediate; replay == rasterized: exact without scale/rotation, otherwise at most %d of 32000 pixels differed;"
+           " stretched replay: at most %d per mille of the stretched area not within one source pixel), %d failed\n", rounds, worst, worst3, fails);
     return fails;
 }

@@ -29,6 +29,7 @@ void canvas_painter_init(CanvasPainter *p, Canvas *c);
  * pixels blend straight onto the screen instead of onto the canvas's transparent base first (the canvas darkens them), and filtering is the
  * painter's. TODO(verify) against the original. */
 int canvas_replay(const Canvas *c, Painter *p, int sx, int sy, int sw, int sh, int dx, int dy);
+int canvas_replay_scaled(const Canvas *c, Painter *p, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh);   /* stretched; 0 = not possible, draw from the pixels */
 
 /* ---- GPU painter ---- */
 #define PG_MAX_TEX 512

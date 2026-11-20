@@ -293,3 +293,12 @@ unlinked) and the board refills (`refill` in battle.inc; no script does this, it
   enemies' attacks took Lex's hearts down by quarters, both stage changes reached IDLE, no MISSING native.
 - **Stage-change frame (T3) still over 50 ms on the Vita:** 54 ms without the profiler (update tick 44 ms). With the profiler on, the tick's time is
   `AnimationClass:new` x241 (the gravestone's and scroll's animations), `WordScroll` line 42 (one call, mostly natives) and `Gravestone` line 5.
+- **T3 met on the Vita (driven by the agent), one run after commit 7e8f94e + this change:** stage-change frame 46.4 ms (update 39.4: the tick 36.6 ms, was 44).
+  The 7.7 ms was `WordScroll:Create` drawing its 800x50 word strip *stretched* into the scroll: `draw_img_scaled` rasterized both created images in
+  software. A recording created image drawn into another one (plain, no clip on the target) is now replayed into it: `canvas_replay` unscaled,
+  the new `canvas_replay_scaled` stretched (painter.c). PC frame vs before: only the scroll differs, 3,081 pixels at op and tile edges (corner vs
+  centre sampling, as for the screen replay); canvastest section 3 checks it. The scroll's look on the Vita is not yet confirmed by a screenshot
+  (the stage captures start after it closes).
+- Tried and reverted: a small-block allocator in the VM (the tick got slower on the Vita, 51.5 ms): malloc is not where the time goes.
+- Diagnostics kept: `--mat-trace` (PC driver) logs every created image that stops recording; DrawImage calls over `eng_materialize_log_ms` (2 ms)
+  are logged with image and target; `make vita VITA_SLOW_PROF=2` also logs natives over 1 ms.

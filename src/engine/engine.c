@@ -408,6 +408,12 @@ static int g_SetClipRect(VM *Lx, Value *a, int n) {
 }
 static int g_ClearClipRect(VM *Lx, Value *a, int n) { (void)Lx; EGfx *gx = self_gfx(a, n); if (gx) gx->st[gx->depth].clip = 0; return 0; }
 static int g_SetFont(VM *Lx, Value *a, int n) { (void)Lx; EGfx *gx = self_gfx(a, n); if (gx) gx->st[gx->depth].font = n > 1 ? hidden_id(a[1], "__font") : -1; return 0; }
+int eng_materialize_trace;     /* log every created image that stops recording (the PC driver's --mat-trace) */
+static void mat_hook(const Canvas *c) {
+    if (!eng_materialize_trace) return;
+    for (int i = 0; i < g_nimg; i++) if (&g_img[i].cv == c) { eng_log("materialize: %s (%dx%d, %d ops)", g_img[i].key, c->w, c->h, c->nops); return; }
+}
+double eng_materialize_log_ms = 2;     /* created-image materializations slower than this are logged (T3) */
 static void draw_img(EGfx *gx, EImg *e, int sx, int sy, int sw, int sh, int dx, int dy) {
     if (gx_screen(gx)) {
         if (!g_pt || !e || e->state != 1) return;
@@ -434,8 +440,29 @@ static void draw_img(EGfx *gx, EImg *e, int sx, int sy, int sw, int sh, int dx, 
     Canvas *c = gfx_canvas(gx);
     if (!c || !e || e->state != 1) return;
     GState *s = &gx->st[gx->depth];
-    if (e->is_canvas) { canvas_materialize(&e->cv); canvas_materialize(c); }   /* a created image as the source: its pixels now, and the target draws at once (the source may change) */
+    if (e->is_canvas && e->cv.deferred && !s->clip && s->mode != CANVAS_ADDITIVE &&
+        (!s->colorize || (s->color.r == 255 && s->color.g == 255 && s->color.b == 255 && s->color.a == 255))) {
+        /* T3: a recording created image drawn plainly into another one: its recorded draws are replayed into the target (recorded there too when it is
+         * recording) instead of rasterizing both. On the Vita, WordScroll's 800x50 word strip drawn into the scroll this way took 7.7 ms of the stage
+         * change's update. Same result as the screen replay (exact unscaled and unrotated; tests/canvastest.c). Only without a clip on the target: the
+         * replay sets its own clips. */
+        CanvasPainter cp; canvas_painter_init(&cp, c);
+        if (canvas_replay(&e->cv, &cp.base, sx, sy, sw, sh, dx + s->tx, dy + s->ty)) return;
+    }
+    if (e->is_canvas || (s->mode != CANVAS_NORMAL && c->deferred)) {   /* a created image as the source: its pixels now, and the target draws at once (the source may change) */
+        double t0 = vm_gc_clock ? vm_gc_clock() : 0;
+        int sd = e->is_canvas && e->cv.deferred, td = c->deferred;
+        if (e->is_canvas) canvas_materialize(&e->cv);
+        canvas_materialize(c);
+        double ms = vm_gc_clock ? (vm_gc_clock() - t0) * 1000 : 0;
+        if (ms > eng_materialize_log_ms) eng_log("materialize: %.2f ms drawing %s (%dx%d%s) into %s (%dx%d%s), mode %d", ms, e->key, e->img.w, e->img.h, sd ? ", deferred" : "",
+                                                gx->target >= 0 && gx->target < g_nimg ? g_img[gx->target].key : "?", c->w, c->h, td ? ", deferred" : "", (int)s->mode);
+    }
+    double tb = vm_gc_clock ? vm_gc_clock() : 0;
     canvas_blit(c, &e->img, sx, sy, sw, sh, dx + s->tx, dy + s->ty, s->colorize ? &s->color : NULL, s->mode);
+    double msb = vm_gc_clock ? (vm_gc_clock() - tb) * 1000 : 0;
+    if (msb > eng_materialize_log_ms) eng_log("canvas draw: %.2f ms drawing %s %dx%d into %s (%dx%d, %s), mode %d", msb, e->key, sw, sh,
+                                             gx->target >= 0 && gx->target < g_nimg ? g_img[gx->target].key : "?", c->w, c->h, c->deferred ? "recorded" : "rasterized", (int)s->mode);
 }
 /* the source part sx,sy,sw,sh drawn into dx,dy,dw,dh (stretched when the sizes differ) */
 static void draw_img_scaled(EGfx *gx, EImg *e, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh) {
@@ -455,6 +482,13 @@ static void draw_img_scaled(EGfx *gx, EImg *e, int sx, int sy, int sw, int sh, i
     }
     Canvas *c = gfx_canvas(gx);
     if (!c || !e || e->state != 1) return;
+    if (e->is_canvas && e->cv.deferred && !s->clip && s->mode != CANVAS_ADDITIVE &&
+        (!s->colorize || (s->color.r == 255 && s->color.g == 255 && s->color.b == 255 && s->color.a == 255))) {
+        /* T3: a recording created image drawn stretched into another one: its ops are replayed through the scale (WordScroll's 800x50 word strip into the
+         * scroll: 7.7 ms of the stage change's update on the Vita when both were rasterized) */
+        CanvasPainter cp; canvas_painter_init(&cp, c);
+        if (canvas_replay_scaled(&e->cv, &cp.base, sx, sy, sw, sh, dx + s->tx, dy + s->ty, dw, dh)) return;
+    }
     if (e->is_canvas) { canvas_materialize(&e->cv); canvas_materialize(c); }
     canvas_blit_scaled(c, &e->img, sx, sy, sw, sh, dx + s->tx, dy + s->ty, dw, dh, s->colorize ? &s->color : NULL, s->mode);
 }
@@ -468,7 +502,21 @@ static int rect_of(Value v, int *x, int *y, int *w, int *h) {
 }
 /* DrawImage(img, x, y) | (img, x, y, srcRect) | (img, destRect, srcRect): the Rects are Lua tables (Rect() in Common.lua), as the call sites show
  * (HealthBar draws its cached heart row with two of them, the progress bar and the timer fill draw part of an image with one). */
-static int g_DrawImage(VM *Lx, Value *a, int n) {
+static int g_DrawImage_(VM *Lx, Value *a, int n);
+static int g_DrawImage(VM *Lx, Value *a, int n) {     /* timed: a slow one is logged with its image and target (T3) */
+    double t0 = vm_gc_clock ? vm_gc_clock() : 0;
+    int r = g_DrawImage_(Lx, a, n);
+    double ms = vm_gc_clock ? (vm_gc_clock() - t0) * 1000 : 0;
+    if (ms > eng_materialize_log_ms) {
+        EGfx *gx = self_gfx(a, n); EImg *e = n > 1 ? img_get(hidden_id(a[1], "__img")) : NULL;
+        GState *st = gx ? &gx->st[gx->depth] : NULL;
+        eng_log("DrawImage: %.2f ms: %s (%dx%d%s%s) into %s, %d args, clip %d mode %d colorize %d", ms, e ? e->key : "?", e ? e->img.w : 0, e ? e->img.h : 0, e && e->is_canvas ? ", created image" : "",
+                e && e->is_canvas ? (e->cv.deferred ? " recording" : " rasterized") : "",
+                !gx ? "?" : gx_screen(gx) ? "the screen" : gx->target >= 0 && gx->target < g_nimg ? g_img[gx->target].key : "?", n, st ? st->clip : -1, st ? (int)st->mode : -1, st ? st->colorize : -1);
+    }
+    return r;
+}
+static int g_DrawImage_(VM *Lx, Value *a, int n) {
     (void)Lx; EGfx *gx = self_gfx(a, n);
     EImg *e = n > 1 ? img_get(hidden_id(a[1], "__img")) : NULL;
     if (!gx || !e || e->state != 1) return 0;
@@ -967,6 +1015,7 @@ static Value app_object(void) {
 static unsigned char *read_hook(const char *rel, size_t *len) { return fs_read(rel, len); }
 
 int eng_init(const char *data, char *err, int errsz) {
+    canvas_materialize_hook = mat_hook;
     if (fs_mount(data, err, errsz) != 0) return -1;
     if (res_load(&g_man, "properties/resources.xml") != 0) { snprintf(err, (size_t)errsz, "%s", g_man.err); return -1; }
     {   /* the other manifests main.LoadRequiredScripts names (book maps, tiles, treasures, creatures' groups): same format, appended; images stay lazy */
