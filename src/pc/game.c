@@ -166,7 +166,7 @@ static int selftest(MainMenu *m, Canvas *c, GfxTexture *screen) {
         gfx_painter_frame(&gp);
         gfx_clear(0, 0, 0);
         mm_paint(m, &gp.base);
-        GfxQuad q = {0, 0, lg->w, lg->h, 100, 250, lg->w / 2.0f, lg->h / 2.0f, (float)i * 0.1f, lg->w / 4.0f, lg->h / 4.0f, 255, 200, 200, 128, GFX_BLEND_ADD};
+        GfxQuad q = {0, 0, lg->w, lg->h, 100, 250, lg->w / 2.0f, lg->h / 2.0f, (float)i * 0.1f, lg->w / 4.0f, lg->h / 4.0f, 255, 200, 200, 128, GFX_BLEND_ADD, 0};
         gfx_painter_quad(&gp, "IMAGE_MM_LOGO", lg, &q);
         gfx_draw_screen(screen, 0, 0);
         gfx_present();

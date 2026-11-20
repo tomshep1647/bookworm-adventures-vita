@@ -432,7 +432,7 @@ static void draw_img(EGfx *gx, EImg *e, int sx, int sy, int sw, int sh, int dx, 
             if (s->scaled) { ox = (float)(s->pvx + s->tx + (ox - s->tx - s->pvx) * ssx); oy = (float)(s->pvy + s->ty + (oy - s->ty - s->pvy) * ssy); }   /* about the pivot, which is in the caller's coordinates */
             GfxQuad q = {sx, sy, sw, sh, ox, oy, (float)(sw * ssx), (float)(sh * ssy), 0, 0, 0,
                          s->colorize ? s->color.r : 255, s->colorize ? s->color.g : 255, s->colorize ? s->color.b : 255, s->colorize ? s->color.a : 255,
-                         s->mode == CANVAS_ADDITIVE ? GFX_BLEND_ADD : GFX_BLEND_ALPHA};
+                         s->mode == CANVAS_ADDITIVE ? GFX_BLEND_ADD : GFX_BLEND_ALPHA, 0};
             g_pt->draw_quad(g_pt, key, &e->img, &q);
         } else g_pt->blit(g_pt, key, &e->img, sx, sy, sw, sh, dx + s->tx, dy + s->ty, s->colorize ? &s->color : NULL);
         return;
@@ -476,7 +476,7 @@ static void draw_img_scaled(EGfx *gx, EImg *e, int sx, int sy, int sw, int sh, i
         if (e->is_canvas) { snprintf(ckey, sizeof ckey, "%s#%u", e->key, e->version); key = ckey; }
         GfxQuad q = {sx, sy, sw, sh, (float)(dx + s->tx), (float)(dy + s->ty), (float)dw, (float)dh, 0, 0, 0,
                      s->colorize ? s->color.r : 255, s->colorize ? s->color.g : 255, s->colorize ? s->color.b : 255, s->colorize ? s->color.a : 255,
-                     s->mode == CANVAS_ADDITIVE ? GFX_BLEND_ADD : GFX_BLEND_ALPHA};
+                     s->mode == CANVAS_ADDITIVE ? GFX_BLEND_ADD : GFX_BLEND_ALPHA, 0};
         g_pt->draw_quad(g_pt, key, &e->img, &q);
         return;
     }
@@ -1101,6 +1101,7 @@ int eng_call(const char *path, Value *out) {
 }
 
 #include "fastpath.h"
+#include "curtain.h"
 #include "ticksched.h"
 #include "gridcur.h"
 #include "battle.inc"
@@ -1152,6 +1153,15 @@ const Image *eng_image(const char *id, int *cols, int *rows) {
             if (rows) *rows = e->rows;
             return &e->img;
         }
+    for (int r = 0; r < g_man.count; r++)       /* not referenced yet (the curtain's images): a slot from the manifest */
+        if (g_man.res[r].type == RES_IMAGE && strcmp(g_man.res[r].id, id) == 0) {
+            int i = img_slot(id, r);
+            EImg *e = i >= 0 ? img_get(i) : NULL;
+            if (!e || e->state != 1) return NULL;
+            if (cols) *cols = e->cols;
+            if (rows) *rows = e->rows;
+            return &e->img;
+        }
     eng_log("no image resource %s", id);
     return NULL;
 }
@@ -1163,6 +1173,7 @@ const Font *eng_font(const char *id) {
 }
 
 void eng_shutdown(void) {
+    battle_reset();
     pa_free_all();
     for (int i = 0; i < g_nimg; i++) { if (g_img[i].is_canvas) canvas_free(&g_img[i].cv); else img_free(&g_img[i].img); }
     free(g_img); g_img = NULL; g_nimg = g_capimg = 0;
@@ -1174,4 +1185,48 @@ void eng_shutdown(void) {
     res_free(&g_man);
     fs_shutdown();
     g_missing = 0;
+}
+
+/* a fresh engine for a chapter restart (a defeat; the owner, 2026-11-20): the profile's plain values (numbers, booleans, strings: XP, level, flags) are
+ * kept, the chapter's progress is not (CurrentStage, InGame, GridState, PreHPHealth), and Lex starts with full hearts (Health = MaxHealth). Tables in the
+ * profile are dropped (the battle's defaults recreate SeenStageDialog; Treasures and Items are empty in this build). TODO: the real profile file.
+ * Then eng_init + eng_boot + eng_battle_start; the caller preloads (it owns the painter). progress(0..1) is called between the steps (the loading bar). */
+typedef struct { char key[48]; Value v; char str[128]; } ProfKeep;
+int eng_restart(const char *data, void (*progress)(double), char *err, int errsz) {
+    static ProfKeep keep[160]; int nk = 0;
+    char ovl[512] = ""; if (fs_overlay_path()) snprintf(ovl, sizeof ovl, "%s", fs_overlay_path());
+    {   Value k = NILV, ok, ov;
+        Table *st = store();
+        while (table_next(st, k, &ok, &ov) && nk < (int)(sizeof keep / sizeof keep[0])) {
+            k = ok;
+            if (ok.t != T_STR || ok.v.s->len >= (int)sizeof keep[0].key) continue;
+            static const char *const drop[] = {"CurrentStage", "InGame", "GridState", "PreHPHealth", NULL};
+            int skip = 0; for (int i = 0; drop[i]; i++) if (!strcmp(ok.v.s->s, drop[i])) skip = 1;
+            if (skip || !(ov.t == T_NUM || ov.t == T_BOOL || (ov.t == T_STR && ov.v.s->len < (int)sizeof keep[0].str))) continue;
+            snprintf(keep[nk].key, sizeof keep[nk].key, "%s", ok.v.s->s);
+            keep[nk].v = ov;
+            if (ov.t == T_STR) snprintf(keep[nk].str, sizeof keep[nk].str, "%s", ov.v.s->s);
+            nk++;
+        }
+    }
+    eng_log("restart: %d profile values kept; engine shut down and started again", nk);
+    if (progress) progress(0.05);
+    eng_shutdown();
+    if (eng_init(data, err, errsz) != 0) return -1;
+    if (ovl[0]) fs_set_overlay(ovl);
+    if (progress) progress(0.15);
+    if (eng_boot() != 0) { snprintf(err, (size_t)errsz, "boot failed"); return -1; }
+    if (progress) progress(0.45);
+    {   Table *st = store(); double maxh = 0;
+        for (int i = 0; i < nk; i++) {
+            Value v = keep[i].v;
+            if (v.t == T_STR) v = vstr(vm_cstr(keep[i].str));
+            if (!strcmp(keep[i].key, "MaxHealth") && v.t == T_NUM) maxh = v.v.n;
+            table_sets(L, st, keep[i].key, v);
+        }
+        if (maxh > 0) table_sets(L, st, "Health", vnum(maxh));
+    }
+    if (eng_battle_start() != 0) { snprintf(err, (size_t)errsz, "battle start failed"); return -1; }
+    if (progress) progress(0.75);
+    return 0;
 }

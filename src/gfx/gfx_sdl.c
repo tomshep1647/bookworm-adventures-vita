@@ -125,7 +125,7 @@ void gfx_draw_quad(GfxTexture *t, const GfxQuad *q) {
     SDL_SetTextureColorMod(t->tex, q->r, q->g, q->b);
     SDL_SetTextureAlphaMod(t->tex, q->a);
     SDL_SetTextureBlendMode(t->tex, q->blend == GFX_BLEND_ADD ? SDL_BLENDMODE_ADD : SDL_BLENDMODE_BLEND);
-    SDL_RenderCopyExF(g_ren, t->tex, &s, &d, (double)q->angle * 57.29577951308232, &c, SDL_FLIP_NONE);
+    SDL_RenderCopyExF(g_ren, t->tex, &s, &d, (double)q->angle * 57.29577951308232, &c, (SDL_RendererFlip)((q->flip & GFX_FLIP_H ? SDL_FLIP_HORIZONTAL : 0) | (q->flip & GFX_FLIP_V ? SDL_FLIP_VERTICAL : 0)));
 }
 
 void gfx_end_canvas(void) {

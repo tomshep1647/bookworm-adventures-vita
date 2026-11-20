@@ -23,5 +23,6 @@ int menuapp_run(const MenuAppCfg *cfg);
  * value, the screen pixel, the game pixel and the item hit or nearest. Safe to call before or during menuapp_run. */
 void menuapp_toggle_debug(void);
 int menuapp_debug_on(void);
+void menuapp_debug_low_health(void);     /* debug mode, Triangle: Lex to a quarter heart (testing a defeat) */
 
 #endif

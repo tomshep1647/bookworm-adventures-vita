@@ -86,7 +86,7 @@ static void part1b(void) {
     int cx, cy, cw, ch;
     gfxsw_canvas_rect(&cx, &cy, &cw, &ch);
     /* scale: 4x4 texel quad drawn 80x80 game px covers 80*725/800 = 72 screen px */
-    GfxQuad q = {0, 0, 4, 4, 100, 100, 80, 80, 0, 0, 0, 255, 255, 255, 255, GFX_BLEND_ALPHA};
+    GfxQuad q = {0, 0, 4, 4, 100, 100, 80, 80, 0, 0, 0, 255, 255, 255, 255, GFX_BLEND_ALPHA, 0};
     gfx_draw_quad(tw, &q);
     int sx = cx + 100 * cw / 800 + 10, sy = 100 * ch / 600 + 10;
     check(px_at(sx, sy) == 0xFFFFFFFFu, "quad: white texel at the scaled position");

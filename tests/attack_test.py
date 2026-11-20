@@ -127,6 +127,15 @@ check(re.search(r"^curtain: closing, then gBattleEngine:CurtainCallbackRTCS", ou
 check(re.search(r"^battle over: ReturnToChapterSelect\(Lex lost\)", out, re.M) is not None, "T4: the callback runs ReturnToChapterSelect for a loss and the battle stops")
 check(re.search(r"MISSING native", out) is None, "T4: no MISSING native reached through Lex's death")
 
+# 2f'. (the owner, 2026-11-20) a defeat restarts the chapter: the curtain stays closed, the engine restarts behind it, the curtain opens on stage 1 with Lex at
+#      full hearts, and the restarted battle plays (one attack)
+out = run("DSBTUBRRAOJUUTIA", "eval gBattleEngine.mPlayerPtr:SetHealth(0.25, 3);wait 0.3;" + cl + ";wait 0.5;key enter;wait 10;eval return gBattleEngine.mStageNum;"
+          "eval return gBattleEngine.mEnemyPtr.mName;" + H + ";autoword;wait 0.6;key enter;wait 10")
+ev = re.findall(r"^eval: return .* => (.*)$", out, re.M)
+check(re.search(r"^restart: the chapter restarted, the curtain opens", out, re.M) is not None, "restart: Lex's defeat restarts the chapter behind the curtain")
+check(ev[-3:] == ["1", "Trojan Spearman", "3"], "restart: stage 1, the Spearman, Lex at 3 hearts: %s" % ev[-3:])
+check(len(re.findall(r"^attack over: ", out, re.M)) == 2, "restart: the restarted battle plays (an attack after the restart ends)")
+
 # 2g. (T5) Spearman then Warrior to the end, played naturally (the best 3-letter word each turn, no health set): after the Spearman's death the arena moves on
 #     to the Warrior (stage 2), whose death brings stage 3. Found this way: Attack stayed grey for the whole second stage (Purify disables it after a win when
 #     no valid word is left; the scripts never re-enable it in a battle: the C++ recomputed it with the word)

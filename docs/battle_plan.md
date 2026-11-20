@@ -302,3 +302,20 @@ unlinked) and the board refills (`refill` in battle.inc; no script does this, it
 - Tried and reverted: a small-block allocator in the VM (the tick got slower on the Vita, 51.5 ms): malloc is not where the time goes.
 - Diagnostics kept: `--mat-trace` (PC driver) logs every created image that stops recording; DrawImage calls over `eng_materialize_log_ms` (2 ms)
   are logged with image and target; `make vita VITA_SLOW_PROF=2` also logs natives over 1 ms.
+
+## 14. The curtain and the chapter restart (the owner's answers, 2026-11-20)
+- **The curtain** (src/engine/curtain.c): the owner: "a closing curtain on the main menu, closed curtains + loading bar, and then opening curtains into the
+  fight". Art: `IMAGE_CURTAIN_ANIM` (11 cels of 402x302, the top-left quarter from closed to almost open, gold cord along the bottom), drawn four times
+  mirrored (new `GfxQuad.flip`: SDL flip flags; the software painter mirrors the sampling). Matches the owner's frame reference/23 (the lens-shaped
+  gap, the cord across the middle). The cels are split into separate images (the strip is 4422 px, over the Vita's 4096 texture limit) and copied, so
+  the curtain draws while the engine restarts. Loading screen: `IMAGE_DIALOG_BANNER_LOADING` over the cord and a bar of `IMAGE_WAIT_BAR` stripes filled
+  with real progress (TODO(verify) their placement; no frame of it yet). Timing 0.6 s per move, TODO(verify).
+- **Menu -> battle:** Adventure closes the curtain over the menu (menu input ignored meanwhile), the battle loads behind it with the bar, then it opens.
+- **In battle:** `gCApp:DoCurtainTransition` drives the same curtain; the callback runs once it is closed; `DoingCurtainTransition()` is true while it
+  is not open.
+- **Defeat = chapter restart** (the owner's choice): `ReturnToChapterSelect(lost)` keeps the curtain closed; the host calls `eng_restart` (profile
+  values kept except chapter progress; Health = MaxHealth; a fresh VM after `battle_reset` clears every battle global), preloads, and opens the
+  curtain on stage 1. XP: the scripts themselves reset it on the defeat. A chapter won (its last enemy) still stops on a placeholder line.
+- **Vita (driven by the agent), `scripts/vita_agent_test.sh --defeat`:** curtain and loading screen from the menu; debug mode (Select) + Triangle sets Lex
+  to a quarter heart; the Spearman's hit, the death, the curtain closing, restart in 5.64 s, the curtain opening on a new board with Lex at 3 hearts.
+  No memory growth from the restart (malloc 69.6 MB after vs 77.5 MB after the first preload).

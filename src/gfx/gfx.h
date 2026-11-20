@@ -43,7 +43,9 @@ typedef struct {
     float angle, cx, cy;
     unsigned char r, g, b, a;
     int blend;
+    int flip;          /* GFX_FLIP_H | GFX_FLIP_V: the source mirrored (the curtain's quarters); 0 for everything else. Flipped quads are drawn unrotated. */
 } GfxQuad;
+enum { GFX_FLIP_H = 1, GFX_FLIP_V = 2 };
 void gfx_draw_quad(GfxTexture *t, const GfxQuad *q);
 
 /* clip canvas drawing (fill, draw, quad) to x,y,w,h in game pixels; w <= 0 turns it off. Ends with the canvas (gfx_end_canvas clears it). */

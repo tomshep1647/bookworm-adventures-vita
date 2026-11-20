@@ -14,7 +14,8 @@ OUT = "build/device"
 LOG = OUT + "/log.txt"
 TURNS = int(sys.argv[sys.argv.index("--turns") + 1]) if "--turns" in sys.argv else 4
 ENEMIES = int(sys.argv[sys.argv.index("--enemies") + 1]) if "--enemies" in sys.argv else 1   # keep playing until this many enemies died (T5: 2, Spearman then Warrior)
-SHORT = "--short" in sys.argv                                                                  # the best 3-letter word each turn, so the enemy lives and attacks (T4)
+DEFEAT = "--defeat" in sys.argv                                                                # debug mode + Triangle: Lex at a quarter heart; the enemy's reply is a defeat and the chapter restarts
+SHORT = "--short" in sys.argv or DEFEAT                                                                  # the best 3-letter word each turn, so the enemy lives and attacks (T4)
 LETTER = {**{c: 1.0 for c in "AEIOUDGLNRST"}, **{c: 1.25 for c in "BCFHMP"}, **{c: 1.5 for c in "VWY"}, **{c: 1.75 for c in "JK"}, "X": 2.0, "Z": 2.0, "Q": 2.75}
 report = []
 
@@ -103,6 +104,7 @@ def main():
     if not m: say("no board in the log: is the battle up?"); return 1
     board = m[-1].group(1)
     dead = 0
+    if DEFEAT: return defeat(board, words, txt)
     for turn in range(1, TURNS + 1):
         mark = len(txt)
         b = best_word(board, words)
@@ -141,6 +143,26 @@ def main():
         time.sleep(3)
     say("%d of %d enemies died in %d turns" % (dead, ENEMIES, TURNS))
     return 1
+
+def defeat(board, words, txt):
+    """--defeat: Select (debug mode), Triangle (Lex to a quarter heart), Select again; one short word so the enemy answers; screenshots of the curtain closing,
+    the loading screen and the curtain opening on the restarted chapter"""
+    mark = len(txt)
+    press("SELECT"); time.sleep(0.5); press("TRIANGLE"); time.sleep(0.5); press("SELECT"); time.sleep(0.5)
+    m, txt = wait_for(r"debug: Lex set to a quarter heart.*", mark, 15)
+    say("defeat: %s" % (m.group(0).split("] ", 1)[-1] if m else "no 'Lex set to a quarter heart' line"))
+    if not m: return 1
+    b = best_word(board, words)
+    val, word, cells = b
+    say("defeat: %s at cells %s" % (word, cells))
+    tap_cells(cells); time.sleep(1.5); press("SQUARE")
+    shots = captures("defeat", 40, 0.4)      # from Square: Lex's attack, the enemy's reply, Lex's death, the curtain, the loading screen, the opening (the log arrives every 5 s, too late to time this)
+    m2, txt = wait_for(r"battle: chapter restarted.*", mark, 60)
+    say("defeat: %s; %d screenshots" % (m2.group(0).split("] ", 1)[-1] if m2 else "no 'chapter restarted' line within 60 s", len(shots)))
+    for l in re.findall(r"^.*(?:battle over|restart|MISSING native|FAIL).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
+    time.sleep(2)
+    captures("after_restart", 3, 0.5)
+    return 0 if m2 else 1
 
 if __name__ == "__main__":
     rc = main()

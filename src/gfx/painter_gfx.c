@@ -43,7 +43,7 @@ static void gp_blit(Painter *b, const char *key, const Image *img, int sx, int s
     GfxPainter *p = (GfxPainter *)b;
     PgEntry *e = lookup(p, key, img);
     if (!e) return;
-    GfxQuad q = {sx, sy, sw, sh, (float)dx, (float)dy, (float)sw, (float)sh, 0, 0, 0, 255, 255, 255, 255, GFX_BLEND_ALPHA};
+    GfxQuad q = {sx, sy, sw, sh, (float)dx, (float)dy, (float)sw, (float)sh, 0, 0, 0, 255, 255, 255, 255, GFX_BLEND_ALPHA, 0};
     if (tint) { q.r = tint->r; q.g = tint->g; q.b = tint->b; q.a = tint->a; }
     gfx_draw_quad(e->tex, &q);
 }

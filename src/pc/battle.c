@@ -6,10 +6,28 @@
 #include "fs.h"
 #include "gfx.h"
 #include "painter.h"
+#include "curtain.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+static const char *g_data; static CanvasPainter *g_cp;
+static Canvas *g_cv; static const char *g_restart_png;
+static void restart_progress(double p) {
+    printf("restart: loading %.0f%%\n", p * 100); curtain_loading(1, p);
+    if (g_restart_png && p > 0.4 && p < 0.5) { canvas_clear(g_cv, (Rgba){0, 0, 0, 255}); curtain_draw(&g_cp->base); canvas_write_png(g_cv, g_restart_png); printf("restart: loading screen in %s\n", g_restart_png); }
+}
+/* Lex lost: the chapter restarts behind the closed curtain (as the Vita app does), then the curtain opens */
+static void maybe_restart(void) {
+    if (!eng_battle_restart_wanted()) return;
+    char err[400];
+    if (eng_restart(g_data, restart_progress, err, sizeof err) != 0) { printf("restart: FAILED: %s\n", err); exit(1); }
+    eng_set_painter(&g_cp->base);
+    eng_battle_preload(&g_cp->base);
+    restart_progress(1);
+    curtain_open();
+    printf("restart: the chapter restarted, the curtain opens\n");
+}
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec * 1e-9; }
 
 int main(int argc, char **argv) {
@@ -21,6 +39,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--prof")) prof = 1;
         else if (!strcmp(argv[i], "--slow-tick") && i + 1 < argc) eng_slow_tick_ms = atof(argv[++i]);
         else if (!strcmp(argv[i], "--slow-prof")) eng_slow_tick_prof = 1;
+        else if (!strcmp(argv[i], "--restart-png") && i + 1 < argc) g_restart_png = argv[++i];     /* the loading screen during a chapter restart */
         else if (!strcmp(argv[i], "--mat-trace")) eng_materialize_trace = 1;     /* log every created image that stops recording */
         else if (!strcmp(argv[i], "--slow-native") && i + 1 < argc) { eng_slow_native_ms = atof(argv[++i]); eng_materialize_log_ms = eng_slow_native_ms; }   /* log natives slower than MS (default 20) */
         else if (!strcmp(argv[i], "--cursor")) eng_cursor_overlay = 1;      /* the Vita's D-pad cursor frame */
@@ -52,6 +71,8 @@ int main(int argc, char **argv) {
     canvas_painter_init(&cp, &c);
     eng_set_painter(&cp.base);
     eng_battle_preload(&cp.base);
+    g_data = data; g_cp = &cp; g_cv = &c;
+    if (curtain_load() != 0) printf("curtain: images missing\n");
     if (prof) { vm_prof_reset(); vm_stats_reset(); vm_prof_on = 1; }
     double prof_t0 = now_s();
     for (double t = 0; t < secs; t += 0.02) eng_battle_update(0.02);
@@ -92,7 +113,7 @@ int main(int argc, char **argv) {
                     if ((t2 - t1) > 0.0095 || (t1 - t0) > 0.002) printf("play: slow frame at %.2f s: update %.1f ms, draw %.1f ms, state %s\n", t, (t1 - t0) * 1000, (t2 - t1) * 1000, eng_battle_state_name());
                 }
             }
-            else if (sscanf(cmd, " wait %lf", &w) == 1) for (double t = 0; t < w; t += 0.02) eng_battle_update(0.02);
+            else if (sscanf(cmd, " wait %lf", &w) == 1) for (double t = 0; t < w; t += 0.02) { eng_battle_update(0.02); maybe_restart(); }
             else if (sscanf(cmd, " key %31s", nm) == 1) {
                 static const struct { const char *n; int k; } keys[] = {{"enter", GFX_KEY_ENTER}, {"4", GFX_KEY_4}, {"backspace", GFX_KEY_BACKSPACE}, {"square", GFX_KEY_SQUARE},
                     {"circle", GFX_KEY_CIRCLE}, {"triangle", GFX_KEY_TRIANGLE}, {"cross", GFX_KEY_CROSS}, {"left", GFX_KEY_LEFT}, {"right", GFX_KEY_RIGHT}, {"up", GFX_KEY_UP}, {"down", GFX_KEY_DOWN}, {"l", GFX_KEY_L}, {"space", GFX_KEY_SPACE}};
@@ -127,6 +148,7 @@ int main(int argc, char **argv) {
     canvas_write_png(&c, png);
     printf("wrote %s after %.1f s of game time, %d missing native(s)\n", png, secs, eng_missing_count());
     canvas_free(&c);
+    curtain_free();
     eng_shutdown();
     return rc ? 1 : 0;
 }

@@ -4,6 +4,7 @@
 #include "applog.h"
 #include "canvas.h"
 #include "engine.h"
+#include "curtain.h"
 #include "fastpath.h"
 #include "fs.h"
 #include "gfx.h"
@@ -34,12 +35,18 @@ static void activate(int b) {
     if (b < 0) return;
     log_line("activated %s%s", mm_name(b), b == MM_QUIT ? " -> quit" : b == MM_ADVENTURE && menuapp_battle_enabled ? " -> the first battle (map and loading screen skipped)" : " -> not built yet");
     if (b == MM_QUIT) g_quit = 1;   /* TODO(verify): the original asked "really quit?" first (MM_REALLY_QUIT_*, not built) */
-    if (b == MM_ADVENTURE && menuapp_battle_enabled) g_want_battle = 1;
+    if (b == MM_ADVENTURE && menuapp_battle_enabled && !g_want_battle) { g_want_battle = 1; curtain_close(); }   /* the battle loads once the curtain is closed */
 }
 
 static int g_debug, g_have_touch, g_tx, g_ty;
 void menuapp_toggle_debug(void) { g_debug = !g_debug; log_line("debug mode %s", g_debug ? "ON (crosshair + hit boxes; in battle: a full collection and a heap census every 10 s)" : "off"); }
 int menuapp_debug_on(void) { return g_debug; }
+/* debug mode, Triangle: Lex at a quarter heart, so the enemy's next hit is a defeat (the device loop tests the chapter restart with it). A no-op outside a battle. */
+void menuapp_debug_low_health(void) {
+    char o[200];
+    int r = eng_eval("gBattleEngine.mPlayerPtr:SetHealth(0.25, gBattleEngine.mPlayerPtr.mMaxHealth)", o, sizeof o);
+    log_line("debug: Lex set to a quarter heart%s%s", r == 0 ? "" : ": ", r == 0 ? "" : o);
+}
 
 /* debug mode only: one log line per finger event (moves only when the target changes) */
 static int g_last_target = -2;
@@ -206,6 +213,20 @@ static void vw_frame(VWord *v, double up, int ran, int frameno) {
     if (v->frames == 60) vw_emit(v, frameno);
 }
 
+/* one frame of the loading screen: the closed curtain, the banner and the bar at `progress` (drawn between the blocking load steps) */
+static GfxPainter *g_lgp; static GfxTexture *g_llab;
+static void loading_frame(double progress) {
+    if (!g_lgp) return;
+    curtain_set_closed();
+    curtain_loading(1, progress);
+    curtain_tick(1.0 / 60);          /* the stripes move a little each step */
+    gfx_painter_frame(g_lgp);
+    gfx_clear(0, 0, 0);
+    curtain_draw(&g_lgp->base);
+    gfx_end_canvas();
+    if (g_llab) gfx_draw_screen(g_llab, 4, 4);
+    gfx_present();
+}
 int menuapp_run(const MenuAppCfg *cfg) {
     g_cfg = cfg;
     g_quit = 0;
@@ -225,6 +246,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
     int failed = eng_boot();
     log_line("boot: %d failed step(s), %d missing native(s), %.2f s", failed, eng_missing_count(), cfg->now() - t0);
     log_gc_mem("after boot");
+    log_line("curtain: %s", curtain_load() == 0 ? "images copied (11 cels, banner, wait bar)" : "images MISSING (no curtain)");
 
     MainMenu m;
     mm_init(&m, "Lex");                /* TODO: the real profile (users/NAME.dat) and its name */
@@ -243,6 +265,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
     snprintf(id2, sizeof id2, "%.13s", strlen(cfg->build) > 13 ? cfg->build + 13 : "");
     GfxTexture *lab = label("bookworm-vita", "build", id1, id2, &lh1);
     GfxTexture *hint = label("Start: quit", "", "", "", &lh2);
+    g_lgp = &gp; g_llab = lab;
 
     double sum_work = 0, worst_work = 0, sum_frame = 0, worst_frame = 0, sum_draw = 0;
     int worst_work_at = 0, frames = 0, win_frames = 0, stat_lines = 0, win_start = 1;
@@ -328,10 +351,11 @@ int menuapp_run(const MenuAppCfg *cfg) {
                 else if (ev.type == GFX_EV_KEY) eng_battle_key(ev.key);
             }
         }
-        else while (gfx_poll(&ev) != GFX_EV_NONE) activate(handle(&m, &ev));
+        else while (gfx_poll(&ev) != GFX_EV_NONE) { if (ev.type == GFX_EV_QUIT) g_quit = 1; else if (!g_want_battle) activate(handle(&m, &ev)); }   /* no menu input while the curtain closes */
         if (g_quit) break;
-        if (g_want_battle && !in_battle) {
+        if (g_want_battle && !in_battle && curtain_state() == CURTAIN_CLOSED) {
             g_want_battle = 0;
+            loading_frame(0.0);
             double bs = cfg->now();
             log_line("battle: starting (menu textures are dropped, scene 'battle')");
             gfx_painter_scene(&gp, "battle", TEX_BUDGET);        /* TODO: base the budget on the texprobe measurement (docs/vita.md) */
@@ -342,7 +366,9 @@ int menuapp_run(const MenuAppCfg *cfg) {
 #endif
             eng_slow_tick_prof = VITA_SLOW_PROF;
             if (VITA_SLOW_PROF) eng_slow_native_ms = 1;     /* with the profiler: natives over 1 ms are logged too */      /* make vita VITA_SLOW_PROF=2 (T3 diagnostics): 2 profiles the updates of the attack, death and stage change (slows them); a slow one prints its top functions */
+            loading_frame(0.1);
             int rc = eng_battle_start();
+            loading_frame(0.6);
             log_line("battle: start %s in %.2f s, %d missing native(s)", rc == 0 ? "ok" : "FAILED", cfg->now() - bs, eng_missing_count());
             log_gc_mem("after battle start");
             if (rc != 0) { g_quit = 1; break; }
@@ -353,6 +379,8 @@ int menuapp_run(const MenuAppCfg *cfg) {
                 log_tex("after preload", &gp);
                 vm_stats_reset();
             }
+            loading_frame(1.0);
+            curtain_open();             /* opens onto the fight (the battle draws and moves it from here) */
             in_battle = 1;
             log_flush("battle start");
             log_set_buffered(5.0);
@@ -372,6 +400,26 @@ int menuapp_run(const MenuAppCfg *cfg) {
             double fdt = pres_prev - pres_prev2;
             int ran = eng_battle_update(fdt);
             ev_add(&bev, fdt, ran);
+            if (eng_battle_restart_wanted()) {      /* Lex lost: the chapter restarts behind the closed curtain (the owner, 2026-11-20) */
+                double rs = cfg->now();
+                log_line("battle: Lex lost, restarting the chapter");
+                log_flush("restart");
+                gfx_painter_scene(&gp, "restart", TEX_BUDGET);     /* drops every battle texture: a new VM reuses created-image keys */
+                char rerr[400];
+                if (eng_restart(cfg->data, loading_frame, rerr, sizeof rerr) != 0) { log_line("restart FAILED: %s", rerr); g_quit = 1; break; }
+                gfx_painter_scene(&gp, "battle", TEX_BUDGET);
+                eng_set_painter(&gp.base);
+                eng_cursor_overlay = 1;
+                eng_slow_tick_prof = VITA_SLOW_PROF;
+                eng_battle_preload(&gp.base);
+                loading_frame(1.0);
+                curtain_open();
+                log_line("battle: chapter restarted in %.2f s, %d missing native(s)", cfg->now() - rs, eng_missing_count());
+                log_gc_mem("after restart");
+                log_set_buffered(5.0);
+                pres_prev = pres_prev2 = cfg->now();
+                continue;
+            }
             double b = cfg->now();
             double lg_b = log_spent();
             vw_frame(&vw, b - a - (lg_b - lg_a), ran, bframes + 1);
@@ -414,6 +462,8 @@ int menuapp_run(const MenuAppCfg *cfg) {
         gfx_clear(0, 0, 0);
         mm_paint(&m, &gp.base);
         if (g_debug) mm_debug_paint(&m, &gp.base, g_have_touch, g_tx, g_ty);
+        curtain_tick(1.0 / 60);          /* one 60 Hz frame (the menu is vblank-locked) */
+        curtain_draw(&gp.base);
         double b = cfg->now();
         gfx_end_canvas();                                     /* bilinear canvas -> screen, letterboxed */
         gfx_draw_screen(lab, 4, 4);                           /* build ID in the left bar */
@@ -457,6 +507,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
     if (in_battle) log_heap_report("at exit, after a full collection", bframes);
     log_tex("at exit", &gp);
     gfx_painter_free(&gp);
+    curtain_free();
     gfx_texture_destroy(lab);
     gfx_texture_destroy(hint);
     mm_free(&m);

@@ -153,6 +153,35 @@ void canvas_blit_quad(Canvas *c, const Image *img, const GfxQuad *q) {
         if (q->blend != GFX_BLEND_ALPHA) canvas_materialize(c);
         else { CanvasOp *o = rec(c, COP_QUAD); if (o) { o->img = *img; o->q = *q; return; } }
     }
+    if (q->flip) {         /* mirrored source (the curtain): unrotated, sampled at pixel centres like the general path */
+        int mode = q->blend == GFX_BLEND_ADD ? CANVAS_ADDITIVE : CANVAS_NORMAL;
+        int x0 = (int)floorf(q->dx), x1 = (int)ceilf(q->dx + q->dw), y0 = (int)floorf(q->dy), y1 = (int)ceilf(q->dy + q->dh);
+        if (x0 < c->cx0) x0 = c->cx0;
+        if (y0 < c->cy0) y0 = c->cy0;
+        if (x1 > c->cx1) x1 = c->cx1;
+        if (y1 > c->cy1) y1 = c->cy1;
+        const float kx = (float)q->sw / q->dw, ky = (float)q->sh / q->dh;
+        for (int py = y0; py < y1; py++) {
+            float uy = (float)py + 0.5f - q->dy;
+            if (uy < 0 || uy >= q->dh) continue;
+            int iv = (int)(uy * ky); if (iv >= q->sh) iv = q->sh - 1;
+            int v = q->sy + (q->flip & GFX_FLIP_V ? q->sh - 1 - iv : iv);
+            if (v < 0 || v >= img->h) continue;
+            for (int px = x0; px < x1; px++) {
+                float ux = (float)px + 0.5f - q->dx;
+                if (ux < 0 || ux >= q->dw) continue;
+                int iu = (int)(ux * kx); if (iu >= q->sw) iu = q->sw - 1;
+                int u = q->sx + (q->flip & GFX_FLIP_H ? q->sw - 1 - iu : iu);
+                if (u < 0 || u >= img->w) continue;
+                const unsigned char *sp = img->rgba + ((size_t)v * (size_t)img->w + (size_t)u) * 4;
+                unsigned a = q->a == 255 ? sp[3] : sp[3] * q->a / 255;
+                if (!a) continue;
+                unsigned char *d = c->px + ((size_t)py * (size_t)c->w + (size_t)px) * 4;
+                blend(d, sp[0] * q->r / 255, sp[1] * q->g / 255, sp[2] * q->b / 255, a, mode);
+            }
+        }
+        return;
+    }
     float ca = cosf(q->angle), sa = sinf(q->angle);
     float pvx = q->dx + q->cx, pvy = q->dy + q->cy;
     float xs[4] = {q->dx, q->dx + q->dw, q->dx, q->dx + q->dw}, ys[4] = {q->dy, q->dy, q->dy + q->dh, q->dy + q->dh};

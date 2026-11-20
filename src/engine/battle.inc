@@ -875,12 +875,12 @@ static int a_true(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return 
 /* the curtain transition (see a_DoCurtainTransition) and the Board's overlay callbacks (c_AddOverlayCallback) */
 #define OVL_MAX 8
 static char g_ovl[OVL_MAX][64]; static int g_novl;
-static struct { int active, closing; double t; char cb[64]; } g_curtain;
+static char g_curtain_cb[64];      /* DoCurtainTransition's callback, called when the curtain is closed */
 static int g_battle_over;          /* ReturnToChapterSelect was called: the battle screen is gone in the original (the map screen is not built) */
 int eng_battle_start(void) {
     Value args[4], out;
     g_pool_n = 0;                                                         /* the pool lives in this VM's registry */
-    memset(&g_curtain, 0, sizeof g_curtain); g_battle_over = 0; g_novl = 0;
+    g_battle_over = 0; g_novl = 0; g_curtain_cb[0] = 0;
     {   char m[256]; fast_install(L, m, sizeof m); eng_log("%s", m); fast_set_cel_natives(i_GetCelWidth, i_GetCelHeight);
         fast_install_fai(L, m, sizeof m); eng_log("%s", m); }
     vm_slow_native_cb = slow_native; vm_slow_native_s = eng_slow_native_ms / 1000;   /* T3 diagnostics */   /* Particle/AnimationClass:Update in C (src/engine/fastpath.c) */
@@ -1106,53 +1106,40 @@ static void overlays_draw(Value g) {
     for (int i = 0; i < k; i++) { call_named(copy[i], &g, 1); g_gfx[hidden_id(g, "__gfx")].depth = 0; }
 }
 
-/* ---- the curtain transition (T4) ----
- * gCApp:DoCurtainTransition(close, "obj:Method", ms): the C++ App closed a curtain over the screen, called the callback once it was closed (the callback swaps
- * screens: BattleEngine:CurtainCallbackRTCS calls ReturnToChapterSelect), and opened it again on DoCurtainTransition(false, ...). While it runs,
- * DoingCurtainTransition() is true (Board:MouseDrag ignores input then). Stand-in: a fade to black over CURTAIN_S, TODO(verify) the art (CURTAIN_ANIM in
- * cutscenes/ is a candidate) and timing need a reference clip of the original. The third argument (999999 at every call site) is not used. */
-#define CURTAIN_S 0.6
+/* ---- the curtain transition (T4; the curtain itself: curtain.c) ----
+ * gCApp:DoCurtainTransition(close, "obj:Method", ms): the C++ App closed the curtain over the screen, called the callback once it was closed (the callback
+ * swaps screens: BattleEngine:CurtainCallbackRTCS calls ReturnToChapterSelect) and opened it again on DoCurtainTransition(false, ...). While it moves or stays
+ * closed, DoingCurtainTransition() is true (Board:MouseDrag ignores input then). The third argument (999999 at every call site) is not used. */
 static int a_DoCurtainTransition(VM *Lx, Value *a, int n) {   /* (self, close, callback, ms) */
     (void)Lx;
     int close = n > 1 && a[1].t != T_NIL && !(a[1].t == T_BOOL && !a[1].v.b);
     const char *cb = str_arg(a, n, 2);
-    g_curtain.active = 1; g_curtain.closing = close; g_curtain.t = 0;
-    snprintf(g_curtain.cb, sizeof g_curtain.cb, "%s", cb ? cb : "");
-    eng_log("curtain: %s%s%s (stand-in fade, %.1f s)", close ? "closing" : "opening", g_curtain.cb[0] ? ", then " : "", g_curtain.cb, CURTAIN_S);
+    if (!close && g_battle_over) { eng_log("curtain: stays closed (the battle is over: %s)", g_battle_over == 1 ? "the chapter restarts" : "the next screen is not built"); return 0; }
+    snprintf(g_curtain_cb, sizeof g_curtain_cb, "%s", close && cb ? cb : "");
+    if (close) curtain_close(); else curtain_open();
+    eng_log("curtain: %s%s%s", close ? "closing" : "opening", g_curtain_cb[0] ? ", then " : "", g_curtain_cb);
     return 0;
 }
-static int a_DoingCurtainTransition(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(g_curtain.active)); }
-/* gCApp:ReturnToChapterSelect(lexWon, ...): the map screen (C++ in the original) is not built. The battle stops behind the closed curtain; what to show
- * instead is the owner's decision (NEEDS_HUMAN.md, T4). */
+static int a_DoingCurtainTransition(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(curtain_state() != CURTAIN_OPEN)); }
+/* gCApp:ReturnToChapterSelect(lexWon, ...): the map screen (C++ in the original) is not built. A loss restarts the chapter behind the closed curtain (the
+ * owner, 2026-11-20: the host sees eng_battle_restart_wanted, restarts the engine and opens the curtain on the chapter's first enemy). A win (the
+ * chapter's last enemy) stops the battle with a placeholder line until the next screen exists. */
 static int a_ReturnToChapterSelect(VM *Lx, Value *a, int n) {
     (void)Lx;
     int won = n > 1 && a[1].t != T_NIL && !(a[1].t == T_BOOL && !a[1].v.b);
     g_battle_over = won ? 2 : 1;
-    eng_log("battle over: ReturnToChapterSelect(%s): the chapter select screen is not built, the battle stops here (behind the closed curtain)", won ? "Lex won" : "Lex lost");
+    eng_log("battle over: ReturnToChapterSelect(%s): %s", won ? "Lex won" : "Lex lost", won ? "the next screen is not built, the battle stops here" : "the chapter restarts behind the curtain");
     return 0;
 }
-static void curtain_tick(double dt) {
-    if (!g_curtain.active) return;
-    if (g_curtain.t < 1) g_curtain.t += dt / CURTAIN_S;
-    if (g_curtain.t < 1) return;
-    g_curtain.t = 1;
-    if (!g_curtain.closing) { g_curtain.active = 0; return; }
-    if (g_curtain.cb[0]) {        /* "obj:Method" or "obj.Function" on a global */
-        char obj[64]; snprintf(obj, sizeof obj, "%s", g_curtain.cb);
-        g_curtain.cb[0] = 0;      /* once; the callback may start the opening */
-        g_curtain.active = 0;     /* closed: a DoCurtainTransition(false) in the callback opens it, otherwise it stays closed (curtain_closed) */
-        g_curtain.closing = 1; g_curtain.t = 1;
+static void battle_curtain_tick(double dt) {
+    curtain_tick(dt);
+    if (curtain_state() == CURTAIN_CLOSED && g_curtain_cb[0]) {     /* "obj:Method" or "obj.Function" on a global, once */
+        char obj[64]; snprintf(obj, sizeof obj, "%s", g_curtain_cb);
+        g_curtain_cb[0] = 0;
         call_named(obj, NULL, 0);
-        if (!g_curtain.active) g_curtain.closing = 2;     /* stays closed */
     }
 }
-/* the screen's darkness from the curtain, 0..255 */
-static int curtain_alpha(void) {
-    if (g_curtain.closing == 2 && !g_curtain.active) return 255;
-    if (!g_curtain.active) return 0;
-    double t = g_curtain.t > 1 ? 1 : g_curtain.t;
-    return (int)(255 * (g_curtain.closing ? t : 1 - t) + 0.5);
-}
+int eng_battle_restart_wanted(void) { return g_battle_over == 1 && curtain_state() == CURTAIN_CLOSED; }
 int eng_battle_over(void) { return g_battle_over; }
 
 /* add methods to an existing class (called at the end of register_all) */
@@ -1230,7 +1217,7 @@ void eng_battle_reset_clock(void) { ticksched_reset(&g_ts); }
 EngBattleStats eng_battle_stats(int reset) { EngBattleStats s = g_bst; if (reset) memset(&g_bst, 0, sizeof g_bst); return s; }
 int eng_battle_update(double dt) {
     if (global_v("gBattleEngine").t != T_TABLE) return 0;
-    curtain_tick(dt);
+    battle_curtain_tick(dt);
     if (g_battle_over) return 0;             /* the original left the battle screen here (ReturnToChapterSelect) */
     double t0 = vm_gc_clock ? vm_gc_clock() : 0;
     unsigned long dropped0 = g_ts.dropped, snapped0 = g_ts.snapped;
@@ -1325,14 +1312,12 @@ void eng_battle_draw(Painter *pt) {
     cursor_draw(pt); PH();
     call_global_m("gBattleEngine", "DrawTopmostLayer", &g, 1, NULL); PH();
     overlays_draw(g); PH();       /* gBoard's overlay callbacks (gBattleEngine:DrawOverlay while registered) */
-    {   int ca = g_battle_over && !(g_curtain.active && g_curtain.closing) ? 255 : curtain_alpha();     /* the curtain transition's stand-in fade, over everything */
-        if (ca > 0) pt->fill(pt, 0, 0, 800, 600, (Rgba){0, 0, 0, (unsigned char)ca});
-        if (g_battle_over && ca == 255) {     /* our own placeholder line (not game text): the battle has ended and the next screen is not built */
-            Value fv = global_v("FONT_MEDIUM"); EFont *f = fv.t == T_TABLE ? font_get(hidden_id(fv, "__font")) : NULL;
-            const char *msg = g_battle_over == 2 ? "Battle won. The next screen is not built yet." : "Lex was defeated. The next screen is not built yet.";
-            if (f) { PTextCtx t = {pt, (Rgba){255, 255, 255, 255}, g_man.res[f->res].id, &f->font};
-                     font_draw(&f->font, msg, 400 - font_string_width(&f->font, msg) / 2, 300, ptext_blit, &t); }
-        }
+    curtain_draw(pt);             /* the curtain transition, over everything */
+    if (g_battle_over == 2 && curtain_state() == CURTAIN_CLOSED) {     /* our own placeholder line (not game text): the chapter is won, the next screen is not built */
+        Value fv = global_v("FONT_MEDIUM"); EFont *f = fv.t == T_TABLE ? font_get(hidden_id(fv, "__font")) : NULL;
+        const char *msg = "Chapter won. The next screen is not built yet.";
+        if (f) { PTextCtx t = {pt, (Rgba){255, 255, 255, 255}, g_man.res[f->res].id, &f->font};
+                 font_draw(&f->font, msg, 400 - font_string_width(&f->font, msg) / 2, 260, ptext_blit, &t); }
     }
     if (np > 1 && ph[np - 1] - ph[0] > 0.040) {
         static const char *const nm[] = {"DrawBottomLayer", "DrawCreatures", "hearts, bottom panel, Draw", "buttons", "tiles", "cursor", "DrawTopmostLayer", "DrawOverlay"};
@@ -1691,4 +1676,25 @@ int eng_attack_fx_state(int *frame, int *stopped, int *nframes) {
     if (!g_attack_fx) return 0;
     *frame = g_attack_fx->frame; *stopped = g_attack_fx->stopped; *nframes = g_attack_fx->pam->main.nframes;
     return 1;
+}
+
+/* every battle global that refers to the VM or to the battle in progress, back to its start value: eng_shutdown calls it so a new VM (eng_restart, a
+ * chapter restart after a defeat) starts clean. Kept: the dictionary (no VM objects), the fixed test board, the curtain (it stays closed across the restart). */
+static void battle_reset(void) {
+    g_cobj_n = 0;
+    g_bm_c = g_board_c = g_te_c = g_be_c = NILV;
+    g_screen_g = NILV;
+    ticksched_reset(&g_ts);
+    g_nhint = 0;
+    for (int i = 0; i < GRID_N * GRID_N; i++) g_grid[i] = NILV;
+    g_attack_disabled = 0; g_scramble_visible = 1; g_scramble_disabled = 0;
+    memset(g_tm, 0, sizeof g_tm);
+    g_nword = 0; g_valid = 0; g_hover = -1; g_cursor = -1; g_mx = g_my = -1; g_attack_down = 0;
+    if (g_attack_fx) { pam_anim_free(g_attack_fx); g_attack_fx = NULL; }
+    g_attack_fired = 0; g_submitted = 0; g_atk_hp0 = 0; g_atk_word[0] = 0;
+    g_cur_dir = g_cur_hidden = g_cur_last = g_cur_pad = 0; g_focus = g_focus_col = 0;
+    g_pool_n = 0; g_word_drawn = g_word_behind = 0; g_cur_ticks = 0;
+    g_battle_over = 0; g_curtain_cb[0] = 0; g_novl = 0;
+    memset(&g_bst, 0, sizeof g_bst); g_be_state = -1;
+    g_img_log_lazy = 0;
 }

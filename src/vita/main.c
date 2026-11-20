@@ -204,7 +204,7 @@ static void poll_input(void) {
     if (fire & PADREP_DOWN) gfx_post_key(GFX_KEY_DOWN);
     if (pressed & SCE_CTRL_CROSS) gfx_post_key(GFX_KEY_CROSS);       /* menu: activate; battle: add the tile under the cursor */
     if (pressed & SCE_CTRL_CIRCLE) gfx_post_key(GFX_KEY_CIRCLE);
-    if (pressed & SCE_CTRL_TRIANGLE) gfx_post_key(GFX_KEY_TRIANGLE);
+    if (pressed & SCE_CTRL_TRIANGLE) { if (menuapp_debug_on()) menuapp_debug_low_health(); else gfx_post_key(GFX_KEY_TRIANGLE); }   /* debug mode (Select): Lex to a quarter heart (testing a defeat) */
     if (pressed & SCE_CTRL_SQUARE) gfx_post_key(GFX_KEY_SQUARE);
     if (pressed & SCE_CTRL_LTRIGGER) gfx_post_key(GFX_KEY_L);
 }
