@@ -1,13 +1,19 @@
-# Needs the owner (2026-11-19, overnight)
+# Needs the owner (updated 2026-11-20 morning)
 
-## The Vita dropped off the network
-During a diagnostic device run the Vita stopped answering: no ping reply at its address, every vita-agent command times out. It is either
-asleep (Wi-Fi off) or the app/console hung. Nothing was pressed or rebooted. Please wake it (or check the screen for an error/crash dialog
-and tell me what it says), make sure the agent plugin is back, and I will rerun the device loop.
+## 1. The Vita is still off the network
+No ping reply, every vita-agent command times out. Nothing was pressed or rebooted. Please wake it (or tell me what the screen shows) and make sure the
+agent plugin is back. Work continued on PC meanwhile.
 
-## T3 status
-Ran on the Vita (driven by the agent), last good run: the kill has no slow frame; the arena cache redraw no longer makes a slow frame;
-the stage change frame was 60 ms (EndBattle update 47.7 ms + a second update + the draw).
-Committed after that, verified on PC and in the test suites only (c4c00f5): engine method calls without a C lookup, cached hidden-field keys
-(PC: object creation ~25% faster), and a frame stops after an update over 25 ms (the rest of its updates run in the next frames).
-Expected on the Vita: the stage change frame around 50 ms or just under. Not measured yet.
+**Device checks owed once it is back** (all built and tested on PC only):
+- T3: the stage change frame after the kill (target: no frame over 50 ms). Last measured on the Vita: 60 ms, before commit c4c00f5.
+- T4: screenshots of the Spearman hitting Lex (hearts 3 -> 2.75) and of Lex's death (fade to black and the placeholder line).
+
+## 2. A decision: what happens when Lex is defeated
+The original closes a curtain and goes back to the chapter map (C++ in the exe, not built). For now the battle stops and the screen shows
+"Lex was defeated. The next screen is not built yet." Options:
+- (a) restart the same battle (stage) with full hearts,
+- (b) restart the chapter from its first enemy (closest to the original, where you pick the chapter again on the map),
+- (c) keep the placeholder until the map screen exists.
+
+## 3. A reference clip, when convenient
+The curtain transition between screens (after a defeat, or after a chapter's last enemy): it is a plain fade to black for now.

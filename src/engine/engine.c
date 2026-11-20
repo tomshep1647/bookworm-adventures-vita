@@ -542,11 +542,69 @@ static int g_DrawString(VM *Lx, Value *a, int n) {
 /* GetImage(name [, "sepia"|"grayscale"]): "!__NAME" is a named scratch image (Create/GetGraphics); anything else is
  * an image path. Returns the image object. TODO(verify): a second result exists at one call site (R10, R11 =);
  * the sepia/grayscale variants are not applied yet (logged). */
+/* gCApp:MakeGrayscale(img): the image's pixels to gray in place (luma 0.299/0.587/0.114, alpha kept). TODO(verify) the original's weights. */
+static int a_MakeGrayscale(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    EImg *e = n > 1 ? img_get(hidden_id(a[1], "__img")) : NULL;
+    if (!e || e->state != 1 || e->is_canvas) return 0;
+    unsigned char *p = e->img.rgba;
+    for (long i = 0, np = (long)e->img.w * e->img.h; i < np; i++, p += 4) {
+        unsigned y = (299u * p[0] + 587u * p[1] + 114u * p[2] + 500u) / 1000u;
+        p[0] = p[1] = p[2] = (unsigned char)y;
+    }
+    e->version++;
+    return 0;
+}
+/* gCApp:MakeSepia(img): the image's pixels to sepia in place (Book:LoadChapterSelScreenResources, the chapters' mini-maps on the map screen). The common
+ * sepia matrix (0.393 0.769 0.189 / 0.349 0.686 0.168 / 0.272 0.534 0.131), alpha kept. TODO(verify) the original's tone. */
+static int a_MakeSepia(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    EImg *e = n > 1 ? img_get(hidden_id(a[1], "__img")) : NULL;
+    if (!e || e->state != 1 || e->is_canvas) return 0;
+    unsigned char *p = e->img.rgba;
+    for (long i = 0, np = (long)e->img.w * e->img.h; i < np; i++, p += 4) {
+        unsigned r = p[0], g = p[1], b = p[2];
+        unsigned nr = (393u * r + 769u * g + 189u * b) / 1000u, ng = (349u * r + 686u * g + 168u * b) / 1000u, nb = (272u * r + 534u * g + 131u * b) / 1000u;
+        p[0] = (unsigned char)(nr > 255 ? 255 : nr); p[1] = (unsigned char)(ng > 255 ? 255 : ng); p[2] = (unsigned char)(nb > 255 ? 255 : nb);
+    }
+    e->version++;
+    return 0;
+}
+/* img:SetNumCols(n): the image's cel grid (GetCelWidth = width / n) */
+static int i_SetNumCols(VM *Lx, Value *a, int n) {
+    (void)Lx; EImg *e = self_img(a, n);
+    int c = (int)num_arg(a, n, 1, 1);
+    if (e && c > 0) e->cols = c;
+    return 0;
+}
 static int a_GetImage(VM *Lx, Value *a, int n) {
     (void)Lx;
     const char *name = str_arg(a, n, 1);
     if (!name) return 0;
-    if (str_arg(a, n, 2)) note_missing("App", "GetImage variant (sepia/grayscale)", "MISSING");
+    const char *tag = str_arg(a, n, 2);
+    if (tag) {   /* GetImage(path, tag) -> img, is_new: a separate copy of the image kept under that tag. BattleEngine (its only caller, tag "grayscale") calls
+                  * gCApp:MakeGrayscale(img) and img:SetNumCols(21) when is_new, so the tag names the copy and the script converts it itself (BattleEngine.lua, the status icons) */
+        char key[128]; snprintf(key, sizeof key, "%s#%s", name, tag);
+        Table *cache = reg("eng_getimage");
+        Value v = table_gets(cache, key);
+        if (v.t == T_TABLE) { L->rbuf[0] = v; L->rbuf[1] = vbool(0); return 2; }
+        int bid = img_slot(name, -1);
+        EImg *b = bid >= 0 ? img_get(bid) : NULL;
+        if (!b || b->state != 1) return 0;
+        int id = img_slot(key, -1);
+        if (id < 0) return 0;
+        b = &g_img[bid];                           /* img_slot may have moved the array */
+        EImg *e = &g_img[id];
+        size_t sz = (size_t)b->img.w * (size_t)b->img.h * 4;
+        e->img.w = b->img.w; e->img.h = b->img.h; e->img.rgba = (unsigned char *)malloc(sz);
+        if (!e->img.rgba) return 0;
+        memcpy(e->img.rgba, b->img.rgba, sz);
+        e->state = 1; e->cols = b->cols; e->rows = b->rows;
+        v = new_object(reg("Image"), "__img", id);
+        table_sets(L, cache, key, v);
+        L->rbuf[0] = v; L->rbuf[1] = vbool(1);
+        return 2;
+    }
     Table *cache = reg("eng_getimage");
     Value v = table_gets(cache, name);
     if (v.t == T_TABLE) return vm_ret(L, v);
@@ -831,7 +889,7 @@ static int a_StartLoadChapterResources(VM *Lx, Value *a, int n);
 static void register_all(void) {
     pam_set_log(pa_log);
     static const Reg image_m[] = {
-        {"GetWidth", i_GetWidth}, {"GetHeight", i_GetHeight}, {"GetCelWidth", i_GetCelWidth},
+        {"GetWidth", i_GetWidth}, {"GetHeight", i_GetHeight}, {"GetCelWidth", i_GetCelWidth}, {"SetNumCols", i_SetNumCols},
         {"GetCelHeight", i_GetCelHeight}, {"GetNumCels", i_GetNumCels}, {"GetNumCols", i_GetNumCols},
         {"GetNumRows", i_GetNumRows}, {"Create", i_Create}, {"Clear", i_Clear}, {"Palletize", i_Palletize},
         {"GetGraphics", i_GetGraphics}, {"GetCelRect", i_GetCelRect}, {NULL, NULL}};
@@ -846,7 +904,7 @@ static void register_all(void) {
         {"DrawString", g_DrawString}, {"SetScale", g_SetScale}, {"DrawImageTiled", g_DrawImageTiled}, {"DrawImageBox", g_DrawImageBox},
         {"WriteWordWrapped", g_WriteWordWrapped}, {NULL, NULL}};
     static const Reg cobj_m[] = {{"SetState", c_SetState}, {"GetState", c_GetState}, {"GetWidget", c_GetWidget}, {"RegisterObject", c_noop}, {NULL, NULL}};
-    static const Reg app_m[] = {{"GetImage", a_GetImage}, {"StartLoadChapterResources", a_StartLoadChapterResources}, {NULL, NULL}};
+    static const Reg app_m[] = {{"GetImage", a_GetImage}, {"MakeGrayscale", a_MakeGrayscale}, {"MakeSepia", a_MakeSepia}, {"StartLoadChapterResources", a_StartLoadChapterResources}, {NULL, NULL}};
     /* audio: silent until there is a sound layer (logged once each) */
     static const char *const app_stubs[] = {"PlaySample", "PlaySong", "PlayPitchShiftedSample", "PlayDelayedSample",
         "PlaySampleMinTime", "StopSample", "FadeOutSample", "LoopSample", "SetSampleVolume", "PlaySongWhenDone",

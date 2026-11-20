@@ -107,6 +107,26 @@ check([f for f, _ in fo] == ["attack", "grid"] and re.search(r"^word: tiles=2 te
 out = focus_run("BUD", ["key down", "focus", "key square", "wait 6"])
 check(re.search(r"^focus: grid", out, re.M) is not None and re.search(r"^attack over: BUD ", out, re.M) is not None, "T2: Square submits with the focus on the grid")
 
+# 2e. (T4) the enemy's turn: BUD (0.5) leaves the 1-heart Spearman alive; it attacks back with its one attack, DamageEffect(0.25) (TrojanSpearman.lua),
+#     Lex's hearts are shown (AllowHealthBar, set when the tutorial ends) and drop by a quarter heart; the player's turn returns
+H = "eval return gBattleEngine.mPlayerPtr.mHealth"
+cl, _ = clicks("DSBTUBRRAOJUUTIA", "BUD")
+out = run("DSBTUBRRAOJUUTIA", "wait 0.3;" + cl + ";wait 0.5;" + H + ";eval return gBattleEngine.mPlayerPtr.mDisplayHealthBar;key enter;wait 8;" + H)
+ev = re.findall(r"^eval: .* => (.*)$", out, re.M)
+check(len(ev) == 3 and ev[0] == "3" and ev[1] == "true", "T4: Lex starts with 3 hearts and his health bar is displayed (%s)" % ev[:2])
+check(len(ev) == 3 and ev[2] == "2.75", "T4: the Spearman's attack takes a quarter heart: Lex 3 -> %s" % (ev[2] if len(ev) > 2 else "?"))
+st = re.findall(r"^battle state: (\w+ -> \w+)", out, re.M)
+check(st == ["IDLE -> PRE_ATTACK", "PRE_ATTACK -> ATTACK", "ATTACK -> SWAP", "SWAP -> IDLE"] * 2, "T4: Lex's turn, then the enemy's (PRE_ATTACK, ATTACK, SWAP), then the player's turn returns (IDLE): %s" % st)
+check(re.search(r"MISSING native", out) is None, "T4: no MISSING native reached in a full turn (attack and the enemy's reply)")
+
+# 2f. (T4) Lex dies: at a quarter heart the Spearman's reply kills him: the death sequence (DYING), EndBattle's curtain closes and its callback runs
+#     ReturnToChapterSelect (the map screen is not built: the battle stops behind the curtain, docs/battle_plan.md)
+out = run("DSBTUBRRAOJUUTIA", "eval gBattleEngine.mPlayerPtr:SetHealth(0.25, 3);wait 0.3;" + cl + ";wait 0.5;key enter;wait 10;" + H)
+check(re.search(r"^battle state: ATTACK -> DYING", out, re.M) is not None, "T4: Lex at 0.25 hit for 0.25: the battle goes to DYING")
+check(re.search(r"^curtain: closing, then gBattleEngine:CurtainCallbackRTCS", out, re.M) is not None, "T4: EndBattle closes the curtain with CurtainCallbackRTCS")
+check(re.search(r"^battle over: ReturnToChapterSelect\(Lex lost\)", out, re.M) is not None, "T4: the callback runs ReturnToChapterSelect for a loss and the battle stops")
+check(re.search(r"MISSING native", out) is None, "T4: no MISSING native reached through Lex's death")
+
 # 3. (M6) the used cells are refilled: the board line printed after the attack has 16 letters and no gap
 m = re.search(r"^board: ([A-Z.]{16})$", out11, re.M)
 if "--no-refill" not in sys.argv:

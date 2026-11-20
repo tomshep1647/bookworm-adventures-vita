@@ -169,7 +169,7 @@ Commit 5eab2c2, VPK `bookworm-m2.vpk`. Adventure on the main menu starts the fir
   - `DrawImage` takes `Rect` tables (`Rect()` in Common.lua), plus `DrawImageTiled/Box`, `SetScale`, `WriteWordWrapped`, `GetWordWrappedHeight`, created images drawn on the screen;
   - `convpanel.*` (the dialog panel, C++ in the original) is a table of no-ops: **intro dialogs never show and their callbacks never fire**.
 - **Still stubbed, logged:** `CObj:SetScrambleVisible/Disabled` and `SetAttackDisabled` are kept as button state; 3 `Tooltip` methods; audio (silent); everything else on the Board (`gBoard:*`)
-  logs `MISSING native` once when reached. At this point 2 missing natives are reached in 3 s of play (`App:BreakupString`, `App:GetImage variant (sepia/grayscale)`).
+  logs `MISSING native` once when reached. At this point 2 missing natives are reached in 3 s of play (`App:BreakupString`, `App:GetImage variant (sepia/grayscale)`; the second is built since T4, section 12).
 - **Differences from the reference frames:** the lore panel and the empty treasure slots show (the original hides them in chapter 1 stage 1 through the tutorial flags, which we do not run);
   frame 04 also has the tutorial's Hint box. The bottom panel y positions are measured (60-70% of pixels within 12 levels; the rest is covered by UI).
 
@@ -264,3 +264,18 @@ unlinked) and the board refills (`refill` in battle.inc; no script does this, it
 3. **An arrow hint** (the pointing bubble Lex shows, e.g. after the first exchange or on low health): we create them but draw nothing.
 4. **The enemy's death and the walk to stage 2**, to compare with what the scripts now do on their own.
 5. **A few fresh boards after attacks** (just the grid), for the letter draw (question 9).
+
+## 12. Results: T4, the enemy's turn (PC tests green; **not yet run on the Vita**: it was off the network, 2026-11-20)
+- **The enemy's attack already ran end to end** (state machine `IDLE -> PRE_ATTACK -> ATTACK -> SWAP -> IDLE`, the Spearman's `attack1` PAM, its one attack
+  `DamageEffect(0.25)` from TrojanSpearman.lua). attack_test: Lex 3 -> 2.75 hearts after BUD, then the player's turn returns.
+- **Lex's hearts were not drawn:** Lex.lua:168 copies `profile.Get("AllowHealthBar")` into `mDisplayHealthBar`, and the key is only set by
+  `Tutorial.SaveFirstProfile` (Tutorial.lua:953) when the first tutorial ends. Our profile skips the tutorial, so it now also sets `AllowHealthBar = true`.
+  `AllowXPBar` stays unset (a later tutorial step, `Tutorial.XPConvPanelDone`).
+- **Lex's death:** `DYING` plays the death sequence, then `EndBattle` calls `gCApp:DoCurtainTransition(true, "gBattleEngine:CurtainCallbackRTCS", 999999)`, and
+  the callback calls `gCApp:ReturnToChapterSelect(...)` then reopens the curtain. Built: the curtain as a stand-in fade to black (0.6 s, TODO(verify) art
+  and timing; `CURTAIN_ANIM` under cutscenes/ is a candidate), `DoingCurtainTransition()` true while it runs, the callback string called when closed.
+  The map screen is not built, so `ReturnToChapterSelect` stops the battle and the screen stays black with one placeholder line of our own text. What a
+  defeat should lead to on the Vita is the owner's call (NEEDS_HUMAN.md).
+- **Missing natives:** none reached in a turn or through Lex's death. `GetImage(path, tag)` returns a separate copy under the tag plus `is_new`; the
+  scripts convert it themselves with the new `gCApp:MakeSepia` (Book.lua, the chapters' mini-maps) and `gCApp:MakeGrayscale` + `img:SetNumCols`
+  (BattleEngine, the status icons, timed mode only). Colour weights TODO(verify).
