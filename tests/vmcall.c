@@ -223,6 +223,9 @@ int main(int argc, char **argv) {
     expect_src(L, "return gObj.Get(gObj, 'x')", "true,\"x\"");
     expect_src(L, "gObj:Get(1)", "");
     expect_src(L, "if x then end", "ERROR [string]:1: unsupported construct for this loadstring subset");
+    expect_src(L, "gLsTmp = 5 return gLsTmp", "5");                 /* Book:EndChapter: "NAME = nil" */
+    expect_src(L, "gLsTmp = nil return rawget(_G, 'gLsTmp')", "nil");     /* rawget: vmcall's stub globals answer a missing name */
+    expect_src(L, "return gLsTmp == nil", "ERROR [string]:1: `<eof>' expected");
 
     puts("-- require / getclass / debug.getinfo / io");
     {   Value a = vstr(vm_cstr("QRand.lua")); Buf o = {0}; put(&o, "");

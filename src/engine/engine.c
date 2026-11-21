@@ -541,6 +541,58 @@ static int g_DrawImage_(VM *Lx, Value *a, int n) {
     draw_img(gx, e, 0, 0, img_w(e), img_h(e), dx, dy);
     return 0;
 }
+/* one image part as a quad (rotated or mirrored), into the screen or a created image */
+static void draw_img_quad(EGfx *gx, EImg *e, GfxQuad *q) {
+    GState *s = &gx->st[gx->depth];
+    q->dx += (float)s->tx; q->dy += (float)s->ty;
+    q->r = s->colorize ? s->color.r : 255; q->g = s->colorize ? s->color.g : 255; q->b = s->colorize ? s->color.b : 255; q->a = s->colorize ? s->color.a : 255;
+    q->blend = s->mode == CANVAS_ADDITIVE ? GFX_BLEND_ADD : GFX_BLEND_ALPHA;
+    if (e->is_canvas) canvas_materialize(&e->cv);
+    if (gx_screen(gx)) {
+        if (!g_pt) return;
+        char ckey[160]; const char *key = e->key;
+        if (e->is_canvas) { snprintf(ckey, sizeof ckey, "%s#%u", e->key, e->version); key = ckey; }
+        g_pt->draw_quad(g_pt, key, &e->img, q);
+        return;
+    }
+    Canvas *c = gfx_canvas(gx);
+    if (!c) return;
+    canvas_materialize(c);
+    canvas_blit_quad(c, &e->img, q);
+}
+/* DrawImageRotated(img, x, y, angle [, hasCenter, cx, cy [, cel]]) and DrawImageRotatedF (the same with float positions). Call sites: Book:Draw (the map's
+ * chapter highlight: img, x, y, angle, true), AnimationClass:Draw (img, x, y, angle, true, rx, ry, cel), MiniGame (..., cx, cy, 0). The centre is relative to
+ * the image's top-left; without one (or nil) it is the image's (cel's) middle. TODO(verify): radians and the direction (taken as our quads': clockwise),
+ * and that the last argument is a cel. */
+static int g_DrawImageRotated(VM *Lx, Value *a, int n) {
+    (void)Lx; EGfx *gx = self_gfx(a, n);
+    EImg *e = n > 1 ? img_get(hidden_id(a[1], "__img")) : NULL;
+    if (!gx || !e || e->state != 1) return 0;
+    int cols = e->cols ? e->cols : 1, rows = e->rows ? e->rows : 1, cw = img_w(e) / cols, ch = img_h(e) / rows;
+    int cel = n > 8 && a[8].t == T_NUM ? (int)a[8].v.n : 0;
+    GfxQuad q; memset(&q, 0, sizeof q);
+    q.sx = (cel % cols) * cw; q.sy = (cel / cols % rows) * ch; q.sw = cw; q.sh = ch;
+    q.dx = (float)num_arg(a, n, 2, 0); q.dy = (float)num_arg(a, n, 3, 0); q.dw = (float)cw; q.dh = (float)ch;
+    q.angle = (float)num_arg(a, n, 4, 0);
+    int has_c = n > 7 && a[5].t == T_BOOL && a[5].v.b && a[6].t == T_NUM && a[7].t == T_NUM;
+    q.cx = has_c ? (float)a[6].v.n : cw / 2.0f; q.cy = has_c ? (float)a[7].v.n : ch / 2.0f;
+    draw_img_quad(gx, e, &q);
+    return 0;
+}
+/* DrawImageMirror(img, x, y [, srcRect]): the image (or the part) flipped left to right. Call site: AnimationClass:DrawMirrored (one cel as a Rect). */
+static int g_DrawImageMirror(VM *Lx, Value *a, int n) {
+    (void)Lx; EGfx *gx = self_gfx(a, n);
+    EImg *e = n > 1 ? img_get(hidden_id(a[1], "__img")) : NULL;
+    if (!gx || !e || e->state != 1) return 0;
+    int sx = 0, sy = 0, sw = img_w(e), sh = img_h(e);
+    if (n > 4) rect_of(a[4], &sx, &sy, &sw, &sh);
+    GfxQuad q; memset(&q, 0, sizeof q);
+    q.sx = sx; q.sy = sy; q.sw = sw; q.sh = sh;
+    q.dx = (float)num_arg(a, n, 2, 0); q.dy = (float)num_arg(a, n, 3, 0); q.dw = (float)sw; q.dh = (float)sh;
+    q.flip = GFX_FLIP_H;
+    draw_img_quad(gx, e, &q);
+    return 0;
+}
 /* DrawImageCel(img, x, y, cel) - TODO(verify): cel numbering row-major over cols x rows (SexyApp) */
 static int g_DrawImageCel(VM *Lx, Value *a, int n) {
     (void)Lx; EGfx *gx = self_gfx(a, n);
@@ -950,7 +1002,8 @@ static void register_all(void) {
         {"Translate", g_Translate}, {"SetClipRect", g_SetClipRect}, {"ClearClipRect", g_ClearClipRect},
         {"SetFont", g_SetFont}, {"DrawImage", g_DrawImage}, {"DrawImageCel", g_DrawImageCel},
         {"DrawString", g_DrawString}, {"SetScale", g_SetScale}, {"DrawImageTiled", g_DrawImageTiled}, {"DrawImageBox", g_DrawImageBox},
-        {"WriteWordWrapped", g_WriteWordWrapped}, {NULL, NULL}};
+        {"WriteWordWrapped", g_WriteWordWrapped}, {"DrawImageRotated", g_DrawImageRotated}, {"DrawImageRotatedF", g_DrawImageRotated},
+        {"DrawImageMirror", g_DrawImageMirror}, {NULL, NULL}};
     static const Reg cobj_m[] = {{"SetState", c_SetState}, {"GetState", c_GetState}, {"GetWidget", c_GetWidget}, {"RegisterObject", c_noop}, {NULL, NULL}};
     static const Reg app_m[] = {{"GetImage", a_GetImage}, {"MakeGrayscale", a_MakeGrayscale}, {"MakeSepia", a_MakeSepia}, {"StartLoadChapterResources", a_StartLoadChapterResources}, {NULL, NULL}};
     /* audio: silent until there is a sound layer (logged once each) */
@@ -1206,41 +1259,108 @@ void eng_shutdown(void) {
  * kept, the chapter's progress is not (CurrentStage, InGame, GridState, PreHPHealth), and Lex starts with full hearts (Health = MaxHealth). Tables in the
  * profile are dropped (the battle's defaults recreate SeenStageDialog; Treasures and Items are empty in this build). TODO: the real profile file.
  * Then eng_init + eng_boot + eng_battle_start; the caller preloads (it owns the painter). progress(0..1) is called between the steps (the loading bar). */
-typedef struct { char key[48]; Value v; char str[128]; } ProfKeep;
-int eng_restart(const char *data, void (*progress)(double), char *err, int errsz) {
-    static ProfKeep keep[160]; int nk = 0;
-    char ovl[512] = ""; if (fs_overlay_path()) snprintf(ovl, sizeof ovl, "%s", fs_overlay_path());
-    {   Value k = NILV, ok, ov;
-        Table *st = store();
-        while (table_next(st, k, &ok, &ov) && nk < (int)(sizeof keep / sizeof keep[0])) {
-            k = ok;
-            if (ok.t != T_STR || ok.v.s->len >= (int)sizeof keep[0].key) continue;
-            static const char *const drop[] = {"CurrentStage", "InGame", "GridState", "PreHPHealth", NULL};
-            int skip = 0; for (int i = 0; drop[i]; i++) if (!strcmp(ok.v.s->s, drop[i])) skip = 1;
-            if (skip || !(ov.t == T_NUM || ov.t == T_BOOL || (ov.t == T_STR && ov.v.s->len < (int)sizeof keep[0].str))) continue;
-            snprintf(keep[nk].key, sizeof keep[nk].key, "%s", ok.v.s->s);
-            keep[nk].v = ov;
-            if (ov.t == T_STR) snprintf(keep[nk].str, sizeof keep[nk].str, "%s", ov.v.s->s);
-            nk++;
-        }
+/* ---- the profile as bytes (T10: carried across eng_restart; T8: the save file). Our own format, not the original's users/data files:
+ *   value = 'n' | 'T' | 'F' | 'd' <%.17g> ';' | 's' <len> ':' <bytes> | 't' (value value)* 'e'      (a table: key/value pairs, then 'e')
+ * Functions and other objects are skipped (the profile holds plain data; a table seen twice is written again, cycles stop at depth 32). */
+typedef struct { char *b; size_t n, cap; int bad; } PBuf;
+static void pb_put(PBuf *p, const void *d, size_t n) {
+    if (p->bad) return;
+    if (p->n + n > p->cap) {
+        size_t c = p->cap ? p->cap * 2 : 4096; while (c < p->n + n) c *= 2;
+        char *nb = (char *)realloc(p->b, c); if (!nb) { p->bad = 1; return; }
+        p->b = nb; p->cap = c;
     }
-    eng_log("restart: %d profile values kept; engine shut down and started again", nk);
+    memcpy(p->b + p->n, d, n); p->n += n;
+}
+static int pv_plain(Value v) { return v.t == T_NIL || v.t == T_BOOL || v.t == T_NUM || v.t == T_STR || v.t == T_TABLE; }
+static void pv_dump(PBuf *p, Value v, int depth) {
+    char t[40];
+    switch (v.t) {
+    case T_BOOL: pb_put(p, v.v.b ? "T" : "F", 1); break;
+    case T_NUM: { int k = snprintf(t, sizeof t, "d%.17g;", v.v.n); pb_put(p, t, (size_t)k); break; }
+    case T_STR: { int k = snprintf(t, sizeof t, "s%lu:", (unsigned long)v.v.s->len); pb_put(p, t, (size_t)k); pb_put(p, v.v.s->s, (size_t)v.v.s->len); break; }
+    case T_TABLE: {
+        pb_put(p, "t", 1);
+        if (depth < 32) {
+            Value k = NILV, ok, ov;
+            while (table_next(v.v.h, k, &ok, &ov)) {
+                k = ok;
+                if (ok.t == T_TABLE || !pv_plain(ok) || !pv_plain(ov)) continue;
+                pv_dump(p, ok, depth + 1); pv_dump(p, ov, depth + 1);
+            }
+        }
+        pb_put(p, "e", 1); break; }
+    default: pb_put(p, "n", 1); break;
+    }
+}
+static int pv_undump(const char **pp, const char *end, Value *out, int depth) {
+    const char *p = *pp;
+    if (p >= end || depth > 40) return -1;
+    char c = *p++;
+    if (c == 'n') *out = NILV;
+    else if (c == 'T' || c == 'F') *out = vbool(c == 'T');
+    else if (c == 'd') { char t[40]; size_t k = 0; while (p < end && *p != ';' && k < sizeof t - 1) t[k++] = *p++; t[k] = 0; if (p >= end) return -1; p++; *out = vnum(strtod(t, NULL)); }
+    else if (c == 's') {
+        unsigned long len = 0; while (p < end && *p >= '0' && *p <= '9') len = len * 10 + (unsigned long)(*p++ - '0');
+        if (p >= end || *p != ':' || (unsigned long)(end - p - 1) < len) return -1;
+        p++; *out = vstr(vm_str(p, (size_t)len)); p += len;
+    } else if (c == 't') {
+        Table *t = vm_newtable();
+        Value tv = vtab(t);
+        Table *keep = reg("eng_pv_keep"); int slot = table_len(keep);
+        table_set(L, keep, vnum(slot), tv);               /* rooted while its keys and values are allocated */
+        for (;;) {
+            if (p >= end) return -1;
+            if (*p == 'e') { p++; break; }
+            Value k, v;
+            if (pv_undump(&p, end, &k, depth + 1) < 0 || pv_undump(&p, end, &v, depth + 1) < 0) return -1;
+            if (k.t != T_NIL) table_set(L, t, k, v);
+        }
+        *out = tv;
+    } else return -1;
+    *pp = p;
+    return 0;
+}
+char *eng_profile_dump(size_t *len) {
+    PBuf p = {0};
+    pv_dump(&p, vtab(store()), 0);
+    if (p.bad) { free(p.b); return NULL; }
+    *len = p.n;
+    return p.b;
+}
+int eng_profile_load(const char *data, size_t len) {
+    const char *p = data, *end = data + len;
+    Value v;
+    table_sets(L, L->registry, "eng_pv_keep", vtab(vm_newtable()));
+    int r = pv_undump(&p, end, &v, 0);
+    if (r == 0 && v.t == T_TABLE) {
+        Value k = NILV, ok, ov;
+        while (table_next(v.v.h, k, &ok, &ov)) { k = ok; table_set(L, store(), ok, ov); }
+    }
+    table_sets(L, L->registry, "eng_pv_keep", NILV);
+    return r == 0 && v.t == T_TABLE ? 0 : -1;
+}
+/* A fresh engine behind the closed curtain: a chapter restart after a defeat, or the next chapter after the map (eng_battle_set_chapter). The whole
+ * profile is carried over (eng_profile_dump) except the keys of a battle in progress; Lex starts with full health. */
+int eng_restart(const char *data, void (*progress)(double), char *err, int errsz) {
+    static const char *const drop[] = {"CurrentStage", "InGame", "GridState", "PreHPHealth", NULL};
+    for (int i = 0; drop[i]; i++) table_sets(L, store(), drop[i], NILV);
+    size_t plen = 0; char *prof = eng_profile_dump(&plen);
+    if (!prof) { snprintf(err, (size_t)errsz, "profile dump failed"); return -1; }
+    char ovl[512] = ""; if (fs_overlay_path()) snprintf(ovl, sizeof ovl, "%s", fs_overlay_path());
+    eng_log("restart: profile kept (%lu bytes); engine shut down and started again", (unsigned long)plen);
     if (progress) progress(0.05);
     eng_shutdown();
-    if (eng_init(data, err, errsz) != 0) return -1;
+    if (eng_init(data, err, errsz) != 0) { free(prof); return -1; }
     if (ovl[0]) fs_set_overlay(ovl);
     if (progress) progress(0.15);
-    if (eng_boot() != 0) { snprintf(err, (size_t)errsz, "boot failed"); return -1; }
+    if (eng_boot() != 0) { free(prof); snprintf(err, (size_t)errsz, "boot failed"); return -1; }
     if (progress) progress(0.45);
-    {   Table *st = store(); double maxh = 0;
-        for (int i = 0; i < nk; i++) {
-            Value v = keep[i].v;
-            if (v.t == T_STR) v = vstr(vm_cstr(keep[i].str));
-            if (!strcmp(keep[i].key, "MaxHealth") && v.t == T_NUM) maxh = v.v.n;
-            table_sets(L, st, keep[i].key, v);
-        }
-        if (maxh > 0) table_sets(L, st, "Health", vnum(maxh));
-    }
+    int lr = eng_profile_load(prof, plen);
+    free(prof);
+    if (lr != 0) { snprintf(err, (size_t)errsz, "profile load failed"); return -1; }
+    {   Value mh = table_gets(store(), "MaxHealth");
+        if (mh.t == T_NUM && mh.v.n > 0) table_sets(L, store(), "Health", mh); }
     if (eng_battle_start() != 0) { snprintf(err, (size_t)errsz, "battle start failed"); return -1; }
     if (progress) progress(0.75);
     return 0;

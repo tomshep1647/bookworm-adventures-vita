@@ -152,16 +152,27 @@ check(all(float(t[2][1]) > 0 for t in turns), "T5: Lex is alive through both fig
 check(len(re.findall(r"^attack over: ", out, re.M)) == 9 and re.search(r"MISSING native", out) is None, "T5: all 9 attacks ran and ended, no MISSING native reached")
 
 # 2h. (T7) chapter 1 end to end: Lex given 500 hearts, the best 3-letter word each turn: every enemy of the chapter in order, the boss (his intro waits for the
-#     skipped pre-boss dialog's callback), the chapter's end (the new treasure; Cross = click anywhere), the curtain and ReturnToChapterSelect(won)
+#     skipped pre-boss dialog's callback), the chapter's end (the new treasure; Enter = click anywhere), the curtain and ReturnToChapterSelect(won).
+# 2i. (T10) then the map: BookManager:ReturnToChapterSelect opens chapter 2, the curtain opens on the map, Enter/Cross = Continue (the turns left over press
+#     it), Lex warps, DoCSToGameTransition closes the curtain, the engine restarts with the profile carried over and chapter 2's first enemy appears.
 T = "autoword;wait 0.6;key enter;wait 12;eval return gBattleEngine.mEnemyPtr.mName;eval gBattleEngine.mPlayerPtr:SetHealth(500, 500)"
-out = run("DESCRIPTIONAMLKU", "eval gBattleEngine.mPlayerPtr:SetHealth(500, 500);" + ";".join([T] * 32) + ";wait 3;key cross;wait 4")
+out = run("DESCRIPTIONAMLKU", "eval gBattleEngine.mPlayerPtr:SetHealth(500, 500);" + ";".join([T] * 30) +
+          ";wait 2;key cross;wait 10;eval return gBattleEngine.mEnemyPtr.mName;eval return profile.Get('CompletedChapters')[1][0]")
+ch1 = out.split("battle: chapter 2")[0]
 names = []
-for n in re.findall(r"^eval: return gBattleEngine\.mEnemyPtr\.mName => (.*)$", out, re.M):
+for n in re.findall(r"^eval: return gBattleEngine\.mEnemyPtr\.mName => (.*)$", ch1, re.M):
     if not names or names[-1] != n: names.append(n)
 check(names == ["Trojan Spearman", "Trojan Warrior", "War Hound", "Trojan Captain", "Alexander", "Polydamas (Boss)"], "T7: chapter 1's enemies in order: %s" % names)
 check(re.search(r"^battle state: RESTART_BATTLE -> END_CHAPTER", out, re.M) is not None, "T7: the boss's death ends the chapter (END_CHAPTER)")
-check(re.search(r"^battle over: ReturnToChapterSelect\(Lex won\)", out, re.M) is not None, "T7: Cross on the chapter's end: the curtain closes and ReturnToChapterSelect(won) runs")
-check(re.search(r"MISSING native|^FAIL", out, re.M) is None, "T7: no MISSING native and no script error through the whole chapter")
+check(re.search(r"^battle over: ReturnToChapterSelect\(Lex won\)", out, re.M) is not None, "T7: a click on the chapter's end: the curtain closes and ReturnToChapterSelect(won) runs")
+check(re.search(r"^map: up \(gBookManager:ReturnToChapterSelect: 1 chapter\(s\) open\)", out, re.M) is not None, "T10: the map comes up with one chapter open")
+check(re.search(r"^map: DoCSToGameTransition: chapter 2, the curtain closes", out, re.M) is not None, "T10: Continue on the map warps Lex and chapter 2 is chosen")
+check(re.search(r"^battle: chapter 2$", out, re.M) is not None, "T10: the engine restarts on chapter 2")
+ch2 = out.split("battle: chapter 2")[-1] if "battle: chapter 2" in out else ""
+m = re.findall(r"^eval: return gBattleEngine\.mEnemyPtr\.mName => (.*)$", ch2, re.M)
+check(len(m) > 0 and m[-1] not in names and not m[-1].startswith("("), "T10: chapter 2's first enemy is on screen: %s" % (m[-1] if m else "none"))
+check(re.search(r"^eval: return profile\.Get\('CompletedChapters'\)\[1\]\[0\] => 1$", out, re.M) is not None, "T10: the profile carried over: chapter 1 is in CompletedChapters")
+check(re.search(r"MISSING native|^FAIL", out, re.M) is None, "T7/T10: no MISSING native and no script error through the chapter, the map and chapter 2's start")
 
 # 3. (M6) the used cells are refilled: the board line printed after the attack has 16 letters and no gap
 m = re.search(r"^board: ([A-Z.]{16})$", out11, re.M)

@@ -42,6 +42,16 @@ Play every enemy of chapter 1 (Spearman, Warrior, Hound, Captain, Archer, the bo
 boss intro, item/treasure drops), and fix it. The chapter's end ("Chapter won" placeholder today) goes to whatever the scripts do next.
 Check: headless test plays the whole chapter; Vita run reaches the chapter's end.
 
+## T10. Between chapters: the map, the hall of treasure, chapter 2 (next, from the owner's answer 2026-11-21)
+The owner: after a won chapter the game goes to the map, where you select the next chapter; then the hall of treasure, where you pick 3
+treasures (after chapter 1 there is just 1); then chapter 2 begins. Both screens are scripts (BookManager + Book: the map;
+TreasureScreen: the hall); the C++ made the widgets, the Back/Options/Continue buttons and the screen switches.
+Steps: (1) the win runs the scripts' ReturnToChapterSelect and the curtain opens onto the map; (2) chapter selection and Continue on the
+map (pad + Cross); (3) the hall of treasure; (4) chapter 2 starts behind the curtain with the profile carried over.
+TODO(verify): BookManager:SetupChapter only goes to the hall when the profile has more than 3 treasures; the owner remembers it after chapter 1.
+Check: headless test wins chapter 1, reaches the map, continues, and chapter 2's first enemy appears; device screenshots of the map.
+Status: steps 1, 2 and 4 done on PC (attack_test T10; docs/battle_plan.md 16). Owed: the device run (scripts/vita_agent_test.sh --chapter), step 3.
+
 ## T8. Save and load the profile
 The profile lives in memory only (profile:Save is a stub). Write it to ux0:data/bookworm (PC: build/), load it at start.
 Check: a test saves, restarts the engine and reads the same values; on the Vita XP/level survive closing the app.

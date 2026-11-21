@@ -2,10 +2,11 @@
  *
  * The scripts only build source strings out of global/class names (23 call sites, all checked with
  * tools/dis.py; the names come from script names and class names in data):
- *     "return NAME"   "return NAME:new()"   "NAME:LoadResources()"   "return __Book1GetFullEnemyList()"
+ *     "return NAME"   "return NAME:new()"   "NAME:LoadResources()"   "return __Book1GetFullEnemyList()"   "NAME = nil" (Book:EndChapter
+ *     unloads the chapter's classes and their _mt tables this way)
  * Supported grammar (anything else is reported as a syntax error, like loadstring does):
  *     chunk    := { stat [';'] }
- *     stat     := 'return' [explist] | callexp
+ *     stat     := 'return' [explist] | callexp | Name '=' exp
  *     explist  := exp { ',' exp }
  *     exp      := nil | true | false | Number | String | '-' Number | prefixexp
  *     prefixexp:= Name { '.' Name | '[' exp ']' | ':' Name args | args }
@@ -17,7 +18,7 @@
 #include <string.h>
 #include <ctype.h>
 
-enum { OP_LOADK = 1, OP_LOADBOOL = 2, OP_LOADNIL = 3, OP_GETGLOBAL = 5, OP_GETTABLE = 6, OP_SELF = 11,
+enum { OP_LOADK = 1, OP_LOADBOOL = 2, OP_LOADNIL = 3, OP_GETGLOBAL = 5, OP_GETTABLE = 6, OP_SETGLOBAL = 7, OP_SELF = 11,
        OP_UNM = 18, OP_CALL = 27, OP_RETURN = 29 };
 #define MAXK 4096
 #define MAXCODE 4096
@@ -97,7 +98,7 @@ static void next(C *c) {
         if (c->p >= c->end) fail(c, "unfinished string");
         c->p++; c->buf[c->blen] = 0; c->t = TK_STR; return;
     }
-    if (strchr("().:[],;-", ch)) { c->t = TK_SYM; c->sym = ch; c->p++; return; }
+    if (strchr("().:[],;-=", ch)) { c->t = TK_SYM; c->sym = ch; c->p++; return; }
     fail(c, "unexpected symbol");
 }
 static int issym(C *c, char s) { return c->t == TK_SYM && c->sym == s; }
@@ -199,6 +200,12 @@ static int exp_(C *c, int multret) {
     }
 }
 
+/* is the current Name followed by '=' (not "==")? Looks ahead without consuming. */
+static int assign_ahead(C *c) {
+    const char *q = c->p;
+    while (q < c->end && isspace((unsigned char)*q)) q++;
+    return q < c->end && *q == '=' && !(q + 1 < c->end && q[1] == '=');
+}
 Proto *vm_compile(VM *L, const char *src, size_t len, const char *chunkname, char *err, size_t errsz) {
     (void)L;
     C *c = (C *)calloc(1, sizeof(C));
@@ -222,6 +229,11 @@ Proto *vm_compile(VM *L, const char *src, size_t len, const char *chunkname, cha
                 }
                 emit(c, OP_RETURN, 0, open ? 0 : n + 1, 0);
             }
+        } else if (c->t == TK_NAME && assign_ahead(c)) {     /* Name '=' exp */
+            int ki = kstr(c); next(c); next(c);
+            int r = reserve(c);
+            exp_(c, 0);
+            emitbx(c, OP_SETGLOBAL, r, ki);
         } else {
             int r = reserve(c);
             size_t before = (size_t)c->ncode;

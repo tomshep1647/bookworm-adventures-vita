@@ -59,8 +59,12 @@ extern double eng_materialize_log_ms;               /* log materializations of c
 extern double eng_slow_native_ms;                   /* natives slower than this are logged (T3 diagnostics; the PC driver lowers it) */
 extern int eng_slow_tick_prof;                     /* updates slower than this are logged (default 20) */
 int eng_battle_over(void);
-int eng_battle_restart_wanted(void);                /* Lex lost and the curtain is closed: the host calls eng_restart, preloads, then curtain_open() */
-int eng_restart(const char *data, void (*progress)(double), char *err, int errsz);   /* a fresh engine for a chapter restart (keeps the profile's plain values) */                           /* ReturnToChapterSelect was called (the map screen is not built: the battle stops) */
+int eng_battle_restart_wanted(void);                /* the curtain is closed and a fresh engine is wanted: Lex lost (the same chapter again) or the map chose the next
+                                                     * chapter (eng_battle_chapter). The host calls eng_restart, preloads, then curtain_open() */
+int eng_restart(const char *data, void (*progress)(double), char *err, int errsz);   /* a fresh engine behind the curtain; the whole profile is carried over */
+int eng_battle_chapter(void);                       /* the chapter eng_battle_start plays (1 at first; the map's choice after a win) */
+char *eng_profile_dump(size_t *len);                /* the profile as bytes (malloc'd; our own format, engine.c) */
+int eng_profile_load(const char *data, size_t len); /* merges a dump into the profile; 0 = ok */
 const char *eng_battle_state_name(void);           /* the BattleEngine's state as last seen (IDLE, ATTACK, DYING, ...) */
 void eng_load_stats(unsigned long *n, double *ms);   /* image decodes + pam loads so far, and their total time (slow-frame reports) */
 int eng_battle_word_drawn(int *behind);              /* tests: word-row tiles drawn in the last eng_battle_draw; *behind = 1 if drawn behind the creatures (a submitted word) */

@@ -13,7 +13,7 @@ VA = os.environ.get("VITA_AGENT", os.path.expanduser("~/vita-agent-use/vita-agen
 OUT = "build/device"
 LOG = OUT + "/log.txt"
 TURNS = int(sys.argv[sys.argv.index("--turns") + 1]) if "--turns" in sys.argv else 4
-CHAPTER = "--chapter" in sys.argv                                                              # T7: all six enemies of chapter 1, then the chapter's end (Cross on the treasure) and the curtain
+CHAPTER = "--chapter" in sys.argv                                                              # T7/T10: all six enemies of chapter 1, the chapter's end (Cross on the treasure), the curtain, the map, Cross, chapter 2
 ENEMIES = 6 if CHAPTER else int(sys.argv[sys.argv.index("--enemies") + 1]) if "--enemies" in sys.argv else 1   # keep playing until this many enemies died (T5: 2, Spearman then Warrior)
 DEFEAT = "--defeat" in sys.argv                                                                # debug mode + Triangle: Lex at a quarter heart; the enemy's reply is a defeat and the chapter restarts
 SHORT = "--short" in sys.argv or DEFEAT                                                                  # the best 3-letter word each turn, so the enemy lives and attacks (T4)
@@ -141,7 +141,19 @@ def main():
                 captures("chapter_curtain", 8, 0.3)
                 m4, txt = wait_for(r"battle over: .*", mark2, 30)
                 say("chapter: %s" % (m4.group(0).split("] ", 1)[-1] if m4 else "no 'battle over' line within 30 s"))
-                return 0 if m4 else 1
+                if not m4: return 1
+                # T10: the map comes up behind the curtain, Cross = Continue, Lex warps, the curtain closes and chapter 2 starts behind it
+                m5, txt = wait_for(r"map: up .*", mark2, 30)
+                say("map: %s" % (m5.group(0).split("] ", 1)[-1] if m5 else "no 'map: up' line within 30 s"))
+                if not m5: return 1
+                time.sleep(3); captures("map", 3, 0.5)
+                mark3 = len(txt); press("CROSS")
+                captures("map_warp", 6, 0.4)
+                m6, txt = wait_for(r"battle: chapter 2", mark3, 90)
+                say("next chapter: %s" % ("chapter 2 started" if m6 else "no 'battle: chapter 2' line within 90 s"))
+                if m6: time.sleep(4); captures("chapter2", 3, 0.5)
+                for l in re.findall(r"^.*(?:MISSING native|FAIL).*$", txt[mark2:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
+                return 0 if m6 else 1
             if not m2: return 1
             time.sleep(3)
             continue

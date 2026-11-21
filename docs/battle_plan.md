@@ -333,3 +333,27 @@ What broke, in the order the chapter found it:
   board did; on the pad, Cross (or Square, Enter) at END_CHAPTER is a click in the middle of the screen. Then the treasure dialog's callback, the
   curtain and `ReturnToChapterSelect(won)`: the placeholder line (what comes next is the owner's call, NEEDS_HUMAN.md).
 - **Errors now carry the Lua call chain** (`errtrace`, logged with FAIL): it found the ArtemisBow line at once.
+
+## 16. T10: the map between chapters (the owner's answer, 2026-11-21; PC: attack_test; **not yet run on the Vita**: it was charging)
+The owner: after a won chapter the game goes to the map (choose the next chapter), then the hall of treasure (choose 3 treasures; after chapter 1
+there is one), then the next chapter. Both screens are scripts (BookManager + Book: the map; TreasureScreen: the hall). What the C++ did and we now do:
+- **The screen switch.** `gCApp:ReturnToChapterSelect(won, ...)` keeps its arguments; once the curtain is closed the engine calls
+  `gBookManager:ReturnToChapterSelect` with them (Book:EndChapter, BookManager:ChapterCompleted, the next chapter opens and is selected when it is the
+  only one), stops updating the battle and opens the curtain on the map: `gBookManager:Update` per 1/100 s tick, `UpdateF` per frame, `Draw(g, 0, 0)`.
+- **BookManager:Setup** (LoadBookScripts + the map's component coordinates) is called at battle start instead of LoadBookScripts alone: no script calls it,
+  the C++ did when it made the widget; without it the map's Draw found no coordinates.
+- **The widget's constants** `ButtonId_Back/Continue/Options` = 0..2 and `State_Normal .. State_MapSlideIn` = 0..4 (the exe's string order; TODO(verify),
+  only distinctness matters).
+- **The buttons**: SetButtonState(id, visible, enabled), Get/PositionButton, DisableContinueButton; drawn with the UI_BOOK button images (cel 0, the last
+  cel when disabled, TODO(verify)). Back and Options sit in the slots the map's frame art has for them: build/findpos on our map frame drawn without them
+  matched cel 0 at (36,489) and (662,489) (94% and 92% of pixels within 12 levels). Continue: centred; its y is the scripts'. Back and Options only log.
+- **Input on the map**: a click on Continue, or Cross/Enter, calls `ContinueButtonPressed` (when enabled and `CanClickContinue`); Left/Right step through the
+  open chapters (Book:MouseUp's test) with `SelectChapter`; other clicks go to `gBookManager:MouseUp` (a click on a chapter's icon).
+- **The next chapter**: Lex's warp ends in Book:SetupChapter -> BookManager:SetupChapter -> `gCApp:DoCSToGameTransition`: the curtain closes, the host sees
+  `eng_battle_restart_wanted` and calls `eng_restart`, which now carries the **whole profile** (our byte format, `eng_profile_dump`/`eng_profile_load`,
+  also the base for T8's save file) and plays `eng_battle_chapter()` (the map's choice). Book:Init reads CompletedChapters from the profile, so the new
+  engine knows chapter 1 is done.
+- **The hall of treasure** (`mCObj:DoTreasureTransition`) is only reached with more than 3 treasures (BookManager:SetupChapter); it logs "not built"
+  for now. The owner remembers it after chapter 1 (NEEDS_HUMAN asks).
+- Also needed: `loadstring("NAME = nil")` (Book:EndChapter unloads the chapter's classes this way; the subset compiler now has `Name = exp`),
+  Graphics `DrawImageRotated`/`DrawImageRotatedF` (the map's chapter highlight) and `DrawImageMirror`, `CObj:MarkDirty` (no-op).
