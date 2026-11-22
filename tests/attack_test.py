@@ -320,5 +320,16 @@ check(re.search(r"^word: tiles=0 ", outc, re.M) is not None, "T26: a click on th
 check(act[-1:] == ["false"] and "dialog: callback Tutorial.Chap2IntroComplete" in outc, "T26: three Crosses read it through; it closes and its callback fires")
 check(re.search(r"MISSING native|^FAIL", outc, re.M) is None, "T26: no missing native or script error through the panel")
 
+# 2u. (T28) the Sphinx (Book 2 ch. 4): the riddle's answer is always on the board (the C++ used gBattleEngine:GetCreaturePuzzleWord; the Sphinx's own placement
+#     can lose a letter); spelling each answer in turn wins the fight.
+rr = "spellanswer;wait 0.6;key enter;wait 10;key space;wait 2"
+outs = run("DESCRIPTIONAMLKU", "wait 4;" + ";".join([rr] * 12) + ";wait 4", ["--start", "4:1", "--book", "2"])
+sp = re.findall(r"^spell: ([A-Z]*) \((\d+) tiles\)", outs, re.M)
+ans = [w for w, n in sp if w]
+check(ans and all(int(n) > 0 for w, n in sp if w), "T28: every riddle answer could be spelled from the board (%s)" % sorted(set(ans)))
+check("riddle: the answer is now SKY" in outs and len(set(ans)) >= 5, "T28: the answers follow the riddles (SKY first; %d different)" % len(set(ans)))
+check(re.search(r"ReturnToChapterSelect\(Lex won\)", outs) is not None, "T28: answering the riddles wins the fight")
+check(re.search(r"MISSING native|^FAIL", outs, re.M) is None, "T28: no missing native or script error through the riddles")
+
 print("attack_test: %d failed" % fails)
 sys.exit(fails)

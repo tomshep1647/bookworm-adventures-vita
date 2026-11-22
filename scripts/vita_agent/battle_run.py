@@ -151,7 +151,11 @@ def main():
             if latest: board = latest[-1]
             continue
         prev_mark = mark
-        b = best_word(board, words)
+        ra = re.findall(r"riddle: the answer is now ([A-Z]+)", txt)          # T28: a riddle fight: only the answer does damage
+        if ra and best_word(board, {ra[-1]}) is not None and not SHORT:
+            b = best_word(board, {ra[-1]})
+        else:
+            b = best_word(board, words)
         if not b: say("turn %d: no word on %s" % (turn, board)); return 1
         val, word, cells = b
         say("turn %d: board %s -> %s (value %.2f) at cells %s" % (turn, board, word, val, cells))

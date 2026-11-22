@@ -143,6 +143,8 @@ int main(int argc, char **argv) {
             else if (!strcmp(cmd + strspn(cmd, " "), "fast")) { FastStats f = fast_stats(1); printf("fast: particles %lu C / %lu Lua (offscreen %lu, fields %lu, anim %lu, color %lu, math %lu, other %lu), anims %lu C / %lu Lua\n",
                 f.part_fast, f.part_slow, f.part_why[PW_OFFSCREEN], f.part_why[PW_FIELDS], f.part_why[PW_ANIM], f.part_why[PW_COLOR], f.part_why[PW_MATH], f.part_why[PW_OTHER], f.anim_fast, f.anim_slow); }
             else if (strstr(cmd, "cursor")) printf("cursor: %d\n", eng_battle_cursor());
+            else if (!strncmp(cmd, "spell ", 6) || strstr(cmd, " spell ")) { const char *w = strstr(cmd, "spell ") + 6; char wb[40]; sscanf(w, "%39s", wb); printf("spell: %s (%d tiles)\n", wb, eng_battle_spell(wb)); }
+            else if (strstr(cmd, "spellanswer")) { char wb[40] = ""; eng_battle_puzzle_word(wb, sizeof wb); printf("spell: %s (%d tiles)\n", wb, wb[0] ? eng_battle_spell(wb) : 0); }
             else if (strstr(cmd, "autoword")) { char aw[16]; int n = eng_battle_autoword(aw, sizeof aw); printf("autoword: %s (%d tiles)\n", n ? aw : "-", n); }
             else if (strstr(cmd, "live")) { EngLive el = eng_live_counts(); printf("live: tables %lu closures %lu strings %lu pam %lu linked %lu registry %lu\n", el.tables, el.closures, el.strings, el.pam_live, el.linked, el.registry); }
             else if (strstr(cmd, "board")) { char bd[17]; eng_battle_board(bd); printf("board: %s\n", bd); }

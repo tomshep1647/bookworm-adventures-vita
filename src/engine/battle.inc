@@ -616,6 +616,7 @@ static int c_DeleteTile(VM *Lx, Value *a, int n) {
  * Gravity and falling in from the top are Bookworm's way and fit frame 04 (a tile mid-fall), TODO(verify) question 6; the letter draw is a placeholder, question 9. */
 void eng_battle_board(char out[GRID_N * GRID_N + 1]);
 static int new_tile(int i, char letter, double x, double y);
+static void puzzle_ensure(const char *why);
 static double g_nt_link_s, g_nt_reg_s;    /* time in CreateLinkedObject / RegisterTile (refill timing) */
 static void refill(void) {
     g_nt_link_s = g_nt_reg_s = 0;
@@ -650,6 +651,45 @@ static void refill(void) {
     eng_log("refill: %d tile(s) fell into gaps, %d new tile(s) (placeholder letters) fell in from the top; CreateBonusTiles(%d tiles); time: CreateLinkedObject %.1f ms, RegisterTile %.1f ms, CreateBonusTiles %.1f ms",
             fell, nf, nf, g_nt_link_s * 1000, g_nt_reg_s * 1000, vm_gc_clock ? (vm_gc_clock() - b0) * 1000 : 0.0);
     g_nt_link_s = g_nt_reg_s = 0;
+    puzzle_ensure("refill");
+}
+/* T28: a riddle fight (Book 2's Sphinx) is won by spelling the answer, so the board must hold its letters. The exe calls gBattleEngine:GetCreaturePuzzleWord
+ * (an exe string; the scripts only define it), so the C++ board used the answer when it chose letters; the owner: "guarantee that the answer is contained
+ * within the 4x4". After the battle starts, each refill and a scramble: any answer letter the board lacks goes onto a tile whose letter the answer does not
+ * need (chosen at random). A Qu tile counts as "QU". The Sphinx's own placement (HasBeenCreated) can lose a letter (seen: SKY without the S). TODO(verify) how
+ * the C++ chose the tiles. Other enemies' GetCreaturePuzzleWord returns "" or nothing: no change. */
+static void puzzle_ensure(const char *why) {
+    Value w = NILV;
+    Value be = global_v("gBattleEngine"), en = idx_get(be, "mEnemyPtr");
+    if (en.t != T_TABLE || (idx_get(en, "GetCreaturePuzzleWord").t != T_LFUNC)) return;
+    if (call_global_m("gBattleEngine", "GetCreaturePuzzleWord", NULL, 0, &w) < 0 || w.t != T_STR || !w.v.s->s[0]) return;
+    static char last[40];
+    if (strcmp(last, w.v.s->s) != 0) { snprintf(last, sizeof last, "%s", w.v.s->s); eng_log("riddle: the answer is now %s", last); }   /* the device loop spells it */
+    char need[32]; int nn = 0;
+    for (const char *p = w.v.s->s; *p && nn < 31; p++) {
+        char c = (char)toupper((unsigned char)*p);
+        if (c < 'A' || c > 'Z') continue;
+        need[nn++] = c;
+        if (c == 'Q' && toupper((unsigned char)p[1]) == 'U') p++;          /* the Qu tile */
+    }
+    int cnt[26] = {0}, want[26] = {0};
+    char bd[GRID_N * GRID_N + 1]; eng_battle_board(bd);
+    for (int i = 0; i < GRID_N * GRID_N; i++) if (bd[i] >= 'A' && bd[i] <= 'Z') cnt[bd[i] - 'A']++;
+    for (int k = 0; k < nn; k++) want[need[k] - 'A']++;
+    int changed = 0;
+    for (int l = 0; l < 26; l++) {
+        while (cnt[l] < want[l]) {
+            int cand[GRID_N * GRID_N], nc = 0;                              /* board tiles (not in the word row) whose letter the answer can spare */
+            for (int i = 0; i < GRID_N * GRID_N; i++) { char c = bd[i]; if (c >= 'A' && c <= 'Z' && cnt[c - 'A'] > want[c - 'A']) cand[nc++] = i; }
+            if (!nc) { eng_log("riddle: no tile to spare for %c (answer %s)", 'A' + l, w.v.s->s); return; }
+            int i = cand[rand_next() % (unsigned long)nc];
+            char ls[2] = {(char)('A' + l), 0};
+            Value lv = vstr(vm_cstr(ls));
+            call_m(tile_lua(i), "SetLetter", &lv, 1, NULL);
+            cnt[bd[i] - 'A']--; cnt[l]++; bd[i] = (char)('A' + l); changed++;
+        }
+    }
+    if (changed) { eng_battle_board(bd); eng_log("riddle: %d letter(s) placed for the answer %s (%s): %s", changed, w.v.s->s, why, bd); }
 }
 /* The submitted word (TASKS.md T1, the owner, 2026-11-19): it disappears when Attack is pressed (not drawn from the next frame, eng_battle_draw) and is not on
  * screen during Lex's attack. Its tiles are deleted here, when the attack is over (the BattleEngine leaves BE_ATTACK), and the board refills (M6).
@@ -693,6 +733,29 @@ static void do_attack(void) {
 void eng_battle_mouse_move(int x, int y) { g_mx = x; g_my = y; g_cur_pad = 0; set_hover(hit_grid(x, y)); }
 int eng_battle_cursor(void) { return g_cursor; }
 /* tests: spell some valid 3-letter word from the tiles on the board (the first found in reading order), as clicks would. Returns the tiles added, 0 if none. */
+/* tests: the current riddle's answer ("" when the enemy has none) */
+void eng_battle_puzzle_word(char *out, int outsz) {
+    Value w = NILV, en = idx_get(global_v("gBattleEngine"), "mEnemyPtr");
+    if (outsz > 0) out[0] = 0;
+    if (en.t != T_TABLE || idx_get(en, "GetCreaturePuzzleWord").t != T_LFUNC) return;
+    if (call_global_m("gBattleEngine", "GetCreaturePuzzleWord", NULL, 0, &w) >= 0 && w.t == T_STR) snprintf(out, (size_t)outsz, "%s", w.v.s->s);
+}
+/* tests: select tiles spelling `word` (a Qu tile for "QU"), in order; returns the tiles selected, 0 if the board cannot spell it */
+int eng_battle_spell(const char *word) {
+    char bd[GRID_N * GRID_N + 1]; eng_battle_board(bd);
+    if (g_nword || g_submitted) return 0;
+    int cells[GRID_N * GRID_N], n = 0, used[GRID_N * GRID_N] = {0};
+    for (const char *p = word; *p; p++) {
+        char c = (char)toupper((unsigned char)*p);
+        int found = -1;
+        for (int i = 0; i < GRID_N * GRID_N && found < 0; i++) if (!used[i] && bd[i] == c) found = i;
+        if (found < 0) return 0;
+        used[found] = 1; cells[n++] = found;
+        if (c == 'Q' && toupper((unsigned char)p[1]) == 'U') p++;
+    }
+    for (int k = 0; k < n; k++) select_tile(cells[k]);
+    return n;
+}
 int eng_battle_autoword(char *out, int outsz) {
     char bd[GRID_N * GRID_N + 1]; eng_battle_board(bd);
     if (out && outsz > 0) out[0] = 0;
@@ -1333,6 +1396,7 @@ int eng_battle_start(void) {
     eng_log("battle 2/4: gBookManager:StartGame()");
     if (call_global_m("gBookManager", "StartGame", NULL, 0, &out) < 0) return -1;
     if (!g_board_made && board_make() < 0) return -1;           /* normally made with the battle screen (StartLoadChapterResources) */
+    puzzle_ensure("battle start");
     eng_log("battle 4/4: ready (gBoard %s, gBattleEngine %s)", vm_typename(global_v("gBoard").t), vm_typename(global_v("gBattleEngine").t));
     return 0;
 }

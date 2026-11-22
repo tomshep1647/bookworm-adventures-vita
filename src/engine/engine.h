@@ -52,6 +52,8 @@ void eng_battle_mouse_move(int x, int y);
 void eng_battle_mouse(int x, int y, int button, int down);
 void eng_battle_key(int gfx_key);
 void eng_battle_board(char out[17]);
+void eng_battle_puzzle_word(char *out, int outsz);   /* tests: the riddle answer (T28), "" if none */
+int eng_battle_spell(const char *word);              /* tests: select the tiles spelling word (T28); 0 if the board cannot */
 int eng_battle_autoword(char *out, int outsz);       /* tests: spell the first valid 3-letter word on the board; returns the tiles added */                 /* tests: the 16 cells row by row, '.' empty, lowercase = in the word row */
 extern double eng_slow_tick_ms;
 extern int eng_materialize_trace;                   /* log every created image that stops recording (debugging) */
