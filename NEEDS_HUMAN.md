@@ -30,8 +30,6 @@ The story dialogs now show (Cassandra, Hephaestus, ...: portrait, text, "(Click 
 from an image. A screenshot of any dialog in the original (e.g. the start of chapter 2 or 6) would let me match the box, the portrait's place and the fonts.
 Mine: build/device/dialog_1.jpg (the continue line is hard to read in Hephaestus's colours).
 
-## 9. Please listen (T30): the game has sound now
-On the Vita: effects and music should play (menu, battles, boss, the jingles after a kill, the map). Please tell me:
-- Is the main menu's music right? It is my guess (the scripts never name it). If it is wrong, the candidates are in build/overlay/music/ on the PC
-  (\\wsl$ ... /bookworm-vita/build/overlay/music/subsong_08.ogg and subsong_12/13/14.ogg): which one is the menu?
-- Anything wrong with the effects (missing, too loud/quiet, wrong pitch), or the music too loud against them? Do songs loop cleanly?
+## 9. Sound (T30): thanks; done as described
+Tile picks click, removals are silent, the menu items speak when highlighted, Quit says "Don't leave me!". Still open: is the main menu's music the right
+song (my guess: build/overlay/music/subsong_08.ogg; the others without a known place are subsong_12/13/14.ogg)?

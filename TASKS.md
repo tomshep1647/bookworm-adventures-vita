@@ -195,6 +195,16 @@ to OGG (make overlay; uploaded to ux0:data/bookworm/overlay/music/), the scripts
 Ran on the Vita (driven by the agent): the device opens (44.1 kHz stereo); the boss music, the win-boss and win-level jingles, the map music after them,
 the next battle's music, as the log shows; frame times unchanged. Not heard: NEEDS_HUMAN 9 (the menu song guess, effects, balance).
 Owed: the PC SDL game (src/pc/game.c) has no sound yet; an options volume.
+The owner (2026-11-22): sound seems great. Added the C++ screens' sounds (eng_play_sound; logged as "sound: ..."): TILE_SELECT on each tile picked (no
+sound on removing; no rising pitch); the main menu's items say their names when highlighted (MM_ADVENTURE, MM_HS, ...; not the starting highlight; locked
+items silent); Quit plays MM_DONTLEAVE, then quits (the original: on YES to "really quit?", not built). Ran on the Vita (driven by the agent): the voices
+as the highlight moved, Quit -> "Don't leave me!" -> the app closed 1 s later. Other C++ sounds, per the owner: CHOMP = the intro loading screen (T31);
+CHACHING = the mini-games' full-row prize; the buzzer (SUBMIT_FAILED) maybe mini-game or arena; TEXT_BLIP probably dialog text.
+
+## T31. The intro loading screen (the owner, 2026-11-22)
+Before the main menu the original shows a loading screen: Lex chomps across the word "loading", its letters spaced out on a slight squiggle, with the
+CHOMP sound. Find its art (images, a .pam?) and build it in place of our plain start (the curtain then opens onto the menu, T27). A frame or clip of the
+original's would help.
 
 ## T29. The hall of treasure (T10 step 3, 2026-11-22) [done]
 TreasureScreen widget (DoTreasureTransition -> Setup/SlideIn; Update/Draw/DrawOverlay; clicks -> MouseDown with SexyApp's button numbers 0 left / 1 right;
