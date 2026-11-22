@@ -132,16 +132,21 @@ Check: a device run of chapter 2 with fewer than 1 frame in 100 over 25 ms.
 ## T20. Gem tiles in play (the owner asked, 2026-11-22)
 Gems unlock after chapter 5 (AllowGems). The damage bonus is tested (attack_test); their spawn on long words, look and effects (poison, heal, freeze...) are not
 seen in a real game yet. Check on PC with a profile that has gems on (chapter 6+), then a device screenshot of a gem on the board and its effect.
+Status: PC: the free Amethyst and a Crystal from an 11-letter word appear; LUNG with both did 1.75 and poisoned the Griffon. Ran on the Vita (driven by the
+agent), --start 6:1: gem tiles on the board after long words, overkill gems, no errors (GetFallTarget added for the first gem's hint arrow). Owed: each gem's
+own effect seen on the device.
 
 ## T22. Level-up froze the battle (found on the Vita, 2026-11-22) [done on PC]
 After a kill that filled the XP bar, gBoard:DoLevelUp was missing and the battle hung. Added: the board's level-up mode (DoLevelUp, AllowTooltips); in it
 the engine calls gBattleEngine:UpdateLevelupOverlay per update and DrawLevelupOverlay per frame (both exe strings, no script calls them); a click or Cross
-dismisses it. attack_test T22. The device loop presses Cross on it.
+dismisses it. attack_test T22. The device loop presses Cross on it. Ran on the Vita (driven by the agent): the level-up screen after a kill in
+chapter 6 (Level 4, Defense Increased). Owed: the device loop's Cross on it (the run ended at that kill).
 
 ## T23. The overkill zoom (found on the Vita, 2026-11-22) [done on PC]
 Lex:HandleOverkill calls gBoard:SetZoomCoords/DoZoom (missing: the overkill gem and banner never came). Added the zoom (whole frame scaled toward the
 anchor; in 0.3 s, hold 1.4 s, out 0.4 s, x1.35: all TODO(verify)), DoingZoomEffect/GetZoomValue, and the callbacks ZoomInComplete/ZoomEffectComplete.
-attack_test T23. Owed: a clip of the original's overkill (NEEDS_HUMAN) to match the zoom.
+attack_test T23. Ran on the Vita (driven by the agent): two overkill zooms in chapter 6, no errors (no frame caught mid-zoom).
+Owed: a clip of the original's overkill (NEEDS_HUMAN) to match the zoom.
 
 ## T21. The sea's animation in chapter 3 is broken (the owner, 2026-11-22)
 Chapter 3's arena (The Wandering Rocks, the ship's deck): the sea's animation is wrong. Find the arena script and what draws/moves the sea (layers, offsets,
