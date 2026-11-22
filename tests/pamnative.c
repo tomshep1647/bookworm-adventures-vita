@@ -95,6 +95,34 @@ static int sea_positions(void) {          /* distinct y of the first swell copy 
     return ny;
 }
 
+/* T21: the 40-frame sail inside FG1-3's 60-frame ship sprite (stage 1) must repeat every 40 frames, not jump back when the ship loops */
+static int g_sail_seen; static float g_sail_x, g_sail_y, g_sail_a;
+static void sail_quad(Painter *pt, const char *key, const Image *img, const GfxQuad *q) {
+    (void)pt; (void)img;
+    if (!g_sail_seen && key && strstr(key, "sail2") && q->dx < 700) {   /* the ship on screen (the next stage's waits at x 800) */ g_sail_x = q->dx; g_sail_y = q->dy; g_sail_a = q->angle; g_sail_seen = 1; }
+}
+static int sail_period_ok(const char *stage, int *bad) {       /* 1: every sample equals the one 40 frames later; -1 if the file is missing */
+    char e[200];
+    PamAnim *a = pam_anim_load("images/pam/FG1-3.pam", sea_replay, NULL, e, sizeof e);
+    if (!a) return -1;
+    pam_anim_play(a, stage);
+    Painter pt; memset(&pt, 0, sizeof pt); pt.draw_quad = sail_quad;
+    static float sx[400], sy[400], sa[400]; int ns = 0, last = -1;
+    for (int t = 0; t < 3000 && ns < 400; t++) {
+        pam_anim_tick(a);
+        if (a->clock == last) continue;
+        last = a->clock;
+        g_sail_seen = 0; pam_anim_draw(a, &pt, 0, 0, NULL);
+        if (!g_sail_seen) continue;
+        sx[ns] = g_sail_x; sy[ns] = g_sail_y; sa[ns] = g_sail_a; ns++;
+    }
+    pam_anim_free(a);
+    *bad = 0;
+    for (int i = 0; i + 40 < ns; i++) if (sx[i] != sx[i + 40] || sy[i] != sy[i + 40] || sa[i] != sa[i + 40]) (*bad)++;
+    if (ns <= 200) printf("sail: only %d samples\n", ns);
+    return ns > 200 && *bad == 0;
+}
+
 int main(int argc, char **argv) {
     const char *data = argc > 1 ? argv[1] : "build/extracted";
     char err[300];
@@ -245,6 +273,12 @@ int main(int argc, char **argv) {
     {   int ny = sea_positions();
         char msg[200]; snprintf(msg, sizeof msg, "T21: chapter 3's sea swell keeps cycling across the stage segment's replays (%d positions in 6 s; one 10-frame segment gives 10)", ny);
         if (ny >= 0) check(ny > 20, msg);
+        static const char *const st[2] = {"stage2", "stage3"}, *const ship[2] = {"60", "32"};
+        for (int i = 0; i < 2; i++) {
+            int bad = 0, ok = sail_period_ok(st[i], &bad);
+            snprintf(msg, sizeof msg, "T21: chapter 3's 40-frame sail repeats every 40 frames inside the %s-frame ship sprite (%s; %d samples off)", ship[i], st[i], bad);
+            if (ok >= 0) check(ok == 1, msg);
+        }
     }
     eng_shutdown();
     printf("pamnative: %d passed, %d failed\n", g_pass, g_fail);

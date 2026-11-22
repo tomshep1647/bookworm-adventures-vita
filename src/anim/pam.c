@@ -344,8 +344,16 @@ static int top_age(const PamAnim *a, const Obj *o, int k) {   /* a top-level spr
     if (a) for (int i = 0; i < a->nborn; i++) if (a->bid[i] == o->id && a->bres[i] == o->res) return a->clock - a->born[i];
     return k - o->start;
 }
+/* T21: an object appended on the timeline's frame 0 and never removed is there for the whole loop: it keeps running across the loop (chapter 3's 40-frame
+ * sail inside the 32- and 60-frame ship sprites jumped back to its start at every ship loop: "skips a frame towards the end"). TODO(verify) the engine's rule. */
+static int persists(const PamTimeline *tl, int id, const PamTimeline *child) {
+    for (int i = 0; i < child->nframes; i++) if (child->f[i].stop) return 0;   /* a play-once child (stop flag) restarts with its parent, as before */
+    for (int i = 0; i < tl->nframes; i++)
+        for (int j = 0; j < tl->f[i].nrem; j++) if (tl->f[i].rem[j] == id) return 0;
+    return 1;
+}
 static void emit(const Pam *p, const PamTimeline *tl, int k, const float *M, const unsigned char *pc, int depth,
-                 PamDraw *out, int *n, int max, int *dropped, const PamAnim *an) {
+                 PamDraw *out, int *n, int max, int *dropped, const PamAnim *an, int kage, int running) {   /* running: a running instance (T21 rules), else one frame */
     Obj live[MAX_LIVE];
     int lost = 0;
     int cnt = replay(tl, k, live, &lost);
@@ -361,7 +369,9 @@ static void emit(const Pam *p, const PamTimeline *tl, int k, const float *M, con
             if (o->res >= p->nsprites || depth >= MAX_DEPTH) { (*dropped)++; continue; }
             const PamTimeline *sp = &p->spr[o->res];
             if (sp->nframes <= 0) continue;
-            emit(p, sp, sprite_frame(sp, depth == 0 ? top_age(an, o, k) : k - o->start), MM, col, depth + 1, out, n, max, dropped, NULL);
+            /* the child's age unwrapped: from the instance's clock at the top, from the parent's unwrapped age for what spans the parent's loop */
+            int age = depth == 0 ? top_age(an, o, k) : (running && o->start == 0 && persists(tl, o->id, sp) ? kage : k - o->start);
+            emit(p, sp, sprite_frame(sp, age), MM, col, depth + 1, out, n, max, dropped, NULL, age, running);
         } else {
             if (o->res >= p->nparts) { (*dropped)++; continue; }
             if (*n >= max) { (*dropped)++; continue; }
@@ -385,7 +395,7 @@ static int drawlist_anim(const Pam *p, int frame, PamDraw *out, int max, int *dr
     if (p->main.nframes > 0) {
         if (frame < 0) frame = 0;
         if (frame >= p->main.nframes) frame = p->main.nframes - 1;
-        emit(p, &p->main, frame, I, white, 0, out, &n, max, &dr, an);
+        emit(p, &p->main, frame, I, white, 0, out, &n, max, &dr, an, frame, an != NULL);
     }
     if (dropped) *dropped = dr;
     return n;

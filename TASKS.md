@@ -161,6 +161,11 @@ Check: PC frames over a few seconds; device screenshots.
 Status: checked on PC, cause not found yet. The sea is MG1-3.pam: image Oceanswell3 (1000x150) three times in a sprite that bobs over 50 frames; each stage
 label moves the group 400 px left (the foreground FG1-3 moves 800: parallax), stages 4 and 6 add an additive lightning sprite. Our frames match the file:
 stage 1 shows no swell (as reference/08), stage 2 its rising slope at the right edge, and the bob runs. Asked the owner what looks wrong (NEEDS_HUMAN 7).
+The owner: the animation does not finish; towards its end it skips, in the sail. Causes (both in our player): (1) the arena replays each 10-frame stage segment
+on STOPPED and every replay restarted the sprites in it; now a top-level sprite on screen keeps its own frame count across play() jumps; (2) the 40-frame sail
+sits inside the 60- and 32-frame ship sprites and restarted at every ship loop (the 32-frame one never showed its last 8 frames); now a looping child that spans
+its parent's loop keeps running. Running instances only; single-frame draws unchanged. pamnative T21 (sea, sail in stages 2 and 3; fail before, pass after).
+TODO(verify) these are the engine's rules. Owed: the owner's look on the Vita.
 
 ## Needs the owner (do not attempt, write NEEDS_HUMAN.md and stop)
 Reference clips from the original game, Vita config or plugin changes, any decision

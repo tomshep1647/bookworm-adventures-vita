@@ -23,7 +23,6 @@ but where things sit is my guess: reference/14 and 15 turned out to be battle fr
 When a word does far more damage than the enemy has left ("Whomped!", "Vanquished!", ...), the original zooms the view toward the enemy. I built the zoom, but
 how far, how fast and for how long are guesses. A short clip (phone video is fine) of one overkill from chapter 6 on would let me match it.
 
-## 7. The sea in chapter 3 (T21): what looks wrong?
-I checked the sea layer against the game's own animation file and our frames match it: no sea in the first fight, from the second fight a wave rising at
-the right edge that bobs, lightning in the 4th and 6th fights. So I need your eyes: in which fight, and what do you see? (e.g. it jumps at the stage change,
-it does not move, it is in the wrong place, the lightning is missing, a cut-off edge...). A phone clip of the original's chapter 3 sea would settle it.
+## 7. Chapter 3's sail (T21): fixed, please look
+The skip near the end of the sail's flap came from our player restarting the sail every time the ship animation around it looped (and every time the stage
+segment replayed). Fixed and tested on PC; please check the sail (and the sea) on the Vita in chapter 3's second and third fights.
