@@ -61,6 +61,8 @@ Status: done on PC (attack_test T8; docs/battle_plan.md 17). Owed: the Vita chec
 In our runs Lex's XP stays 0 through the whole chapter (XPLevel 1). AllowXPBar is unset because the tutorial is skipped; find what awards XP in the scripts
 and whether it depends on that, then match the original (a level-up after a few enemies, reference/09 and 10).
 Check: headless chapter run ends with XP > 0 (or a level-up); device screenshot of the XP bar.
+Status: not a bug. As in the original, XP is off through chapter 1: Book1:OnPanComplete opens the XP dialog on the pan to chapter 2's fourth enemy (enemy
+type 1) and its callback sets AllowXPBar; our skipped dialog fires it, and the next kill gives XP (attack_test T11, PC).
 
 ## T9. The battle menu
 The Menu button only logs. Build the pause menu the scripts expect (resume, quit to the main menu); reference/14 and 15 show it.
@@ -72,7 +74,8 @@ symbol (reference/16 shows the layout). Find what draws that text (scripts or C+
 Check: PC frame and device screenshot of the panel next to reference/16.
 Status: done. Cause: our WriteWordWrapped read its last argument (true) as "measure only" and drew nothing; it now means "centre vertically in the
 height" (TODO(verify)). The enemy's summary box: measuring (GetWordWrappedHeight) and drawing now share one wrap, and any text taller than its box is
-logged ("text overruns its box"); no overrun in any Book 1 enemy on PC. Ran on the Vita (driven by the agent): the boss's panel with both attacks named.
+logged ("text overruns its box"); no overrun in any Book 1 enemy on PC. The owner still saw a slight overrun: the measured height was lines x spacing; it is now
+SexyApp's (ascent - padding + descent + spacing per extra line), so the box is ~8 px taller and the last line's descenders fit. Ran on the Vita (driven by the agent): the boss's panel with both attacks named.
 
 ## T13. Status-effect turn counters on Lex (the owner, 2026-11-22)
 An affliction on Lex (e.g. the boss's burn in chapter 1) shows a small number next to its symbol: the turns left. Different enemies give different numbers

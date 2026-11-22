@@ -209,6 +209,19 @@ check(re.search(r"^eval: return gBattleEngine\.mPlayerPtr\.mStatusEffects\[0\] =
 check(re.search(r"MISSING native|^FAIL", out13, re.M) is None, "T13: the status icon with its turns left draws without a missing native or script error")
 check("text overruns its box" not in out13 and "text overruns its box" not in out15, "T12: the boss's attack lore and summary fit their boxes")
 
+# 2m. (T11) XP: chapter 1 gives none, as in the original (the XP bar is switched on by a dialog on the pan to chapter 2's fourth enemy, Book1:OnPanComplete,
+#     enemy type 1); the skipped dialog fires its callbacks, so after it AllowXPBar is set and the next kill gives XP. (T12) the summary's height is the
+#     wrapped text's full height (SexyApp's formula), not lines * spacing.
+outxp = run("DESCRIPTIONAMLKU", "wait 3;eval gBattleEngine.mEnemyPtr:SetHealth(0.25, 3);autoword;wait 0.6;key enter;wait 14;eval return profile.Get('AllowXPBar');"
+            "eval gBattleEngine.mEnemyPtr:SetHealth(0.25, 3);autoword;wait 0.6;key enter;wait 14;eval return gBattleEngine.mPlayerPtr.mXP", ["--start", "2:3"])
+check(re.search(r"^eval: return profile\.Get\('AllowXPBar'\) => true$", outxp, re.M) is not None, "T11: the pan to chapter 2's fourth enemy switches the XP bar on (its skipped dialog's callback)")
+mx = re.search(r"^eval: return gBattleEngine\.mPlayerPtr\.mXP => ([0-9.]+)$", outxp, re.M)
+check(mx is not None and float(mx.group(1)) > 0, "T11: the next kill gives Lex XP (%s)" % (mx.group(1) if mx else "none"))
+check(re.search(r"MISSING native|^FAIL", outxp, re.M) is None and "text overruns its box" not in outxp, "T11: no missing native, script error or text overrun in chapter 2")
+outh = run("DESCRIPTIONAMLKU", "wait 1;eval return gBattleEngine.mEnemyPtr.mLoreFacts.mHeight;eval return FONT_SMALL:GetLineSpacing()", ["--start", "1:6"])
+hh = re.search(r"mLoreFacts\.mHeight => (\d+)", outh); ls = re.search(r"GetLineSpacing\(\) => (\d+)", outh)
+check(hh and ls and int(hh.group(1)) % int(ls.group(1)) != 0 and int(hh.group(1)) > 6 * int(ls.group(1)), "T12: the summary box is sized by the text's full height (%s px), not lines x spacing" % (hh.group(1) if hh else "?"))
+
 # 3. (M6) the used cells are refilled: the board line printed after the attack has 16 letters and no gap
 m = re.search(r"^board: ([A-Z.]{16})$", out11, re.M)
 if "--no-refill" not in sys.argv:

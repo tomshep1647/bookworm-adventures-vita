@@ -1010,6 +1010,7 @@ static int text_width(const Font *f, const char *s, int len) {     /* the width 
     return font_string_width(f, b);
 }
 static int ww_count(const Font *f, const char *s, int width);     /* lines of the shared wrap (ww_layout, below) */
+static int ww_height(const Font *f, int lines, int sp);
 static int a_GetWordWrappedHeight(VM *Lx, Value *a, int n) {   /* (self, text, width, spacing, font) */
     (void)Lx;
     const char *s = str_arg(a, n, 1);
@@ -1017,7 +1018,7 @@ static int a_GetWordWrappedHeight(VM *Lx, Value *a, int n) {   /* (self, text, w
     if (!s || !f) return vm_ret(L, vnum(0));
     int sp = (int)num_arg(a, n, 3, -1);
     if (sp < 0) sp = font_line_spacing(&f->font);
-    return vm_ret(L, vnum(ww_count(&f->font, s, (int)num_arg(a, n, 2, 0)) * sp));
+    return vm_ret(L, vnum(ww_height(&f->font, ww_count(&f->font, s, (int)num_arg(a, n, 2, 0)), sp)));
 }
 /* ---- more graphics calls the battle uses ---- */
 /* SetScale(sx, sy, pivotX, pivotY): the following draws are scaled about the pivot (tiles pop up when hovered). Part of the state stack. */
@@ -1098,7 +1099,7 @@ static void ww_line(WWCtx *c, const char *s, int len, int x, int y, int width, i
  * summary box). */
 static int ww_layout(WWCtx *c, const char *s, int x, int y0, int width, int sp, int just, int draw) {
     const Font *f = c->f;
-    int base = y0 + font_ascent(f), lines = 0, spw = font_string_width(f, " ");
+    int base = y0 + font_ascent(f) - font_ascent_padding(f), lines = 0, spw = font_string_width(f, " ");
     const char *p = s, *ls = s; int lw = 0, ll = 0;                /* current line: start, width so far, length */
     while (1) {
         const char *e = p; int ww;
@@ -1115,6 +1116,13 @@ static int ww_layout(WWCtx *c, const char *s, int x, int y0, int width, int sp, 
     return lines;
 }
 static int ww_count(const Font *f, const char *s, int width) { WWCtx c; memset(&c, 0, sizeof c); c.f = f; return ww_layout(&c, s, 0, 0, width, 1, -1, 0); }
+/* the height wrapped text takes, as SexyApp's Graphics::WriteWordWrapped returns it (from memory of the framework, TODO(verify) against the exe's behaviour):
+ * the first line's ascent (less the ascent padding), the last line's descent (height - ascent), and the line spacing between them. Not lines * spacing:
+ * the creature's summary box is sized from this (+10), and with lines * spacing the last line's descenders hung ~5 px below it (the owner, 2026-11-22). */
+static int ww_height(const Font *f, int lines, int sp) {
+    if (lines <= 0) return 0;
+    return font_ascent(f) - font_ascent_padding(f) + (font_height(f) - font_ascent(f)) + (lines - 1) * sp;
+}
 /* g:WriteWordWrapped(text, x, y, width, height, lineSpacing, justification [, centred]) -> the height used. justification -1 left, 0 centred, 1 right.
  * The last argument (20 call sites pass true, 31 false, 26 nothing): true where the text is meant to sit inside a box of the given height whose top is y
  * (an attack's lore plate, a banner), false where it is top-aligned (often with a "no limit" height such as 2332): read as "centre vertically in the
@@ -1135,17 +1143,18 @@ static int g_WriteWordWrapped(VM *Lx, Value *a, int n) {
     if (sp < 0) sp = font_line_spacing(&f->font);
     WWCtx c = {gx, st, &f->font, g_man.res[f->res].id, st->color};
     int lines = ww_layout(&c, s, x, y, width, sp, just, 0);
-    if (centre) y += (height - lines * sp) / 2;
+    int th = ww_height(&f->font, lines, sp);
+    if (centre) y += (height - th) / 2;
     c.col = st->color;
     ww_layout(&c, s, x, y, width, sp, just, 1);
-    if (!centre && height > 0 && lines * sp > height + 2) {
+    if (!centre && height > 0 && th > height + 10) {      /* the box is drawn 10 px taller than the height it is given (PAMBasedEnemy:DrawLore) */
         static unsigned long seen[64]; static int ns;
         unsigned long hsh = 5381; for (const char *q = s; *q; q++) hsh = hsh * 33 + (unsigned char)*q;
         int known = 0; for (int i = 0; i < ns; i++) if (seen[i] == hsh) known = 1;
         if (!known) { if (ns < 64) seen[ns++] = hsh; eng_ww_overrun++;
-            eng_log("text overruns its box: %d lines x %d px = %d px in a box of %d px (width %d, at %d,%d)", lines, sp, lines * sp, height, width, x, y); }
+            eng_log("text overruns its box: %d lines, %d px in a box of %d px (width %d, at %d,%d)", lines, th, height, width, x, y); }
     }
-    return vm_ret(L, vnum(lines * sp));
+    return vm_ret(L, vnum(th));
 }
 /* sexy.GetOffsetRectFromImage(image) -> x, y, w, h: the bounding box of the image's visible pixels (Book:LoadChapterSelScreenResources gives a chapter its
  * map hit area from IMAGE_Bn_ICONMASKm). Visible = alpha > 0 and not black (a mask is white where it counts). TODO(verify): the original's rule. */
