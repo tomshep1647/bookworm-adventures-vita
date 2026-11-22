@@ -501,6 +501,14 @@ static void cursor_fix(void) {
     g_cursor = c;
     if (g_cur_pad && !g_focus) set_hover(c);
 }
+/* T30: a sound resource by its global name (the C++ board's sounds: no script plays SOUND_TILE_SELECT) */
+static void play_snd(const char *global, double semis) {
+    Value v = global_v(global);
+    if (eng_audio_on && v.t == T_TABLE) audio_play(hidden_id(v, "__snd"), 1, 0, semis, 0);
+}
+/* the player's own picks and removals: TILE_SELECT on a pick (the owner, 2026-11-22: "missing the noise of selecting word tiles"); a removal plays it
+ * 4 semitones lower. TODO(verify) the original's removal sound and whether the pitch rose with the word's length */
+static int g_snd_word = 1;
 static void select_tile(int i) {
     if (!on_board(i) || g_submitted || g_nword >= GRID_N * GRID_N) return;
     double x, y;
@@ -509,6 +517,7 @@ static void select_tile(int i) {
     if (call_global_m("gTileEngine", "CanSelect", args, 3, &ok) < 0 || ok.t != T_BOOL || !ok.v.b) { eng_log("board rule: CanSelect said no (the player's turn is not idle yet?)"); return; }
     set_hover(-1);
     g_word[g_nword++] = i;
+    if (g_snd_word) play_snd("SOUND_TILE_SELECT", 0);
     Value t = tile_lua(i), a = vbool(1);
     if (t.t == T_TABLE) call_m(t, "Selected", &a, 1, NULL);
     layout();
@@ -801,10 +810,10 @@ void eng_battle_mouse(int x, int y, int button, int down) {
     if (g_levelup_mode) return;                                         /* the level-up screen: the click was the scripts' (it dismisses it) */
     if (button == 1 && g_be_state == 2 && in_grid_rect(x, y) && player_stunned()) { stun_dismiss("a click on it"); return; }
     if (g_submitted) return;                                            /* the word is out: nothing to select or clear until the attack is over */
-    if (button == 3) { if (g_nword) deselect_from(0); return; }        /* readme: right-click returns all tiles (the owner's description differs: question 2) */
+    if (button == 3) { if (g_nword) { play_snd("SOUND_TILE_SELECT", -4); deselect_from(0); } return; }        /* readme: right-click returns all tiles (the owner's description differs: question 2) */
     if (button != 1) return;
     int k = hit_row(x, y);
-    if (k >= 0) { deselect_from(k); return; }
+    if (k >= 0) { play_snd("SOUND_TILE_SELECT", -4); deselect_from(k); return; }
     int i = hit_grid(x, y);
     if (i >= 0) { select_tile(i); return; }
     if (x >= ATK_X && x < ATK_X + 244 && y >= ATK_Y && y < ATK_Y + 60) { g_attack_down = 1; do_attack(); }
@@ -1013,8 +1022,8 @@ void eng_battle_key(int key) {
     }
     switch (key) {
     case GFX_KEY_ENTER: case GFX_KEY_4: case GFX_KEY_SQUARE: do_attack(); break;                 /* readme: Enter or 4; Vita: square */
-    case GFX_KEY_BACKSPACE: case GFX_KEY_CIRCLE: if (g_nword && !g_submitted) deselect_from(g_nword - 1); break;  /* the last tile */
-    case GFX_KEY_TRIANGLE: if (g_nword && !g_submitted) deselect_from(0); break;
+    case GFX_KEY_BACKSPACE: case GFX_KEY_CIRCLE: if (g_nword && !g_submitted) { play_snd("SOUND_TILE_SELECT", -4); deselect_from(g_nword - 1); } break;  /* the last tile */
+    case GFX_KEY_TRIANGLE: if (g_nword && !g_submitted) { play_snd("SOUND_TILE_SELECT", -4); deselect_from(0); } break;
     case GFX_KEY_L: scramble_pressed("L"); break;
     case GFX_KEY_LEFT: case GFX_KEY_RIGHT: case GFX_KEY_UP: case GFX_KEY_DOWN: {   /* D-pad cursor over the grid's tiles; the hover glow and our frame (cursor_draw) show it */
         unsigned char occ[GRID_N * GRID_N];
