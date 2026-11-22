@@ -99,6 +99,10 @@ enemy 5, the boss, the chapter's end, the map, Continue, chapter 2 started (rest
 Chapter 4 enemy 1: missing CObj:ScrambleUseNormalForDisabled. Chapter 6 enemy 1: missing CObj:MaxAlpha. Chapter 7 enemies 2-6: one enemy class is not
 loaded (script errors every frame); check whether this is only a --start artifact (the chapter's earlier enemies load it) or real.
 Check: the sweep (build/battle --start C:E for Book 1) shows no MISSING and no FAIL.
+Status: done on PC. `python3 -P tools/sweep.py` starts every Book 1 enemy (60 battles) plus one run through the Hydra's 7 heads: 0 problems. Fixed: engine objects
+report type() "userdata" as LuaPlus's C++ objects did, so common.DeepCopy no longer copies an image into a bare table (Manticore, Harpy Witch: an effect's copied
+text image lost GetCelHeight); CObj:ScrambleUseNormalForDisabled and tile:MaxAlpha (the chapter 4 and 6 tutorials). Chapter 7 is one boss battle, the heads in
+turn (the owner): 7:2+ was only a --start artifact.
 
 ## T17. No way out of a stun (the owner, 2026-11-22) [done]
 A stunned Lex cannot select tiles; UpdateState waits for mPlayerPtr.mScrambled (BattleEngine.lua:2790). The owner: a stun just skips a turn, and Scramble only
@@ -108,7 +112,7 @@ replaced, ScrambleComplete; gBoard:Scramble) for chapter 4 on. attack_test T17. 
 Revised (the owner, 2026-11-22): the stun screen ("Stunned! You lose one turn! (Click here to continue.)") stays until dismissed; nothing happens by itself.
 A click/tap on the grid or Cross skips the turn and keeps the letters; Scramble (lit from chapter 4) skips it and re-deals. attack_test T17; the device
 loop presses Cross on it. Ran on the Vita (driven by the agent), --start 3:1 --short: three stuns, each up ~45 s until Cross, then dismissed; no errors.
-Owed: the scramble's own animation; the tap path on the device (tested on PC only).
+Owed: the scramble's own animation; the tap path on the device (tested on PC only). The owner (2026-11-22): the stun mechanic is right.
 
 ## T18. Polyphemus's tile smash did nothing (the owner, 2026-11-22) [done]
 Every tile attack (smash, lock, fire, poison, steal, vowel-to-consonant) asks gBoard:GetRandomizedTiles(); it was missing. Added (all tiles, shuffled), and
@@ -119,6 +123,10 @@ Frame times average 17-18 ms, but many 10 s windows have 5-37 frames over 25 ms.
 present ~6.5 ms) is just over the 16.7 ms budget in chapter 2's arena, so the frame waits a whole extra vblank (33 ms): a steady stutter; (2) single updates
 of 40-68 ms (stage changes and attacks, as in T3). Next: profile chapter 2's draw (the arena's layers) and why present takes 6-7 ms; aim for < 14 ms of work.
 Check: a device run of chapter 2 with fewer than 1 frame in 100 over 25 ms.
+
+## T20. Gem tiles in play (the owner asked, 2026-11-22)
+Gems unlock after chapter 5 (AllowGems). The damage bonus is tested (attack_test); their spawn on long words, look and effects (poison, heal, freeze...) are not
+seen in a real game yet. Check on PC with a profile that has gems on (chapter 6+), then a device screenshot of a gem on the board and its effect.
 
 ## Needs the owner (do not attempt, write NEEDS_HUMAN.md and stop)
 Reference clips from the original game, Vita config or plugin changes, any decision

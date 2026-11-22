@@ -365,6 +365,7 @@ static void perm_names(void) {
  * open-addressing hash part for everything else. Invariant: the hash never holds an integer key in
  * [0, asize] (a key equal to asize grows the array instead), which keeps table_len() trivial. */
 Table *vm_newtable(void) { return (Table *)gc_new(sizeof(Table), GCT_TABLE); }
+void vm_set_userdata(Table *t) { t->udata = 1; }
 void vm_setmeta(Table *t, Table *mt) { t->meta = mt; if (mt) gc_barrier(&t->gc, vtab(mt)); }
 
 static uint32_t hashval(Value k) {
@@ -1159,7 +1160,7 @@ static int b_print(VM *L, Value *a, int n) {
     for (int i = 0; i < n; i++) { if (i) putchar('\t'); fputs(vm_tostr(L, a[i], b, sizeof b), stdout); }
     putchar('\n'); return 0;
 }
-static int b_type(VM *L, Value *a, int n) { if (!n) vm_error(L, "bad argument to type"); return vm_ret(L, vstr(vm_cstr(a[0].t == T_NOSELF ? "nil" : vm_typename(a[0].t)))); }
+static int b_type(VM *L, Value *a, int n) { if (!n) vm_error(L, "bad argument to type"); return vm_ret(L, vstr(vm_cstr(a[0].t == T_NOSELF ? "nil" : (a[0].t == T_TABLE && a[0].v.h->udata) ? "userdata" : vm_typename(a[0].t)))); }
 static int b_tostring(VM *L, Value *a, int n) { char b[64]; if (!n) vm_error(L, "bad argument to tostring"); return vm_ret(L, vstr(vm_cstr(vm_tostr(L, a[0], b, sizeof b)))); }
 static int b_tonumber(VM *L, Value *a, int n) {
     double d;

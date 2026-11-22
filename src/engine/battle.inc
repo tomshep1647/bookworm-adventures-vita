@@ -195,6 +195,13 @@ static int c_GridGetTile(VM *Lx, Value *a, int n) {      /* (col, row) -> the ti
     return vm_ret(L, g_grid[row * GRID_N + col]);
 }
 static int c_SetScrambleVisible(VM *Lx, Value *a, int n) { (void)Lx; g_scramble_visible = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
+/* the chapter 4 tutorial (Tutorial.lua:160/242, BattleEngine.lua:4907): while true, a disabled Scramble button keeps its normal look (it is still disabled).
+ * TODO(verify) against the original; inferred from the name and the call sites. */
+static int g_scramble_normal_look;
+static int c_ScrambleUseNormalForDisabled(VM *Lx, Value *a, int n) { (void)Lx; g_scramble_normal_look = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
+/* tile:MaxAlpha() (Tutorial.lua:819, the free gem in chapter 6, after the Lua tile's SetAlpha(255)): the C++ tile's alpha to full. Our tiles are always drawn
+ * opaque, so nothing to do. TODO(verify) */
+static int c_MaxAlpha(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return 0; }
 static int c_SetScrambleDisabled(VM *Lx, Value *a, int n) { (void)Lx; g_scramble_disabled = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
 static int c_SetAttackDisabled(VM *Lx, Value *a, int n) { (void)Lx; g_attack_disabled = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
 /* ---- the dictionary (data/compressed.txt, format verified in CLAUDE.md): optional decimal prefix length + suffix per line, the prefix carries over when
@@ -853,7 +860,7 @@ static void board_draw_buttons(Painter *pt) {
     int lit = attack_lit(), over = (g_mx >= ATK_X && g_mx < ATK_X + 244 && g_my >= ATK_Y && g_my < ATK_Y + 60) || g_focus == GC_FOCUS_ATTACK;   /* pad focus: the hover cel */
     if (lit && g_attack_fx) pam_anim_draw(g_attack_fx, pt, (float)(ATK_X - 32), (float)(ATK_Y - 10), NULL);
     draw_cel(pt, "IMAGE_BUTTON_ATTACK", !lit ? 3 : g_attack_down ? 2 : over ? 1 : 0, ATK_X, ATK_Y);
-    draw_cel(pt, "IMAGE_BUTTON_SCRAMBLE", !g_scramble_visible || g_scramble_disabled ? 3 : 0, 64, 564);
+    draw_cel(pt, "IMAGE_BUTTON_SCRAMBLE", !g_scramble_visible || (g_scramble_disabled && !g_scramble_normal_look) ? 3 : 0, 64, 564);
     draw_cel(pt, "IMAGE_BUTTON_MENU", 0, 571, 564);
 }
 static int g_word_drawn, g_word_behind;   /* word-row tiles drawn in the last frame, and whether behind the creatures (tests: eng_battle_word_drawn) */
@@ -1554,7 +1561,7 @@ static void battle_register(void) {
         vm_setmeta(ct, cmt);
         table_sets(L, L->globals, "convpanel", vtab(ct));
     }
-    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_HasOverlays}, {"IsHilited", c_IsHilited}, {"Hilite", c_Hilite}, {"LuaSetScale", c_noop}, {"IsSelected", c_false}, {"ValidateWord", c_ValidateWord}, {"DeselectAllTiles", c_DeselectAllTiles}, {"RehupMouse", c_RehupMouse}, {"AddOverlayCallback", c_AddOverlayCallback}, {"RemoveOverlayCallback", c_RemoveOverlayCallback}, {"CursorIsOverGrid", c_false}, {"GetRow", c_GetRow}, {"GetCol", c_GetCol}, {"IsFalling", c_IsFalling},
+    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"ScrambleUseNormalForDisabled", c_ScrambleUseNormalForDisabled}, {"MaxAlpha", c_MaxAlpha}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_HasOverlays}, {"IsHilited", c_IsHilited}, {"Hilite", c_Hilite}, {"LuaSetScale", c_noop}, {"IsSelected", c_false}, {"ValidateWord", c_ValidateWord}, {"DeselectAllTiles", c_DeselectAllTiles}, {"RehupMouse", c_RehupMouse}, {"AddOverlayCallback", c_AddOverlayCallback}, {"RemoveOverlayCallback", c_RemoveOverlayCallback}, {"CursorIsOverGrid", c_false}, {"GetRow", c_GetRow}, {"GetCol", c_GetCol}, {"IsFalling", c_IsFalling},
                                 {"CreateTile", c_CreateTile}, {"DeleteTile", c_DeleteTile}, {"Scramble", c_Scramble}, {"GetRandomizedTiles", c_GetRandomizedTiles},
                                 /* the BookManager widget (the map, T10) */
                                 {"SetButtonState", c_SetButtonState}, {"GetButtonX", c_GetButtonX}, {"GetButtonY", c_GetButtonY}, {"GetButtonW", c_GetButtonW}, {"GetButtonH", c_GetButtonH},
@@ -2087,7 +2094,7 @@ static void battle_reset(void) {
     ticksched_reset(&g_ts);
     g_nhint = 0;
     for (int i = 0; i < GRID_N * GRID_N; i++) g_grid[i] = NILV;
-    g_attack_disabled = 0; g_scramble_visible = 1; g_scramble_disabled = 0;
+    g_attack_disabled = 0; g_scramble_visible = 1; g_scramble_disabled = 0; g_scramble_normal_look = 0;
     memset(g_tm, 0, sizeof g_tm);
     g_nword = 0; g_valid = 0; g_hover = -1; g_cursor = -1; g_mx = g_my = -1; g_attack_down = 0;
     if (g_attack_fx) { pam_anim_free(g_attack_fx); g_attack_fx = NULL; }

@@ -132,6 +132,7 @@ static Table *new_class(const char *name, const Reg *methods, const char *const 
 static Value new_object(Table *mt, const char *field, int id) {
     Table *t = vm_newtable();
     vm_setmeta(t, mt);
+    vm_set_userdata(t);                 /* C++ objects were userdata: common.DeepCopy must not copy them (T16: a copied effect's text image lost its methods) */
     table_sets(L, t, field, vnum(id));
     return vtab(t);
 }

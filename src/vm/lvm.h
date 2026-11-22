@@ -32,7 +32,7 @@ struct Str { Str *next; uint32_t hash; int len; uint8_t marked, ci; char s[1]; }
 
 typedef struct { Value k, v; } Node;
 struct Table { GCHdr gc; Value *arr; int asize; Node *node; int cap, used; Table *meta;   /* arr: keys 0..asize-1 */
-               unsigned char icase, icase_dirty; int site; };   /* site: the NEWTABLE that made it (size hints, lvm.c), 0 = none */   /* setprot 'i': case-insensitive string-key reads (lvm.c icase_get) */
+               unsigned char icase, icase_dirty, udata; int site; };   /* udata: an engine object (type() says "userdata", vm_set_userdata) */   /* site: the NEWTABLE that made it (size hints, lvm.c), 0 = none */   /* setprot 'i': case-insensitive string-key reads (lvm.c icase_get) */
 
 struct Proto {
     GCHdr gc;
@@ -152,7 +152,8 @@ typedef struct {
  * Call it where nothing from C is in flight (between frames). vm_gc_collect stays a full collection. */
 int vm_gc_step(VM *L, double budget_s);
 int vm_gc_state(void);
-void vm_setmeta(Table *t, Table *mt);    /* sets t's metatable (with the collector's write barrier: never assign t->meta directly) */
+void vm_setmeta(Table *t, Table *mt);
+void vm_set_userdata(Table *t);    /* type(t) reports "userdata": engine objects were C++ userdata in LuaPlus, so scripts' DeepCopy copies them by reference */    /* sets t's metatable (with the collector's write barrier: never assign t->meta directly) */
 /* One record per completed collection. cause: 'A' automatic (hard threshold, at a safepoint), 'S' a script called collectgarbage(), 'H' the host called
  * vm_gc_collect, 'F' vm_gc_freeze, 'I' an incremental cycle finished in vm_gc_step. src/line: the Lua function running at that moment ("" = none).
  * The hook is called at the end of each collection and must not call into the VM; vm_gc_events copies the last ones (oldest first). */
