@@ -20,6 +20,7 @@ typedef struct {
     int hover;                  /* MM_* under the mouse, -1 none */
     int focus;                  /* keyboard selection, -1 none */
     int pressed;                /* button under a held mouse button, -1 none */
+    int voiced;                 /* T30: the item whose name was last spoken (-1 none): a new highlight speaks once */
     Pam *lex_pam;               /* images/pam/mmlex.pam, NULL until mm_load_anim succeeds */
     PamAnim *lex;               /* the idle loop: plays `idle`, restarts it on STOPPED */
 } MainMenu;

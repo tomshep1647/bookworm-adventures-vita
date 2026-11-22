@@ -30,12 +30,15 @@ static void eng_to_log(const char *line) { log_line("engine: %s", line); }
 static double clock_now(void) { return g_cfg->now(); }
 
 int menuapp_battle_enabled = 1;   /* tests/vitamenu.c turns it off: it taps Adventure twice to check input, not to play */
+static double g_quit_at;      /* T30: quit once "Don't leave me!" has played (or after 3 s) */
 static int g_want_battle;     /* Adventure was activated: the next frame starts the first battle (map and loading screen skipped) */
 static int g_engine_used;     /* T9: a battle ran and was quit to the main menu: the next Adventure starts a fresh engine (eng_restart) */
 static void activate(int b) {
     if (b < 0) return;
     log_line("activated %s%s", mm_name(b), b == MM_QUIT ? " -> quit" : b == MM_ADVENTURE && menuapp_battle_enabled ? " -> the first battle (map and loading screen skipped)" : " -> not built yet");
-    if (b == MM_QUIT) g_quit = 1;   /* TODO(verify): the original asked "really quit?" first (MM_REALLY_QUIT_*, not built) */
+    if (b == MM_QUIT) {   /* "Don't leave me!" (the owner: on YES to "really quit?"; that dialog is not built, so on Quit), then quit when it ends */
+        if (eng_play_sound("SOUND_MM_DONTLEAVE")) g_quit_at = g_cfg->now() + 3.0; else g_quit = 1;
+    }
     if (b == MM_ADVENTURE && menuapp_battle_enabled && !g_want_battle) { g_want_battle = 1; curtain_close(); }   /* the battle loads once the curtain is closed */
 }
 
@@ -276,6 +279,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
     mm_read_profile(&m);
     log_line("Lex animation (mmlex.pam): %s", mm_load_anim(&m) == 0 ? "loaded" : "NOT loaded, menu has no Lex");
     m.focus = mm_default_focus(&m);    /* D-pad starts on Adventure; the first touch or mouse move clears it */
+    m.voiced = m.focus;                /* T30: the starting highlight is not announced (only a highlight the player moves to) */
     log_line("first focus: %s", mm_name(m.focus));
     if (gfx_init("Bookworm Adventures (rebuild)", W, H, 960, 544) != 0) { log_line("gfx_init failed"); return -1; }
     log_line("gfx: %s", gfx_describe());
@@ -519,6 +523,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
         if (g_debug) mm_debug_paint(&m, &gp.base, g_have_touch, g_tx, g_ty);
         curtain_tick(1.0 / 60);          /* one 60 Hz frame (the menu is vblank-locked) */
         eng_audio_tick(1.0 / 60);
+        if (g_quit_at > 0 && (!eng_sound_playing("SOUND_MM_DONTLEAVE") || cfg->now() > g_quit_at)) g_quit = 1;
         curtain_draw(&gp.base);
         double b = cfg->now();
         gfx_end_canvas();                                     /* bilinear canvas -> screen, letterboxed */

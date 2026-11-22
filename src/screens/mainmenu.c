@@ -39,6 +39,7 @@ void mm_init(MainMenu *m, const char *profile_name) {
     memset(m, 0, sizeof *m);
     snprintf(m->name, sizeof m->name, "%s", profile_name ? profile_name : "");
     m->hover = m->focus = m->pressed = -1;
+    m->voiced = -1;
     m->unlocked[MM_ADVENTURE] = m->unlocked[MM_HALLOFFAME] = m->unlocked[MM_OPTIONS] = m->unlocked[MM_QUIT] = 1;
     m->unlocked[MM_CHANGE_USER] = 1;
 }
@@ -75,7 +76,18 @@ int mm_load_anim(MainMenu *m) {
     pam_anim_play(m->lex, "idle");
     return 0;
 }
-void mm_update(MainMenu *m, double dt) { if (m->lex) pam_anim_run(m->lex, dt); }
+/* T30: each item says its name when it becomes highlighted (the owner, 2026-11-22); the sounds' ids from resources.xml (MM_TOK = Tome of Knowledge,
+ * MM_HS = Hall of Fame). Locked items say nothing. TODO(verify) whether the change-user link spoke. */
+static const char *const MM_VOICE[MM_COUNT] = {[MM_ADVENTURE] = "SOUND_MM_ADVENTURE", [MM_MINIGAMES] = "SOUND_MM_MINIGAMES", [MM_ARENA] = "SOUND_MM_ARENA",
+    [MM_HALLOFFAME] = "SOUND_MM_HS", [MM_OPTIONS] = "SOUND_MM_OPTIONS", [MM_QUIT] = "SOUND_MM_QUIT", [MM_TOME] = "SOUND_MM_TOK"};
+void mm_update(MainMenu *m, double dt) {
+    if (m->lex) pam_anim_run(m->lex, dt);
+    int h = m->focus >= 0 ? m->focus : m->hover;
+    if (h != m->voiced) {
+        if (h >= 0 && h < MM_COUNT && m->unlocked[h] && MM_VOICE[h]) eng_play_sound(MM_VOICE[h]);
+        m->voiced = h;
+    }
+}
 void mm_free(MainMenu *m) {
     if (m->lex) pam_anim_free(m->lex);      /* frees the Pam with its last anim */
     m->lex = NULL; m->lex_pam = NULL;

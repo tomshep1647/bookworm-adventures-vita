@@ -63,7 +63,9 @@ extern int eng_slow_tick_prof;                     /* updates slower than this a
 int eng_battle_over(void);
 extern int eng_audio_on;                            /* T30: the host opened a sound device (audio.h) */
 void eng_music_menu(void);                          /* T30: the main menu's song */
-void eng_audio_tick(double dt);                     /* T30: delayed/chained sounds and the music queue; every frame */
+void eng_audio_tick(double dt);
+int eng_play_sound(const char *global);             /* T30: a SOUND_* by name (the C++ screens); 1 if it plays */
+int eng_sound_playing(const char *global);                     /* T30: delayed/chained sounds and the music queue; every frame */
 int eng_battle_quit_wanted(void);                   /* T9: the battle menu's Quit To Main Menu was confirmed and the curtain is closed: the host shows the main menu; the next
                                                      * Adventure needs a fresh engine (eng_restart) */
 int eng_battle_menu_open(void);                     /* T9: 0 closed, 1 the menu, 2 "are you sure?" */

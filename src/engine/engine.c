@@ -1075,6 +1075,13 @@ static int a_PlaySongWhenDone(VM *Lx, Value *a, int n) {
     return 0;
 }
 void eng_audio_tick(double dt) { if (eng_audio_on) audio_tick(dt); }
+int eng_play_sound(const char *global) {         /* a SOUND_* resource by its global name (the C++ screens' sounds); 1 if it plays */
+    Value v = table_gets(L->globals, global);
+    int ok = eng_audio_on && v.t == T_TABLE && audio_play(hidden_id(v, "__snd"), 1, 0, 0, 0) >= 0;
+    eng_log("sound: %s%s", global, ok ? "" : " (not played)");
+    return ok;
+}
+int eng_sound_playing(const char *global) { Value v = table_gets(L->globals, global); return eng_audio_on && v.t == T_TABLE && audio_is_playing(hidden_id(v, "__snd")); }
 void eng_music_menu(void) { char p[64]; if (eng_audio_on && music_path(MENU_POS, p, sizeof p)) audio_music_play(p, 1.0, 1); }
 
 static void register_all(void) {
