@@ -105,7 +105,10 @@ A stunned Lex cannot select tiles; UpdateState waits for mPlayerPtr.mScrambled (
 comes with chapter 4 (Circe's island). So: while Scramble is grey and a status effect on Lex forbids attacking (both creatures idle), his turn is skipped by
 itself after 1.2 s (mScrambled set, no tiles change; the delay TODO(verify)). Scramble itself is built too (CanScrambleTiles, gBattleEngine:Scramble, all tiles
 replaced, ScrambleComplete; gBoard:Scramble) for chapter 4 on. attack_test T17. Ran on the Vita (driven by the agent): chapter 3's stun skipped.
-Owed: the scramble's own animation; whether a stun with Scramble lit (chapter 4+) also skipped by itself.
+Revised (the owner, 2026-11-22): the stun screen ("Stunned! You lose one turn! (Click here to continue.)") stays until dismissed; nothing happens by itself.
+A click/tap on the grid or Cross skips the turn and keeps the letters; Scramble (lit from chapter 4) skips it and re-deals. attack_test T17; the device
+loop presses Cross on it. Ran on the Vita (driven by the agent), --start 3:1 --short: three stuns, each up ~45 s until Cross, then dismissed; no errors.
+Owed: the scramble's own animation; the tap path on the device (tested on PC only).
 
 ## T18. Polyphemus's tile smash did nothing (the owner, 2026-11-22) [done]
 Every tile attack (smash, lock, fire, poison, steal, vowel-to-consonant) asks gBoard:GetRandomizedTiles(); it was missing. Added (all tiles, shuffled), and

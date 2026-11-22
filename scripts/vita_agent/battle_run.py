@@ -55,6 +55,7 @@ def best_word(board, words):
     for w in words:
         if len(w) < 3 or len(w) > (3 if SHORT else 16): continue
         need = w.replace("QU", "Q")
+        if len(need) < 3: continue                     # the game wants 3 tiles: QUA (Qu + A) leaves Attack grey (device run 2026-11-22)
         cells, used, ok = [], set(), True
         for ch in need:
             i = next((i for i, c in enumerate(tiles) if c == ch and i not in used), None)
@@ -108,6 +109,7 @@ def main():
     if not m: say("no board in the log: is the battle up?"); return 1
     board = m[-1].group(1)
     dead = 0
+    prev_mark = 0
     if DEFEAT: return defeat(board, words, txt)
     for turn in range(1, TURNS + 1):
         txt = log_text()
@@ -116,6 +118,21 @@ def main():
         mark = len(txt)
         if QUICK:
             press("SELECT"); time.sleep(0.5); press("CIRCLE"); time.sleep(0.5); press("SELECT"); time.sleep(0.5)
+        if re.search(r"stunned: the stun screen is up", txt[prev_mark:]):   # T17: the stun screen stays until dismissed; Cross skips Lex's turn
+            say("turn %d: Lex is stunned; screenshot, then Cross" % turn)
+            agent("screen", "capture", "--output", "%s/stun_%d.jpg" % (OUT, turn), check=False)
+            press("CROSS")
+            m, txt = wait_for(r"stunned: the stun screen dismissed.*$", prev_mark, 15)
+            say("turn %d: %s" % (turn, m.group(0).split("] ", 1)[-1] if m else "no dismissal line within 15 s"))
+            if not m: return 1
+            t0 = time.time()
+            while time.time() - t0 < 40 and len(re.findall(r"battle state: SWAP -> IDLE", txt[m.end() + prev_mark:])) < 1:
+                time.sleep(2); txt = log_text()
+            prev_mark = len(txt); time.sleep(3)
+            latest = re.findall(r"(?:the 4x4 board|refilled:) ([A-Z]{16})", txt)
+            if latest: board = latest[-1]
+            continue
+        prev_mark = mark
         b = best_word(board, words)
         if not b: say("turn %d: no word on %s" % (turn, board)); return 1
         val, word, cells = b

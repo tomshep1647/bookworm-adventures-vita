@@ -67,6 +67,10 @@ static void mb_init(void);
 static void map_mouse(int x, int y, int button, int down);
 static void map_key(int key);
 static int map_open_chapters(int *nums, int max);
+static int g_be_state;                 /* the BattleEngine state (defined with the state names below) */
+static int player_stunned(void);
+static void stun_dismiss(const char *how);
+static int in_grid_rect(int x, int y);
 extern int eng_debug_chapter, eng_debug_stage;
 static TickSched g_ts;                 /* the 100 Hz schedule (eng_battle_update) */
 static Value g_screen_g = {0};
@@ -621,6 +625,7 @@ void eng_battle_mouse(int x, int y, int button, int down) {
     }
     if (button == 1 && !down) { g_attack_down = 0; return; }
     if (!down) return;
+    if (button == 1 && g_be_state == 2 && in_grid_rect(x, y) && player_stunned()) { stun_dismiss("a click on it"); return; }
     if (g_submitted) return;                                            /* the word is out: nothing to select or clear until the attack is over */
     if (button == 3) { if (g_nword) deselect_from(0); return; }        /* readme: right-click returns all tiles (the owner's description differs: question 2) */
     if (button != 1) return;
@@ -636,7 +641,6 @@ void eng_battle_mouse(int x, int y, int button, int down) {
  * (BattleEngine.lua:2790), and the owner's reference/20 shows Scramble lit during a stun. TODO(verify): the original's scramble animation (here the tiles just
  * fall in) and whether ScrambleComplete came after the tiles landed (here at once). */
 static int g_scrambling;
-static int g_be_state;                 /* the BattleEngine state (defined with the state names below) */
 static void board_scramble(const char *how) {
     if (g_submitted || g_scrambling) return;
     g_scrambling = 1;
@@ -677,7 +681,7 @@ static void scramble_pressed(const char *how) {
     if (g_submitted) return;
     int stunned = player_stunned();
     if (!g_scramble_visible || g_scramble_disabled) {
-        eng_log("scramble (%s): the button is disabled (grey), nothing happens%s", how, stunned ? " (Lex is stunned: his turn is skipped by itself)" : ""); return;
+        eng_log("scramble (%s): the button is disabled (grey), nothing happens%s", how, stunned ? " (Lex is stunned: a click on the stun screen skips his turn)" : ""); return;
     }
     if (!script_true("gBattleEngine", "CanScrambleTiles")) { eng_log("scramble (%s): not now (CanScrambleTiles false)", how); return; }
     board_scramble(how);
@@ -694,23 +698,27 @@ static int c_GetRandomizedTiles(VM *Lx, Value *a, int n) {
     eng_log("board: GetRandomizedTiles: %d tiles in random order (a tile attack)", k);
     return k < RBUF ? k : RBUF;
 }
-/* A stunned (or frozen...) Lex while Scramble is grey: his turn is skipped. The owner (2026-11-22): a stun just skips a turn; Scramble only comes with chapter
- * 4 (Book 1's StunEffect:EndTurn re-enables it from chapter 4 on). UpdateState waits for mPlayerPtr.mScrambled, so the C++ set it (no tiles change). After
- * STUN_SKIP_S of idle so the stun can be seen. TODO(verify): the original's delay, and whether it also skipped while Scramble was lit (here: the player
- * scrambles, as reference/20 shows the button lit during a stun in chapter 5). */
-#define STUN_SKIP_S 1.2
-static double g_stun_idle;
-static void stun_skip_tick(double dt) {
-    if (g_be_state != 2 || g_submitted || g_scrambling || (g_scramble_visible && !g_scramble_disabled) || !player_stunned()) { g_stun_idle = 0; return; }
-    g_stun_idle += dt;
-    if (g_stun_idle < STUN_SKIP_S) return;
-    g_stun_idle = 0;
+/* The stun screen (the owner, 2026-11-22): while a status effect keeps Lex from attacking, its overlay covers the 4x4 grid and stays until the player dismisses it:
+ * a click on it skips his turn and keeps the letters; Scramble (lit from chapter 4) skips it and re-deals them. UpdateState waits for mPlayerPtr.mScrambled
+ * (BattleEngine.lua:2790): the dismissal sets it with no tile change. On the Vita: a tap on the grid, or Cross while the focus is not on a button. */
+static void stun_dismiss(const char *how) {
     Value lex = idx_get(global_v("gBattleEngine"), "mPlayerPtr");
     Value sc = idx_get(lex, "mScrambled");
     if (lex.t != T_TABLE || (sc.t == T_BOOL && sc.v.b)) return;
     table_sets(L, lex.v.h, "mScrambled", vbool(1));
     deselect_from(0);
-    eng_log("stunned: Lex cannot attack and Scramble is grey: his turn is skipped");
+    eng_log("stunned: the stun screen dismissed (%s): Lex's turn is skipped, the letters stay", how);
+}
+/* one log line when the stun screen comes up (the device loop waits for it, scripts/vita_agent/battle_run.py) */
+static int g_stun_shown;
+static void stun_screen_tick(void) {
+    int up = g_be_state == 2 && !g_submitted && !g_scrambling && player_stunned();
+    if (up && !g_stun_shown) eng_log("stunned: the stun screen is up (Lex cannot attack; a click on the grid or Cross dismisses it)");
+    g_stun_shown = up;
+}
+static int in_grid_rect(int x, int y) {
+    double x0, y0; cell_xy(0, &x0, &y0);
+    return x >= x0 && x < x0 + GRID_N * 50 && y >= y0 && y < y0 + GRID_N * 50;
 }
 static int c_Scramble(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; board_scramble("gBoard:Scramble"); return 0; }
 /* X on a focused button (T2). Attack does what a click does (nothing while it is grey); Scramble as L; the battle menu is not built yet. */
@@ -764,6 +772,7 @@ void eng_battle_key(int key) {
         break; }
     case GFX_KEY_CROSS: case GFX_KEY_SPACE:
         if (g_focus) { g_cur_pad = 1; focus_activate(); break; }
+        if (g_be_state == 2 && player_stunned()) { stun_dismiss("Cross"); break; }
         if (g_cursor >= 0 && on_board(g_cursor) && !g_submitted) { g_cur_pad = 1; select_tile(g_cursor); (void)n; }
         break;
     default: break;
@@ -1652,7 +1661,7 @@ int eng_battle_update(double dt) {
     }
     g_bst.ticks += (unsigned long)run; g_bst.frames++; g_cur_ticks += (unsigned long)run;
     focus_check();
-    stun_skip_tick(dt);
+    stun_screen_tick();
     if (run > 0) tile_pool_fill(1);           /* one tile per frame back into the pool (~4 ms on the Vita) */
     Value fr = vnum(run > 0 ? run : 0);       /* UpdateF(frac): the number of updates this frame made (SexyApp passes the fraction of an update; TODO(verify)) */
     call_global_m("gBattleEngine", "UpdateF", &fr, 1, NULL);
