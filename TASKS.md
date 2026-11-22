@@ -189,6 +189,13 @@ by the agent): chapter 6's Hephaestus dialog (4 pages), read through, the free g
 Also found on the way: the Vita's profile had finished Book 1, so a start found no open chapter (now: the first book with one), and a debug start reopens its
 chapter.
 
+## T30. Sound and music (the owner, 2026-11-22) [done; the owner's ears owed]
+docs/audio.md. The mixer (src/audio/), SDL audio on PC and Vita, the 13 gCApp sound methods and sexy.PlaySample; music = the module's subsongs rendered
+to OGG (make overlay; uploaded to ux0:data/bookworm/overlay/music/), the scripts' MUSIC_* positions mapped in module order. audiotest in make test.
+Ran on the Vita (driven by the agent): the device opens (44.1 kHz stereo); the boss music, the win-boss and win-level jingles, the map music after them,
+the next battle's music, as the log shows; frame times unchanged. Not heard: NEEDS_HUMAN 9 (the menu song guess, effects, balance).
+Owed: the PC SDL game (src/pc/game.c) has no sound yet; an options volume.
+
 ## T29. The hall of treasure (T10 step 3, 2026-11-22) [done]
 TreasureScreen widget (DoTreasureTransition -> Setup/SlideIn; Update/Draw/DrawOverlay; clicks -> MouseDown with SexyApp's button numbers 0 left / 1 right;
 Continue -> ContinueButtonPressed + SlideOut; DoChapterTransition starts the chapter). Fixed: profile.GetTableSize returns (size, ok): SetupChapter tests both,
