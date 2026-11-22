@@ -31,6 +31,7 @@ static double clock_now(void) { return g_cfg->now(); }
 
 int menuapp_battle_enabled = 1;   /* tests/vitamenu.c turns it off: it taps Adventure twice to check input, not to play */
 static int g_want_battle;     /* Adventure was activated: the next frame starts the first battle (map and loading screen skipped) */
+static int g_engine_used;     /* T9: a battle ran and was quit to the main menu: the next Adventure starts a fresh engine (eng_restart) */
 static void activate(int b) {
     if (b < 0) return;
     log_line("activated %s%s", mm_name(b), b == MM_QUIT ? " -> quit" : b == MM_ADVENTURE && menuapp_battle_enabled ? " -> the first battle (map and loading screen skipped)" : " -> not built yet");
@@ -382,7 +383,13 @@ int menuapp_run(const MenuAppCfg *cfg) {
                     fclose(df);
                 }
             }
-            int rc = eng_battle_start();
+            int rc;
+            if (g_engine_used) {      /* T9: back from the battle menu's Quit: a fresh engine with the profile carried over (eng_restart starts the battle) */
+                char rerr[400];
+                rc = eng_restart(cfg->data, loading_frame, rerr, sizeof rerr);
+                if (rc != 0) log_line("battle: fresh engine FAILED: %s", rerr);
+                eng_set_painter(&gp.base);
+            } else rc = eng_battle_start();
             loading_frame(0.6);
             log_line("battle: start %s in %.2f s, %d missing native(s)", rc == 0 ? "ok" : "FAILED", cfg->now() - bs, eng_missing_count());
             log_gc_mem("after battle start");
@@ -415,6 +422,18 @@ int menuapp_run(const MenuAppCfg *cfg) {
             double fdt = pres_prev - pres_prev2;
             int ran = eng_battle_update(fdt);
             ev_add(&bev, fdt, ran);
+            if (eng_battle_quit_wanted()) {         /* T9: Quit To Main Menu was confirmed and the curtain is closed: the main menu, the curtain opens on it */
+                log_line("battle: quit to the main menu after %d battle frames", bframes);
+                log_flush("quit to menu");
+                in_battle = 0; g_engine_used = 1; pf.valid = 0;
+                gfx_painter_scene(&gp, "mainmenu", TEX_BUDGET);     /* the battle's textures go; the menu's upload again */
+                eng_cursor_overlay = 0;
+                m.focus = mm_default_focus(&m);
+                curtain_open();
+                log_set_buffered(5.0);
+                frame_start = cfg->now(); last_anim = frame_start;
+                continue;
+            }
             if (eng_battle_restart_wanted()) {      /* Lex lost: the chapter restarts behind the closed curtain (the owner, 2026-11-20) */
                 double rs = cfg->now();
                 log_line("battle: Lex lost, restarting the chapter");

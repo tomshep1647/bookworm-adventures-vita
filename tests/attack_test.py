@@ -88,12 +88,12 @@ def focus_run(word, keys):
     return run("DSBTUBRRAOJUUTIA", "wait 0.3;" + cl + ";wait 0.5;" + ";".join(keys))
 def foci(out): return re.findall(r"^focus: (\w+) cell (-?\d+)", out, re.M)
 # an invalid word: Attack is grey and Scramble is grey in chapter 1, so Down from the bottom row goes to Menu; Left has nowhere to go; Up from Menu: bottom-right tile
-out = focus_run("DSB", ["key down", "focus", "key down", "key down", "key down", "focus", "word", "key left", "focus", "key cross", "key up", "focus"])
+out = focus_run("DSB", ["key down", "focus", "key down", "key down", "key down", "focus", "word", "key left", "focus", "key cross", "key circle", "key up", "focus"])
 fo = foci(out)
 check(fo == [("grid", "4"), ("menu", "12"), ("menu", "12"), ("grid", "15")],
       "T2: invalid word: grid -> Menu (Attack and Scramble grey, skipped) -> Left stays -> Up to the bottom-right tile: %s" % fo)
 check(re.search(r"^word: tiles=3 text=DSB valid=0 attack_lit=0", out, re.M) is not None, "T2: DSB is not a word: Attack is grey")
-check(re.search(r"^attack: ", out, re.M) is None and "menu (X): the battle menu is not built yet" in out, "T2: X on Menu is logged, nothing is submitted")
+check(re.search(r"^attack: ", out, re.M) is None and "battle menu: open (X on Menu)" in out, "T2: X on Menu opens the battle menu (T9; Circle closes it), nothing is submitted")
 # a valid word: Down reaches the lit Attack; Left skips the grey Scramble; Right -> Menu, Left -> Attack; X submits and the focus returns to the grid (Attack went grey)
 out = focus_run("BUD", ["key down"] * 5 + ["focus", "key left", "focus", "key right", "focus", "key left", "key cross", "wait 0.1", "focus", "wait 6"])
 fo = foci(out)
@@ -264,6 +264,17 @@ if "--no-refill" not in sys.argv:
         check(grow[3] <= 0 and grow[4] <= 0 and grow[5] <= 0 and grow[0] < 200, "8 turns: after a full collection, pams, linked objects and registry entries do not pile up, tables grow < 200 (turn 2 -> 8: %s)" % grow)
     else:
         check(False, "8 turns: live counts printed (%d)" % len(lives))
+
+# 2o. (T9) the battle menu: a click on Menu opens it and pauses the game; Return To Game (Cross on the pad's start item) and Circle close it; Options is grey;
+#     Quit asks "are you sure?", NO goes back, YES closes the curtain and the host starts over (here: a fresh engine, as the next Adventure does).
+outm = run("DESCRIPTIONAMLKU", "wait 2;click 650 582;eval return gBattleEngine.mState;wait 3;eval return gBattleEngine.mState;key cross;wait 0.2;click 650 582;key down;key down;key cross;"
+           "key circle;click 650 582;key up;key cross;key cross;key circle;click 650 582;key up;key cross;key up;wait 0.2;key cross;wait 3;eval return gBattleEngine.mEnemyPtr.mName")
+ml = re.findall(r"^battle menu: (.*)$", outm, re.M)
+check(ml[:2] == ["open (a click on Menu); the game is paused", "closed, back to the game"], "T9: Menu opens the menu; Cross on Return To Game closes it (%s)" % ml[:2])
+check("Options is not built yet" not in outm and ml[2:4] == ["open (a click on Menu); the game is paused", "closed, back to the game"], "T9: the pad skips the grey Options; Circle closes the menu (%s)" % ml[2:4])
+check(ml[4:8] == ["open (a click on Menu); the game is paused", "Quit To Main Menu: are you sure?", "not quitting", "closed, back to the game"], "T9: Quit asks first; NO goes back to the menu (%s)" % ml[4:8])
+check(any(l.startswith("quit to the main menu") for l in ml) and re.search(r"^quit: back to the main menu", outm, re.M) and re.search(r"mEnemyPtr\.mName => Trojan Spearman", outm), "T9: YES quits; a fresh engine starts the chapter")
+check(re.search(r"MISSING native|^FAIL", outm, re.M) is None, "T9: no missing native or script error through the menu")
 
 print("attack_test: %d failed" % fails)
 sys.exit(fails)

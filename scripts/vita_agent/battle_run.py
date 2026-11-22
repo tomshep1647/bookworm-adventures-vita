@@ -18,6 +18,7 @@ ENEMIES = 6 if CHAPTER else int(sys.argv[sys.argv.index("--enemies") + 1]) if "-
 QUICK = "--quick" in sys.argv                                                                  # T15: before each word, debug mode + Circle: the enemy to a quarter heart (one word kills it)
 START = sys.argv[sys.argv.index("--start") + 1] if "--start" in sys.argv else ""                 # T15: the run began at CHAPTER:ENEMY (vita_agent_test.sh uploaded the start file)
 if CHAPTER and START: ENEMIES = 6 - (int(START.split(":")[1]) - 1)                            # started at enemy E of chapter 1: the enemies left
+MENU = "--menu" in sys.argv                                                               # T9: the battle menu: open, Circle, Quit -> are you sure -> YES, the main menu, Adventure again
 DEFEAT = "--defeat" in sys.argv                                                           # debug mode + Triangle: Lex at a quarter heart; the enemy's reply is a defeat and the chapter restarts
 SHORT = "--short" in sys.argv or DEFEAT                                                                  # the best 3-letter word each turn, so the enemy lives and attacks (T4)
 LETTER = {**{c: 1.0 for c in "AEIOUDGLNRST"}, **{c: 1.25 for c in "BCFHMP"}, **{c: 1.5 for c in "VWY"}, **{c: 1.75 for c in "JK"}, "X": 2.0, "Z": 2.0, "Q": 2.75}
@@ -54,6 +55,7 @@ def best_word(board, words):
     best = None
     for w in words:
         if len(w) < 3 or len(w) > (3 if SHORT else 16): continue
+        if "Q" in w.replace("QU", ""): continue          # the Q tile spells QU: QINDARKA would come out QUINDARKA (device run 2026-11-22)
         need = w.replace("QU", "Q")
         if len(need) < 3: continue                     # the game wants 3 tiles: QUA (Qu + A) leaves Attack grey (device run 2026-11-22)
         cells, used, ok = [], set(), True
@@ -110,6 +112,7 @@ def main():
     board = m[-1].group(1)
     dead = 0
     prev_mark = 0
+    if MENU: return menu_run(txt)
     if DEFEAT: return defeat(board, words, txt)
     for turn in range(1, TURNS + 1):
         txt = log_text()
@@ -196,6 +199,35 @@ def main():
         time.sleep(3)
     say("%d of %d enemies died in %d turns" % (dead, ENEMIES, TURNS))
     return 1
+
+def tap(gx, gy):
+    """one front-panel tap at game coordinates (800x600)"""
+    x, y = round((117 + gx * 725 / 800) * 2), round(gy * 544 / 600 * 2)
+    path = OUT + "/tap.json"
+    json.dump({"events": [{"at_us": 0, "front": [{"id": 1, "x": x, "y": y, "force": 128}]}, {"at_us": 120000, "front": []}], "duration_us": 320000}, open(path, "w"))
+    return agent("input", "submit", path)
+
+def menu_run(txt):
+    """T9: tap Menu, screenshot; Circle closes it; tap Menu, Up (Quit), Cross, screenshot of 'are you sure?', Up (YES), Cross; the main menu comes back;
+    Cross (Adventure) starts a fresh engine and the battle"""
+    mark = len(txt)
+    def shot(name): agent("screen", "capture", "--output", "%s/%s.jpg" % (OUT, name), check=False)
+    tap(650, 582); time.sleep(1); shot("menu_open")
+    press("CIRCLE"); time.sleep(1)
+    tap(650, 582); time.sleep(0.8); press("UP"); time.sleep(0.3); press("CROSS"); time.sleep(1); shot("menu_confirm")
+    press("UP"); time.sleep(0.3); press("CROSS")
+    m, txt = wait_for(r"battle: quit to the main menu.*$", mark, 30)
+    say("menu: %s" % (m.group(0).split("] ", 1)[-1] if m else "no 'quit to the main menu' line within 30 s"))
+    for l in re.findall(r"^.*battle menu: .*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
+    if not m: return 1
+    time.sleep(2.5); shot("menu_back_to_main")
+    mark2 = len(txt)
+    press("CROSS")
+    m2, txt = wait_for(r"battle: start ok.*$|fresh engine FAILED.*$", mark2, 90)
+    say("adventure again: %s" % (m2.group(0).split("] ", 1)[-1] if m2 else "no battle start within 90 s"))
+    if m2: time.sleep(4); shot("menu_battle_again")
+    for l in re.findall(r"^.*(?:MISSING native|FAIL).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
+    return 0 if m2 and "start ok" in m2.group(0) else 1
 
 def defeat(board, words, txt):
     """--defeat: Select (debug mode), Triangle (Lex to a quarter heart), Select again; one short word so the enemy answers; screenshots of the curtain closing,

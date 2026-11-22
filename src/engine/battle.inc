@@ -68,6 +68,12 @@ static void map_mouse(int x, int y, int button, int down);
 static void map_key(int key);
 static int map_open_chapters(int *nums, int max);
 static int g_be_state;                 /* the BattleEngine state (defined with the state names below) */
+static int g_battle_over;              /* ReturnToChapterSelect was called (see below) */
+static int g_bmenu, g_quitting;        /* T9: the battle menu (see "the battle menu") */
+static void bm_open(const char *how);
+static void bm_mouse(int x, int y, int down);
+static int menu_button_hit(int x, int y);
+static void draw_cel(Painter *pt, const char *id, int cel, int x, int y);
 static int player_stunned(void);
 static void stun_dismiss(const char *how);
 static int in_grid_rect(int x, int y);
@@ -624,6 +630,9 @@ void eng_battle_mouse(int x, int y, int button, int down) {
     g_mx = x; g_my = y;
     if (global_v("gBattleEngine").t != T_TABLE) return;
     if (g_map) { map_mouse(x, y, button, down); return; }
+    if (g_bmenu) { if (button == 1) bm_mouse(x, y, down); return; }
+    if (g_quitting) return;
+    if (button == 1 && down && menu_button_hit(x, y) && !g_battle_over) { bm_open("a click on Menu"); return; }
     {   /* T7: the C++ Board passed every click on to the scripts' Board (gLuaBoard:MouseDown/MouseUp), which hands it to gBattleEngine:MouseDown/MouseUp:
          * the chapter's end ("click anywhere to continue"), skipping an enemy's intro, the items. The grid and the buttons stay ours (below). */
         Value args[4] = {vnum(x), vnum(y), vnum(button), vnum(1)};
@@ -728,18 +737,109 @@ static int in_grid_rect(int x, int y) {
     return x >= x0 && x < x0 + GRID_N * 50 && y >= y0 && y < y0 + GRID_N * 50;
 }
 static int c_Scramble(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; board_scramble("gBoard:Scramble"); return 0; }
-/* X on a focused button (T2). Attack does what a click does (nothing while it is grey); Scramble as L; the battle menu is not built yet. */
+/* ------------------------------------------------------------------ the battle menu (T9)
+ * The C++ in-game menu (docs/engine_api.md: 6 in-game menu strings in the exe; reference/INDEX.md: "Menu" with Options / Quit To Main Menu / Return To Game,
+ * and "Are you sure?" with YES / NO). Drawn from the pak's dialog parts: IMAGE_DIALOG (the box), IMAGE_DIALOG_BANNER_MENU / _RUSURE (the titles on its
+ * ribbon), IMAGE_DIALOG_BUTTON (4 cels). The game is paused while it is open. TODO(verify) all placement, the fonts, the cel meanings (0 normal, 1 hover,
+ * 2 pressed, 3 disabled) and the dimming: no frame of the original's menu yet (NEEDS_HUMAN). Options is grey (that screen is not built).
+ * Quit: the profile is saved, the curtain closes and the host goes back to the main menu (eng_battle_quit_wanted); Adventure then starts a fresh engine. */
+enum { BM_CLOSED, BM_MENU, BM_CONFIRM };
+static int g_bmenu_sel, g_bmenu_down = -1;
+#define BM_BOX_X 250
+#define BM_BOX_Y 150
+static const char *const bm_items[2][3] = {{"Options", "Quit To Main Menu", "Return To Game"}, {"YES", "NO", NULL}};
+static int bm_count(void) { return g_bmenu == BM_CONFIRM ? 2 : 3; }
+static int bm_enabled(int i) { return !(g_bmenu == BM_MENU && i == 0); }
+static void bm_button_rect(int i, int *x, int *y, int *w, int *h) {
+    int cols = 1, rows = 1; const Image *im = eng_image("IMAGE_DIALOG_BUTTON", &cols, &rows);
+    int bw = im && cols > 0 ? im->w / cols : 200, bh = im && rows > 0 ? im->h / rows : 40;
+    *w = bw; *h = bh; *x = 400 - bw / 2;
+    *y = BM_BOX_Y + (g_bmenu == BM_CONFIRM ? 135 : 95) + i * (bh + 14);
+}
+static int bm_hit(int x, int y) {
+    for (int i = 0; i < bm_count(); i++) { int bx, by, bw, bh; bm_button_rect(i, &bx, &by, &bw, &bh); if (x >= bx && x < bx + bw && y >= by && y < by + bh) return i; }
+    return -1;
+}
+static void bm_open(const char *how) {
+    if (g_bmenu || g_quitting || g_map || g_battle_over) return;
+    g_bmenu = BM_MENU; g_bmenu_sel = 2; g_bmenu_down = -1;      /* the pad starts on Return To Game */
+    eng_log("battle menu: open (%s); the game is paused", how);
+}
+static void bm_close(void) { g_bmenu = BM_CLOSED; eng_battle_reset_clock(); eng_log("battle menu: closed, back to the game"); }
+static void bm_activate(int i) {
+    if (i < 0 || i >= bm_count() || !bm_enabled(i)) { if (i == 0) eng_log("battle menu: Options is not built yet"); return; }
+    if (g_bmenu == BM_MENU) {
+        if (i == 2) bm_close();
+        else { g_bmenu = BM_CONFIRM; g_bmenu_sel = 1; eng_log("battle menu: Quit To Main Menu: are you sure?"); }   /* the pad starts on NO */
+        return;
+    }
+    if (i == 1) { g_bmenu = BM_MENU; g_bmenu_sel = 1; eng_log("battle menu: not quitting"); return; }
+    g_bmenu = BM_CLOSED; g_quitting = 1;
+    int rc = eng_profile_file ? eng_profile_write() : 0;
+    eng_log("battle menu: quit to the main menu (profile %s); the curtain closes", eng_profile_file ? (rc == 0 ? "saved" : "NOT saved") : "in memory only");
+    curtain_close();
+}
+int eng_battle_quit_wanted(void) { return g_quitting && curtain_state() == CURTAIN_CLOSED; }
+int eng_battle_menu_open(void) { return g_bmenu; }
+static void bm_mouse(int x, int y, int down) {
+    int i = bm_hit(x, y);
+    if (down) { g_bmenu_down = i; if (i >= 0) g_bmenu_sel = i; return; }
+    if (i >= 0 && i == g_bmenu_down) bm_activate(i);
+    g_bmenu_down = -1;
+}
+static void bm_key(int key) {
+    int n = bm_count();
+    switch (key) {
+    case GFX_KEY_UP: case GFX_KEY_LEFT: for (int k = 0; k < n; k++) { g_bmenu_sel = (g_bmenu_sel + n - 1) % n; if (bm_enabled(g_bmenu_sel)) break; } break;
+    case GFX_KEY_DOWN: case GFX_KEY_RIGHT: for (int k = 0; k < n; k++) { g_bmenu_sel = (g_bmenu_sel + 1) % n; if (bm_enabled(g_bmenu_sel)) break; } break;
+    case GFX_KEY_CROSS: case GFX_KEY_SPACE: case GFX_KEY_ENTER: bm_activate(g_bmenu_sel); break;
+    case GFX_KEY_CIRCLE: case GFX_KEY_ESCAPE: case GFX_KEY_BACKSPACE:
+        if (g_bmenu == BM_CONFIRM) { g_bmenu = BM_MENU; g_bmenu_sel = 1; eng_log("battle menu: not quitting"); } else bm_close();
+        break;
+    default: break;
+    }
+}
+static void bm_text(Painter *pt, const char *font, const char *s, int cx, int cy, Rgba col) {
+    Value fv = global_v(font); EFont *f = fv.t == T_TABLE ? font_get(hidden_id(fv, "__font")) : NULL;
+    if (!f) return;
+    PTextCtx t = {pt, col, g_man.res[f->res].id, &f->font};
+    font_draw(&f->font, s, cx - font_string_width(&f->font, s) / 2, cy + font_ascent(&f->font) / 2 - 1, ptext_blit, &t);
+}
+static void bm_draw(Painter *pt) {
+    if (!g_bmenu) return;
+    pt->fill(pt, 0, 0, 800, 600, (Rgba){0, 0, 0, 128});
+    const Image *box = eng_image("IMAGE_DIALOG", NULL, NULL);
+    if (box) pt->blit(pt, "IMAGE_DIALOG", box, 0, 0, box->w, box->h, BM_BOX_X, BM_BOX_Y, NULL);
+    const char *tid = g_bmenu == BM_CONFIRM ? "IMAGE_DIALOG_BANNER_RUSURE" : "IMAGE_DIALOG_BANNER_MENU";
+    const Image *ti = eng_image(tid, NULL, NULL);
+    if (ti) pt->blit(pt, tid, ti, 0, 0, ti->w, ti->h, 400 - ti->w / 2, BM_BOX_Y + 33 - ti->h / 2, NULL);
+    if (g_bmenu == BM_CONFIRM) bm_text(pt, "FONT_MEDIUM_BOLD", "Quit to the main menu?", 400, BM_BOX_Y + 105, (Rgba){70, 45, 10, 255});
+    for (int i = 0; i < bm_count(); i++) {
+        int bx, by, bw, bh; bm_button_rect(i, &bx, &by, &bw, &bh);
+        int en = bm_enabled(i), over = i == g_bmenu_sel || (g_mx >= bx && g_mx < bx + bw && g_my >= by && g_my < by + bh);
+        draw_cel(pt, "IMAGE_DIALOG_BUTTON", !en ? 3 : g_bmenu_down == i ? 2 : over ? 1 : 0, bx, by);
+        bm_text(pt, "FONT_LARGE", bm_items[g_bmenu == BM_CONFIRM][i], 400, by + bh / 2, en ? (Rgba){40, 30, 0, 255} : (Rgba){80, 80, 60, 255});
+    }
+}
+static int menu_button_hit(int x, int y) {
+    int cols = 1, rows = 1; const Image *im = eng_image("IMAGE_BUTTON_MENU", &cols, &rows);
+    int w = im && cols > 0 ? im->w / cols : 160, h = im && rows > 0 ? im->h / rows : 36;
+    return x >= 571 && x < 571 + w && y >= 564 && y < 564 + h;
+}
+/* X on a focused button (T2). Attack does what a click does (nothing while it is grey); Scramble as L; Menu opens the battle menu (T9). */
 static void focus_activate(void) {
     if (g_focus == GC_FOCUS_ATTACK) {
         if (!attack_lit()) { eng_log("focus: X on Attack while it is grey (%s): nothing happens", g_submitted ? "the word is out" : g_valid ? "attack disabled" : "no valid word"); return; }
         do_attack();
     } else if (g_focus == GC_FOCUS_SCRAMBLE) scramble_pressed("X");
-    else if (g_focus == GC_FOCUS_MENU) eng_log("menu (X): the battle menu is not built yet");
+    else if (g_focus == GC_FOCUS_MENU) bm_open("X on Menu");
 }
 void eng_battle_key(int key) {
     if (global_v("gBattleEngine").t != T_TABLE) return;
     int n = GRID_N * GRID_N;
     if (g_map) { map_key(key); return; }
+    if (g_bmenu) { bm_key(key); return; }
+    if (g_quitting) return;
     focus_check();
     if (!strcmp(eng_battle_state_name(), "END_CHAPTER") && (key == GFX_KEY_CROSS || key == GFX_KEY_SQUARE || key == GFX_KEY_ENTER)) {     /* END_CHAPTER: the pad has no "click anywhere" */
         eng_battle_mouse(400, 300, 1, 1); eng_battle_mouse(400, 300, 1, 0);
@@ -993,7 +1093,7 @@ static int a_true(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return 
 #define OVL_MAX 8
 static char g_ovl[OVL_MAX][64]; static int g_novl;
 static char g_curtain_cb[64];      /* DoCurtainTransition's callback, called when the curtain is closed */
-static int g_battle_over;          /* ReturnToChapterSelect was called: the battle screen is gone in the original (the map screen is not built) */
+/* ReturnToChapterSelect was called: the battle screen is gone in the original (the map screen is not built) */
 int eng_battle_start(void) {
     Value args[4], out;
     g_pool_n = 0;                                                         /* the pool lives in this VM's registry */
@@ -1623,6 +1723,7 @@ int eng_battle_update(double dt) {
     battle_curtain_tick(dt);
     if (g_map) return map_update(dt);
     if (g_battle_over) return 0;
+    if (g_bmenu || g_quitting) return 0;       /* T9: paused under the battle menu, and while the curtain closes for the main menu */
     cp_tick();             /* the original left the battle screen here (ReturnToChapterSelect) */
     double t0 = vm_gc_clock ? vm_gc_clock() : 0;
     unsigned long dropped0 = g_ts.dropped, snapped0 = g_ts.snapped;
@@ -1719,6 +1820,7 @@ void eng_battle_draw(Painter *pt) {
     cursor_draw(pt); PH();
     call_global_m("gBattleEngine", "DrawTopmostLayer", &g, 1, NULL); PH();
     overlays_draw(g); PH();       /* gBoard's overlay callbacks (gBattleEngine:DrawOverlay while registered) */
+    bm_draw(pt);                  /* T9: the battle menu over the paused game */
     curtain_draw(pt);             /* the curtain transition, over everything */
     if (g_battle_over == 2 && curtain_state() == CURTAIN_CLOSED && !g_map) {     /* our own placeholder line (not game text): the map did not come up */
         Value fv = global_v("FONT_MEDIUM"); EFont *f = fv.t == T_TABLE ? font_get(hidden_id(fv, "__font")) : NULL;
@@ -2094,7 +2196,7 @@ static void battle_reset(void) {
     ticksched_reset(&g_ts);
     g_nhint = 0;
     for (int i = 0; i < GRID_N * GRID_N; i++) g_grid[i] = NILV;
-    g_attack_disabled = 0; g_scramble_visible = 1; g_scramble_disabled = 0; g_scramble_normal_look = 0;
+    g_attack_disabled = 0; g_scramble_visible = 1; g_scramble_disabled = 0; g_scramble_normal_look = 0; g_bmenu = BM_CLOSED; g_quitting = 0; g_bmenu_down = -1;
     memset(g_tm, 0, sizeof g_tm);
     g_nword = 0; g_valid = 0; g_hover = -1; g_cursor = -1; g_mx = g_my = -1; g_attack_down = 0;
     if (g_attack_fx) { pam_anim_free(g_attack_fx); g_attack_fx = NULL; }

@@ -59,6 +59,9 @@ extern double eng_materialize_log_ms;               /* log materializations of c
 extern double eng_slow_native_ms;                   /* natives slower than this are logged (T3 diagnostics; the PC driver lowers it) */
 extern int eng_slow_tick_prof;                     /* updates slower than this are logged (default 20) */
 int eng_battle_over(void);
+int eng_battle_quit_wanted(void);                   /* T9: the battle menu's Quit To Main Menu was confirmed and the curtain is closed: the host shows the main menu; the next
+                                                     * Adventure needs a fresh engine (eng_restart) */
+int eng_battle_menu_open(void);                     /* T9: 0 closed, 1 the menu, 2 "are you sure?" */
 int eng_battle_restart_wanted(void);                /* the curtain is closed and a fresh engine is wanted: Lex lost (the same chapter again) or the map chose the next
                                                      * chapter (eng_battle_chapter). The host calls eng_restart, preloads, then curtain_open() */
 int eng_restart(const char *data, void (*progress)(double), char *err, int errsz);   /* a fresh engine behind the curtain; the whole profile is carried over */

@@ -19,7 +19,8 @@ static void restart_progress(double p) {
 }
 /* Lex lost: the chapter restarts behind the closed curtain (as the Vita app does), then the curtain opens */
 static void maybe_restart(void) {
-    if (!eng_battle_restart_wanted()) return;
+    if (eng_battle_quit_wanted()) printf("quit: back to the main menu (T9); Adventure again: a fresh engine\n");   /* the Vita app shows the main menu here */
+    else if (!eng_battle_restart_wanted()) return;
     char err[400];
     if (eng_restart(g_data, restart_progress, err, sizeof err) != 0) { printf("restart: FAILED: %s\n", err); exit(1); }
     eng_set_painter(&g_cp->base);
