@@ -37,8 +37,16 @@ def agent(*args, check=True):
     if check and d.get("status") not in ("ok", "accepted"): say("agent %s: %s" % (" ".join(args[:2]), last[:200]))
     return d
 
+_dl_n = [0]
 def log_text():
-    agent("fs", "download", "ux0:data/bookworm/log.txt", LOG, "--live", check=False)
+    """the game's log as it is now. Each download goes to a new local file: a --live download onto an existing file resumes from its local state, and after the
+    game restarted (and truncated its log) the copy came back stale (2026-11-22: a run read an old board and tapped the menu)"""
+    _dl_n[0] += 1
+    tmp = "%s.dl%d.%d" % (LOG, os.getpid(), _dl_n[0])
+    agent("fs", "download", "ux0:data/bookworm/log.txt", tmp, "--live", check=False)
+    if os.path.exists(tmp):
+        os.replace(tmp, LOG)
+        return open(LOG, errors="replace").read()
     return open(LOG, errors="replace").read() if os.path.exists(LOG) else ""
 
 def dictionary():

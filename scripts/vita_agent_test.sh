@@ -31,6 +31,9 @@ if [ -n "$START" ]; then
     [ -n "$ok" ] || { echo "debug start: upload FAILED (see $OUT/debug_upload.txt)"; exit 1; }
     echo "debug start: $START uploaded"
 fi
+# the game's log, always into a new local file first (a --live download onto an existing file resumes stale data after the game restarted: 2026-11-22)
+getlog() { t="$OUT/log.txt.dl$$.$(date +%s%N)"; "$VA" fs download ux0:data/bookworm/log.txt "$t" --live > /dev/null 2>&1 && mv -f "$t" "$OUT/log.txt"; rm -f "$t"; }
+rm -f "$OUT/log.txt"
 # 0. close the game if a previous run left it running: installing over a running app fails (native_result 0x80010013, 2026-11-22)
 "$VA" app close BKWM00001 > /dev/null 2>&1 || true
 # 1. install the VPK, launch it and wait until the menu loop is up (the run leaves the app running)
@@ -42,17 +45,18 @@ while :; do p=$(phase); case "$p" in completed|failed|cancelled|connection_lost|
 # 2. Cross on the menu's default focus (Adventure) starts the first battle; wait for it (the battle logs 'battle 4/4: ready')
 "$VA" input submit scripts/vita_agent/press_cross.json > /dev/null
 # with nothing selected on the menu the first Cross only selects Adventure (2026-11-22: a run sat on the menu): Cross again unless the log shows it activated
-sleep 6; "$VA" fs download ux0:data/bookworm/log.txt "$OUT/log.txt" --live > /dev/null
+sleep 6; getlog
 grep -q "activated adventure" "$OUT/log.txt" || { echo "menu: Cross again (the first only selected Adventure)"; "$VA" input submit scripts/vita_agent/press_cross.json > /dev/null; }
 for i in 1 2 3 4 5 6; do "$VA" screen capture --output "$OUT/curtain_0$i.jpg" > /dev/null; sleep 0.3; done   # the curtain closing over the menu, then the loading screen
 for i in $(seq 1 60); do
-    "$VA" fs download ux0:data/bookworm/log.txt "$OUT/log.txt" --live > /dev/null
+    getlog
     grep -q "battle 4/4: ready" "$OUT/log.txt" && break; sleep 2
 done
+grep -q "battle 4/4: ready" "$OUT/log.txt" || { echo "the battle did not start within 2 minutes (see $OUT/log.txt, $OUT/curtain_*.jpg)"; [ -n "$START" ] && "$VA" fs trash ux0:data/bookworm/debug_start.txt --yes > /dev/null; exit 1; }
 [ -n "$START" ] && "$VA" fs trash ux0:data/bookworm/debug_start.txt --yes > /dev/null && echo "debug start: file deleted"
 sleep 15                                                    # 10 s of battle stats, one timer flush (5 s)
 "$VA" screen capture --output "$OUT/battle.jpg" > /dev/null
-"$VA" fs download ux0:data/bookworm/log.txt "$OUT/log.txt" --live > /dev/null
+getlog
 # 3. play: spell the best word on the board, attack, screenshots of the attack; until the enemy dies, then screenshots of the stage change
 python3 scripts/vita_agent/battle_run.py "$@" || echo "battle run did not finish: see $OUT/battle_run.txt"
 echo "device run: $OUT/menu.jpg, $OUT/battle.jpg, $OUT/attack_*.jpg, $OUT/stage_*.jpg, $OUT/battle_run.txt, $OUT/log.txt"
