@@ -115,7 +115,7 @@ def main():
     if MENU: return menu_run(txt)
     if DEFEAT: return defeat(board, words, txt)
     for turn in range(1, TURNS + 1):
-        txt = log_text()
+        txt = clear_levelup(prev_mark)
         latest = re.findall(r"(?:the 4x4 board|refilled:) ([A-Z]{16})", txt)   # the board as it is now: an attack made while we waited (a stage change) refills it
         if latest and latest[-1] != board: say("turn %d: the board changed while waiting: %s -> %s" % (turn, board, latest[-1])); board = latest[-1]
         mark = len(txt)
@@ -199,6 +199,20 @@ def main():
         time.sleep(3)
     say("%d of %d enemies died in %d turns" % (dead, ENEMIES, TURNS))
     return 1
+
+def clear_levelup(after):
+    """T22: a level-up screen waits for a click: Cross until the log says it is gone (it can only go once its trophy has shown, a few seconds)"""
+    txt = log_text()
+    ons = [m.end() for m in re.finditer(r"board: level-up mode on", txt[after:])]
+    if not ons or re.search(r"board: level-up mode off", txt[after + ons[-1]:]): return txt
+    say("level-up screen: screenshot, then Cross until it goes")
+    time.sleep(4); agent("screen", "capture", "--output", "%s/levelup.jpg" % OUT, check=False)
+    for _ in range(10):
+        press("CROSS"); time.sleep(3)
+        txt = log_text()
+        if re.search(r"board: level-up mode off", txt[after + ons[-1]:]): say("level-up: dismissed"); time.sleep(2); return log_text()
+    say("level-up: still up after 10 presses")
+    return txt
 
 def tap(gx, gy):
     """one front-panel tap at game coordinates (800x600)"""

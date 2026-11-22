@@ -276,5 +276,15 @@ check(ml[4:8] == ["open (a click on Menu); the game is paused", "Quit To Main Me
 check(any(l.startswith("quit to the main menu") for l in ml) and re.search(r"^quit: back to the main menu", outm, re.M) and re.search(r"mEnemyPtr\.mName => Trojan Spearman", outm), "T9: YES quits; a fresh engine starts the chapter")
 check(re.search(r"MISSING native|^FAIL", outm, re.M) is None, "T9: no missing native or script error through the menu")
 
+# 2p. (T22) a level-up: the scripts' LevelupEffect runs under the board's level-up mode (gBoard:DoLevelUp, then the engine calls UpdateLevelupOverlay and
+#     DrawLevelupOverlay as the C++ did); Cross dismisses it once it can go; Lex's level rises and the next attack works.
+lu = "wait 3;eval profile.Set(\"AllowXPBar\", true);eval gBattleEngine.mPlayerPtr:AddXP(24);eval return gBattleEngine.mPlayerPtr.mLevel;eval gBattleEngine.mEnemyPtr:SetHealth(0.25, 0.25);autoword;wait 0.6;key enter;wait 10;key cross;wait 6;eval return gBattleEngine.mPlayerPtr.mLevel;autoword;wait 0.6;key enter;wait 8"
+outl = run("DESCRIPTIONAMLKU", lu, ["--start", "6:1"])
+lv = re.findall(r"mPlayerPtr\.mLevel => (\d+)", outl)
+check("board: level-up mode on" in outl and "board: level-up mode off" in outl, "T22: the level-up comes on after the kill and Cross dismisses it")
+check(len(lv) == 2 and int(lv[1]) == int(lv[0]) + 1, "T22: Lex's level rises by one (%s)" % lv)
+check(len(re.findall(r"^attack over: ", outl, re.M)) == 2, "T22: the next attack after the level-up works")
+check(re.search(r"MISSING native|^FAIL", outl, re.M) is None, "T22: no missing native or script error through the level-up")
+
 print("attack_test: %d failed" % fails)
 sys.exit(fails)

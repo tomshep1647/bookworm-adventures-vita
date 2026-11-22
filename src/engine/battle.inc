@@ -208,6 +208,16 @@ static int c_ScrambleUseNormalForDisabled(VM *Lx, Value *a, int n) { (void)Lx; g
 /* tile:MaxAlpha() (Tutorial.lua:819, the free gem in chapter 6, after the Lua tile's SetAlpha(255)): the C++ tile's alpha to full. Our tiles are always drawn
  * opaque, so nothing to do. TODO(verify) */
 static int c_MaxAlpha(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return 0; }
+/* gBoard:DoLevelUp(on) (BattleEngine:DoLevelUp / OnLevelUpComplete): the C++ Board's level-up mode. The scripts draw the level-up (LevelupEffect) and
+ * dismiss it on a click (gBattleEngine:MouseDown, which our clicks reach through gLuaBoard); the board takes no tile input meanwhile. TODO(verify) what else
+ * the C++ did in this mode. gBoard:AllowTooltips(on): the board's tooltips (we draw none yet): remembered only. */
+static int g_levelup_mode, g_allow_tooltips = 1;
+static int c_DoLevelUp(VM *Lx, Value *a, int n) {
+    (void)Lx; g_levelup_mode = n > 1 && a[1].t == T_BOOL && a[1].v.b;
+    eng_log("board: level-up mode %s", g_levelup_mode ? "on (the scripts' level-up screen; a click or Cross dismisses it)" : "off");
+    return 0;
+}
+static int c_AllowTooltips(VM *Lx, Value *a, int n) { (void)Lx; g_allow_tooltips = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
 static int c_SetScrambleDisabled(VM *Lx, Value *a, int n) { (void)Lx; g_scramble_disabled = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
 static int c_SetAttackDisabled(VM *Lx, Value *a, int n) { (void)Lx; g_attack_disabled = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
 /* ---- the dictionary (data/compressed.txt, format verified in CLAUDE.md): optional decimal prefix length + suffix per line, the prefix carries over when
@@ -641,6 +651,7 @@ void eng_battle_mouse(int x, int y, int button, int down) {
     }
     if (button == 1 && !down) { g_attack_down = 0; return; }
     if (!down) return;
+    if (g_levelup_mode) return;                                         /* the level-up screen: the click was the scripts' (it dismisses it) */
     if (button == 1 && g_be_state == 2 && in_grid_rect(x, y) && player_stunned()) { stun_dismiss("a click on it"); return; }
     if (g_submitted) return;                                            /* the word is out: nothing to select or clear until the attack is over */
     if (button == 3) { if (g_nword) deselect_from(0); return; }        /* readme: right-click returns all tiles (the owner's description differs: question 2) */
@@ -840,6 +851,10 @@ void eng_battle_key(int key) {
     if (g_map) { map_key(key); return; }
     if (g_bmenu) { bm_key(key); return; }
     if (g_quitting) return;
+    if (g_levelup_mode) {                       /* the pad has no "click anywhere": Cross (or Square, Enter) is a click on the level-up screen */
+        if (key == GFX_KEY_CROSS || key == GFX_KEY_SPACE || key == GFX_KEY_SQUARE || key == GFX_KEY_ENTER) { eng_battle_mouse(400, 300, 1, 1); eng_battle_mouse(400, 300, 1, 0); }
+        return;
+    }
     focus_check();
     if (!strcmp(eng_battle_state_name(), "END_CHAPTER") && (key == GFX_KEY_CROSS || key == GFX_KEY_SQUARE || key == GFX_KEY_ENTER)) {     /* END_CHAPTER: the pad has no "click anywhere" */
         eng_battle_mouse(400, 300, 1, 1); eng_battle_mouse(400, 300, 1, 0);
@@ -1661,7 +1676,7 @@ static void battle_register(void) {
         vm_setmeta(ct, cmt);
         table_sets(L, L->globals, "convpanel", vtab(ct));
     }
-    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"ScrambleUseNormalForDisabled", c_ScrambleUseNormalForDisabled}, {"MaxAlpha", c_MaxAlpha}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_HasOverlays}, {"IsHilited", c_IsHilited}, {"Hilite", c_Hilite}, {"LuaSetScale", c_noop}, {"IsSelected", c_false}, {"ValidateWord", c_ValidateWord}, {"DeselectAllTiles", c_DeselectAllTiles}, {"RehupMouse", c_RehupMouse}, {"AddOverlayCallback", c_AddOverlayCallback}, {"RemoveOverlayCallback", c_RemoveOverlayCallback}, {"CursorIsOverGrid", c_false}, {"GetRow", c_GetRow}, {"GetCol", c_GetCol}, {"IsFalling", c_IsFalling},
+    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"ScrambleUseNormalForDisabled", c_ScrambleUseNormalForDisabled}, {"DoLevelUp", c_DoLevelUp}, {"AllowTooltips", c_AllowTooltips}, {"MaxAlpha", c_MaxAlpha}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_HasOverlays}, {"IsHilited", c_IsHilited}, {"Hilite", c_Hilite}, {"LuaSetScale", c_noop}, {"IsSelected", c_false}, {"ValidateWord", c_ValidateWord}, {"DeselectAllTiles", c_DeselectAllTiles}, {"RehupMouse", c_RehupMouse}, {"AddOverlayCallback", c_AddOverlayCallback}, {"RemoveOverlayCallback", c_RemoveOverlayCallback}, {"CursorIsOverGrid", c_false}, {"GetRow", c_GetRow}, {"GetCol", c_GetCol}, {"IsFalling", c_IsFalling},
                                 {"CreateTile", c_CreateTile}, {"DeleteTile", c_DeleteTile}, {"Scramble", c_Scramble}, {"GetRandomizedTiles", c_GetRandomizedTiles},
                                 /* the BookManager widget (the map, T10) */
                                 {"SetButtonState", c_SetButtonState}, {"GetButtonX", c_GetButtonX}, {"GetButtonY", c_GetButtonY}, {"GetButtonW", c_GetButtonW}, {"GetButtonH", c_GetButtonH},
@@ -1736,7 +1751,10 @@ int eng_battle_update(double dt) {
         double a = vm_gc_clock ? vm_gc_clock() : 0, part[8] = {0};
         int st0 = g_be_state;
         unsigned long ld0; double ldms0; eng_load_stats(&ld0, &ldms0);
-        for (int i = 0; g_upd_objs[i]; i++) {
+        if (g_levelup_mode)       /* the C++ Board in level-up mode called gBattleEngine:UpdateLevelupOverlay (an exe string; no script calls it) instead of the
+                                   * usual updates: LevelupEffect:Update updates Lex itself. TODO(verify) whether gLuaBoard/gTileEngine:Update still ran */
+            call_global_m("gBattleEngine", "UpdateLevelupOverlay", NULL, 0, NULL);
+        else for (int i = 0; g_upd_objs[i]; i++) {
             double pa = vm_gc_clock ? vm_gc_clock() : 0;
             call_global_m(g_upd_objs[i], "Update", NULL, 0, NULL);
             if (i < 8 && vm_gc_clock) part[i] = vm_gc_clock() - pa;
@@ -1820,6 +1838,8 @@ void eng_battle_draw(Painter *pt) {
     cursor_draw(pt); PH();
     call_global_m("gBattleEngine", "DrawTopmostLayer", &g, 1, NULL); PH();
     overlays_draw(g); PH();       /* gBoard's overlay callbacks (gBattleEngine:DrawOverlay while registered) */
+    if (g_levelup_mode && idx_get(global_v("gBattleEngine"), "mLevelupEffect").t == T_TABLE)
+        call_global_m("gBattleEngine", "DrawLevelupOverlay", &g, 1, NULL);     /* the level-up screen over the battle (exe string gBattleEngine:DrawLevelupOverlay) */
     bm_draw(pt);                  /* T9: the battle menu over the paused game */
     curtain_draw(pt);             /* the curtain transition, over everything */
     if (g_battle_over == 2 && curtain_state() == CURTAIN_CLOSED && !g_map) {     /* our own placeholder line (not game text): the map did not come up */
@@ -2196,7 +2216,7 @@ static void battle_reset(void) {
     ticksched_reset(&g_ts);
     g_nhint = 0;
     for (int i = 0; i < GRID_N * GRID_N; i++) g_grid[i] = NILV;
-    g_attack_disabled = 0; g_scramble_visible = 1; g_scramble_disabled = 0; g_scramble_normal_look = 0; g_bmenu = BM_CLOSED; g_quitting = 0; g_bmenu_down = -1;
+    g_attack_disabled = 0; g_scramble_visible = 1; g_scramble_disabled = 0; g_scramble_normal_look = 0; g_bmenu = BM_CLOSED; g_quitting = 0; g_bmenu_down = -1; g_levelup_mode = 0; g_allow_tooltips = 1;
     memset(g_tm, 0, sizeof g_tm);
     g_nword = 0; g_valid = 0; g_hover = -1; g_cursor = -1; g_mx = g_my = -1; g_attack_down = 0;
     if (g_attack_fx) { pam_anim_free(g_attack_fx); g_attack_fx = NULL; }

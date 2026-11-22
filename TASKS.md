@@ -133,6 +133,11 @@ Check: a device run of chapter 2 with fewer than 1 frame in 100 over 25 ms.
 Gems unlock after chapter 5 (AllowGems). The damage bonus is tested (attack_test); their spawn on long words, look and effects (poison, heal, freeze...) are not
 seen in a real game yet. Check on PC with a profile that has gems on (chapter 6+), then a device screenshot of a gem on the board and its effect.
 
+## T22. Level-up froze the battle (found on the Vita, 2026-11-22) [done on PC]
+After a kill that filled the XP bar, gBoard:DoLevelUp was missing and the battle hung. Added: the board's level-up mode (DoLevelUp, AllowTooltips); in it
+the engine calls gBattleEngine:UpdateLevelupOverlay per update and DrawLevelupOverlay per frame (both exe strings, no script calls them); a click or Cross
+dismisses it. attack_test T22. The device loop presses Cross on it.
+
 ## T21. The sea's animation in chapter 3 is broken (the owner, 2026-11-22)
 Chapter 3's arena (The Wandering Rocks, the ship's deck): the sea's animation is wrong. Find the arena script and what draws/moves the sea (layers, offsets,
 tiled or scrolled images), compare with the original's behaviour, fix. Ask the owner what exactly looks wrong if it is not obvious from frames.
