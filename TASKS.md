@@ -152,6 +152,9 @@ Owed: a clip of the original's overkill (NEEDS_HUMAN) to match the zoom.
 Chapter 3's arena (The Wandering Rocks, the ship's deck): the sea's animation is wrong. Find the arena script and what draws/moves the sea (layers, offsets,
 tiled or scrolled images), compare with the original's behaviour, fix. Ask the owner what exactly looks wrong if it is not obvious from frames.
 Check: PC frames over a few seconds; device screenshots.
+Status: checked on PC, cause not found yet. The sea is MG1-3.pam: image Oceanswell3 (1000x150) three times in a sprite that bobs over 50 frames; each stage
+label moves the group 400 px left (the foreground FG1-3 moves 800: parallax), stages 4 and 6 add an additive lightning sprite. Our frames match the file:
+stage 1 shows no swell (as reference/08), stage 2 its rising slope at the right edge, and the bob runs. Asked the owner what looks wrong (NEEDS_HUMAN 7).
 
 ## Needs the owner (do not attempt, write NEEDS_HUMAN.md and stop)
 Reference clips from the original game, Vita config or plugin changes, any decision
