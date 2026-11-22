@@ -340,8 +340,12 @@ static int sprite_frame(const PamTimeline *sp, int age) {
     return age % sp->nframes;
 }
 
+static int top_age(const PamAnim *a, const Obj *o, int k) {   /* a top-level sprite's age in frames: its own clock with an instance, else from the frame */
+    if (a) for (int i = 0; i < a->nborn; i++) if (a->bid[i] == o->id && a->bres[i] == o->res) return a->clock - a->born[i];
+    return k - o->start;
+}
 static void emit(const Pam *p, const PamTimeline *tl, int k, const float *M, const unsigned char *pc, int depth,
-                 PamDraw *out, int *n, int max, int *dropped) {
+                 PamDraw *out, int *n, int max, int *dropped, const PamAnim *an) {
     Obj live[MAX_LIVE];
     int lost = 0;
     int cnt = replay(tl, k, live, &lost);
@@ -357,7 +361,7 @@ static void emit(const Pam *p, const PamTimeline *tl, int k, const float *M, con
             if (o->res >= p->nsprites || depth >= MAX_DEPTH) { (*dropped)++; continue; }
             const PamTimeline *sp = &p->spr[o->res];
             if (sp->nframes <= 0) continue;
-            emit(p, sp, sprite_frame(sp, k - o->start), MM, col, depth + 1, out, n, max, dropped);
+            emit(p, sp, sprite_frame(sp, depth == 0 ? top_age(an, o, k) : k - o->start), MM, col, depth + 1, out, n, max, dropped, NULL);
         } else {
             if (o->res >= p->nparts) { (*dropped)++; continue; }
             if (*n >= max) { (*dropped)++; continue; }
@@ -372,14 +376,16 @@ static void emit(const Pam *p, const PamTimeline *tl, int k, const float *M, con
     }
 }
 
-int pam_drawlist(const Pam *p, int frame, PamDraw *out, int max, int *dropped) {
+static int drawlist_anim(const Pam *p, int frame, PamDraw *out, int max, int *dropped, const PamAnim *an);
+int pam_drawlist(const Pam *p, int frame, PamDraw *out, int max, int *dropped) { return drawlist_anim(p, frame, out, max, dropped, NULL); }
+static int drawlist_anim(const Pam *p, int frame, PamDraw *out, int max, int *dropped, const PamAnim *an) {
     int n = 0, dr = 0;
     static const float I[6] = {1, 0, 0, 1, 0, 0};
     static const unsigned char white[4] = {255, 255, 255, 255};
     if (p->main.nframes > 0) {
         if (frame < 0) frame = 0;
         if (frame >= p->main.nframes) frame = p->main.nframes - 1;
-        emit(p, &p->main, frame, I, white, 0, out, &n, max, &dr);
+        emit(p, &p->main, frame, I, white, 0, out, &n, max, &dr, an);
     }
     if (dropped) *dropped = dr;
     return n;
@@ -389,10 +395,14 @@ int pam_draw(const Pam *p, int frame, Painter *pt, float ox, float oy, int *nonr
     static const unsigned char white[4] = {255, 255, 255, 255};
     return pam_draw_tinted(p, frame, pt, ox, oy, white, nonrigid);
 }
+static int draw_anim(const Pam *p, int frame, Painter *pt, float ox, float oy, const unsigned char tint[4], int *nonrigid, const PamAnim *an);
 int pam_draw_tinted(const Pam *p, int frame, Painter *pt, float ox, float oy, const unsigned char tint[4], int *nonrigid) {
+    return draw_anim(p, frame, pt, ox, oy, tint, nonrigid, NULL);
+}
+static int draw_anim(const Pam *p, int frame, Painter *pt, float ox, float oy, const unsigned char tint[4], int *nonrigid, const PamAnim *an) {
     PamDraw dl[PAM_MAX_DRAW];
     int nr = 0, drawn = 0;
-    int n = pam_drawlist(p, frame, dl, PAM_MAX_DRAW, NULL);
+    int n = drawlist_anim(p, frame, dl, PAM_MAX_DRAW, NULL, an);
     for (int i = 0; i < n; i++) {
         const PamDraw *d = &dl[i];
         const PamPart *part = &p->parts[d->part];
@@ -472,6 +482,34 @@ static void deliver(PamAnim *a, const char *cmd, const char *param) {
 }
 
 /* frame k has been entered: commands in order, then the stop. Stops as soon as a callback changed or freed the anim. */
+static void note_appends(PamAnim *a, int k) {          /* frame k reached by running: what it appends starts its clock */
+    const PamFrame *f = &a->pam->main.f[k];
+    for (int j = 0; j < f->napp; j++) {
+        int id = f->app[j].id, i = 0;
+        while (i < a->nborn && a->bid[i] != id) i++;
+        if (i == a->nborn) { if (a->nborn >= 64) continue; a->nborn++; }
+        a->bid[i] = id; a->bres[i] = f->app[j].res; a->born[i] = a->clock;
+    }
+}
+/* T21: a play() from frame `from` to `to`: what is on screen on both sides (same id and resource) keeps its clock, recorded now if it never was; the rest gets
+ * the age its frame implies (0 for what `to` appends) */
+static void note_jump(PamAnim *a, int from, int to) {
+    static Obj before[MAX_LIVE], after[MAX_LIVE];
+    int lost = 0;
+    if (a->pam->main.nframes <= 0) return;
+    int nb = replay(&a->pam->main, from, before, &lost), na = replay(&a->pam->main, to, after, &lost);
+    for (int q = 0; q < na; q++) {
+        const Obj *o = &after[q];
+        int b = -1, i = 0;
+        for (int r = 0; r < nb; r++) if (before[r].id == o->id && before[r].res == o->res && before[r].start <= from) b = r;
+        if (o->start == to) b = -1;                        /* appended by the frame jumped to: a new instance (TODO(verify) vs keeping a live one) */
+        while (i < a->nborn && a->bid[i] != o->id) i++;
+        if (b >= 0 && i < a->nborn && a->bres[i] == o->res) continue;
+        if (i == a->nborn) { if (a->nborn >= 64) continue; a->nborn++; }
+        a->bid[i] = o->id; a->bres[i] = o->res;
+        a->born[i] = b >= 0 ? a->clock - (from - before[b].start) : a->clock - (to - o->start);
+    }
+}
 static void enter(PamAnim *a, int k) {
     const PamFrame *f = &a->pam->main.f[k];
     unsigned gen = a->gen;
@@ -490,6 +528,7 @@ int pam_anim_play(PamAnim *a, const char *label) {
     int f = pam_find_label(a->pam, label);
     if (f < 0 || a->dead) return 0;
     a->busy++;
+    note_jump(a, a->frame, f);
     a->frame = f; a->stopped = 0; a->acc = 0; a->gen++;
     enter(a, f);
     leave(a);
@@ -497,9 +536,15 @@ int pam_anim_play(PamAnim *a, const char *label) {
 }
 void pam_anim_reset(PamAnim *a) {
     a->frame = 0; a->stopped = 0; a->acc = 0; a->tacc = 0; a->label = ""; a->gen++;
+    a->clock = 0; a->hacc = 0; a->nborn = 0;
 }
 
 void pam_anim_tick(PamAnim *a) {
+    if (!a->dead && a->stopped && a->pam->fps > 0) {    /* T21: the main timeline holds, its sub-sprites go on (PamAnim.clock) */
+        a->hacc += (double)a->pam->fps / PAM_TICKS_PER_SECOND;
+        while (a->hacc >= 1.0 - 1e-9) { a->hacc -= 1.0; if (a->clock < 1000000000) a->clock++; }
+        return;
+    }
     if (a->dead || a->stopped || a->pam->fps <= 0 || a->pam->main.nframes <= 0) return;
     a->busy++;
     unsigned gen = a->gen;
@@ -512,6 +557,8 @@ void pam_anim_tick(PamAnim *a) {
             break;
         }
         a->frame++;
+        if (a->clock < 1000000000) a->clock++;
+        note_appends(a, a->frame);
         enter(a, a->frame);
     }
     leave(a);
@@ -527,5 +574,5 @@ void pam_anim_set_color(PamAnim *a, int r, int g, int b, int alpha) {
     for (int i = 0; i < 4; i++) a->color[i] = (unsigned char)(v[i] < 0 ? 0 : v[i] > 255 ? 255 : v[i]);
 }
 int pam_anim_draw(const PamAnim *a, Painter *pt, float x, float y, int *nonrigid) {
-    return pam_draw_tinted(a->pam, a->frame, pt, x, y, a->color, nonrigid);
+    return draw_anim(a->pam, a->frame, pt, x, y, a->color, nonrigid, a);
 }

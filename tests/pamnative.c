@@ -70,6 +70,31 @@ static void del(int id) { Value a[1] = {vnum(id)}; call_native("DeletePopAnim", 
 /* the tick at which frame `steps` after a Play is reached: smallest t with floor(fps * t / 100 + eps) >= steps (the arithmetic, not our code) */
 static int tick_of_step(int fps, int steps) { int t = 0; while ((double)fps * t / 100.0 + 1e-9 < steps) t++; return t; }
 
+/* T21: chapter 3's sea (MG1-3.pam): the swell sprite (50 frames) inside 10-frame stage segments that the arena replays on STOPPED must keep cycling */
+static void sea_replay(void *u, PamAnim *a, const char *c, const char *p) { (void)u; if (strcmp(c, "STOPPED") == 0) pam_anim_play(a, p); }
+static float g_sea_dy; static int g_sea_seen;
+static void sea_quad(Painter *pt, const char *key, const Image *img, const GfxQuad *q) {
+    (void)pt; (void)img;
+    if (!g_sea_seen && key && strstr(key, "ceanswell")) { g_sea_dy = q->dy; g_sea_seen = 1; }
+}
+static int sea_positions(void) {          /* distinct y of the first swell copy over 6 s of stage 2, -1 if the file is missing */
+    char e[200];
+    PamAnim *a = pam_anim_load("images/pam/MG1-3.pam", sea_replay, NULL, e, sizeof e);
+    if (!a) return -1;
+    pam_anim_play(a, "stage2");
+    Painter pt; memset(&pt, 0, sizeof pt); pt.draw_quad = sea_quad;
+    float ys[700]; int ny = 0;
+    for (int t = 0; t < 600; t++) {
+        pam_anim_tick(a);
+        g_sea_seen = 0; pam_anim_draw(a, &pt, 0, 0, NULL);
+        if (!g_sea_seen) continue;
+        int dup = 0; for (int i = 0; i < ny; i++) if (ys[i] == g_sea_dy) dup = 1;
+        if (!dup) ys[ny++] = g_sea_dy;
+    }
+    pam_anim_free(a);
+    return ny;
+}
+
 int main(int argc, char **argv) {
     const char *data = argc > 1 ? argv[1] : "build/extracted";
     char err[300];
@@ -217,6 +242,10 @@ int main(int argc, char **argv) {
         }
     }
     eng_set_log(NULL);
+    {   int ny = sea_positions();
+        char msg[200]; snprintf(msg, sizeof msg, "T21: chapter 3's sea swell keeps cycling across the stage segment's replays (%d positions in 6 s; one 10-frame segment gives 10)", ny);
+        if (ny >= 0) check(ny > 20, msg);
+    }
     eng_shutdown();
     printf("pamnative: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

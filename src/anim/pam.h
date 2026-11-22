@@ -102,6 +102,11 @@ struct PamAnim {
     const char *label;           /* label of the segment being played ("" if none); points into pam */
     unsigned gen;                /* bumped by play/reset/free: how an operation notices its anim was changed from a callback */
     int busy, dead;
+    /* T21: a top-level sprite keeps its own frame count while it stays on screen, also across a play() that jumps back to the label it is in (chapter 3's
+     * sea: a 50-frame swell inside 10-frame stage segments that the arena replays on STOPPED restarted every 0.6 s, "the animation does not finish").
+     * clock = frames run (and held); born[] = clock when each top-level id appeared; its age = clock - born. reset() starts everything over. */
+    int clock; double hacc;
+    int nborn, bid[64], bres[64], born[64];
 };
 void pam_set_log(void (*fn)(const char *msg));            /* errors and warnings; default stderr */
 /* retains p (p->refs++); the anim starts on frame 0, playing, with no events sent for that frame */
