@@ -276,7 +276,8 @@ int menuapp_run(const MenuAppCfg *cfg) {
     double sum_work = 0, worst_work = 0, sum_frame = 0, worst_frame = 0, sum_draw = 0;
     int worst_work_at = 0, frames = 0, win_frames = 0, stat_lines = 0, win_start = 1;
     double frame_start = cfg->now(), last_anim = frame_start;
-    log_line("menu loop: start");
+    curtain_set_closed(); curtain_open();      /* T27: the original opens the curtain onto the main menu at startup (the owner, 2026-11-22). TODO(verify) its timing */
+    log_line("menu loop: start (the curtain opens onto the menu)");
     log_flush("menu loop");
     log_set_buffered(5.0);        /* the menu too: lines go to the card from the writer thread (applog.c), so no menu frame waits on the card */
     int in_battle = 0, bframes = 0, bwin = 0, bstat_lines = 0;

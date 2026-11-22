@@ -195,6 +195,8 @@ answer; retries a turn whose taps came during an intro.
 ## T27. The curtain at startup (the owner, 2026-11-22)
 The original plays the curtain animation when the game starts, before the main menu appears. Ours shows the menu at once. Add the curtain opening onto the
 menu at startup (curtain.c already does the battle's).
+Status: built (Vita app: the curtain starts closed and opens as the menu loop starts). The agent cannot catch it (the boot is detected through the log, after
+the opening). Owed: the owner's look; whether the original showed the loading banner/bar on the closed curtain first.
 
 ## T21. The sea's animation in chapter 3 is broken (the owner, 2026-11-22) [done]
 Chapter 3's arena (The Wandering Rocks, the ship's deck): the sea's animation is wrong. Find the arena script and what draws/moves the sea (layers, offsets,
