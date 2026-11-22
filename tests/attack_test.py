@@ -196,6 +196,12 @@ with open(PROF, "rb") as f: kept = f.read()
 check("is not a profile we can read" in out3 and kept == b"not a profile" and re.search(r"^battle start: ok", out3, re.M) is not None,
       "T8: a damaged profile file is ignored (a new profile in memory) and not overwritten")
 
+# 2k. (T15) the debug start: --start 1:6 opens chapter 1 at its sixth enemy, the boss, through the scripts' own resume (CurrentStage + InGame)
+out15 = run("DESCRIPTIONAMLKU", "wait 6;eval return gBattleEngine.mEnemyPtr.mName;eval return gBattleEngine.mStageNum", ["--start", "1:6"])
+check(re.search(r"^eval: return gBattleEngine\.mEnemyPtr\.mName => Polydamas \(Boss\)$", out15, re.M) is not None and
+      re.search(r"^eval: return gBattleEngine\.mStageNum => 6$", out15, re.M) is not None and re.search(r"MISSING native|^FAIL", out15, re.M) is None,
+      "T15: --start 1:6 starts at the boss (stage 6), no errors")
+
 # 3. (M6) the used cells are refilled: the board line printed after the attack has 16 letters and no gap
 m = re.search(r"^board: ([A-Z.]{16})$", out11, re.M)
 if "--no-refill" not in sys.argv:

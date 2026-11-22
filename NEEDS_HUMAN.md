@@ -3,10 +3,6 @@
 ## 0. On the Vita now: a system dialog asks to restart for the memory card
 It appeared during today's third device run (after several installs). Restarting is your call: I did not press anything. No device runs until it is answered.
 
-## 0b. The boss animation glitch you saw (TASKS.md T14)
-Which part looked wrong (the boss's intro, his attack, his death, the burn effect) and how? A phone photo or the run's time is enough.
-
-
 ## 1. The Vita dropped off the network again (2026-11-20, during the chapter 1 device run)
 It stopped answering after ~128 s of the run (three enemies killed on the device: Spearman, Warrior, Hound). The last log lines are ordinary battle
 stats, nothing points at a crash, but I cannot tell a hang from the Wi-Fi sleeping. Please check the screen (error dialog? frozen frame?) and wake it.

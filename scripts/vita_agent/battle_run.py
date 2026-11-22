@@ -15,7 +15,10 @@ LOG = OUT + "/log.txt"
 TURNS = int(sys.argv[sys.argv.index("--turns") + 1]) if "--turns" in sys.argv else 4
 CHAPTER = "--chapter" in sys.argv                                                              # T7/T10: all six enemies of chapter 1, the chapter's end (Cross on the treasure), the curtain, the map, Cross, chapter 2
 ENEMIES = 6 if CHAPTER else int(sys.argv[sys.argv.index("--enemies") + 1]) if "--enemies" in sys.argv else 1   # keep playing until this many enemies died (T5: 2, Spearman then Warrior)
-DEFEAT = "--defeat" in sys.argv                                                                # debug mode + Triangle: Lex at a quarter heart; the enemy's reply is a defeat and the chapter restarts
+QUICK = "--quick" in sys.argv                                                                  # T15: before each word, debug mode + Circle: the enemy to a quarter heart (one word kills it)
+START = sys.argv[sys.argv.index("--start") + 1] if "--start" in sys.argv else ""                 # T15: the run began at CHAPTER:ENEMY (vita_agent_test.sh uploaded the start file)
+if CHAPTER and START: ENEMIES = 6 - (int(START.split(":")[1]) - 1)                            # started at enemy E of chapter 1: the enemies left
+DEFEAT = "--defeat" in sys.argv                                                           # debug mode + Triangle: Lex at a quarter heart; the enemy's reply is a defeat and the chapter restarts
 SHORT = "--short" in sys.argv or DEFEAT                                                                  # the best 3-letter word each turn, so the enemy lives and attacks (T4)
 LETTER = {**{c: 1.0 for c in "AEIOUDGLNRST"}, **{c: 1.25 for c in "BCFHMP"}, **{c: 1.5 for c in "VWY"}, **{c: 1.75 for c in "JK"}, "X": 2.0, "Z": 2.0, "Q": 2.75}
 report = []
@@ -111,6 +114,8 @@ def main():
         latest = re.findall(r"(?:the 4x4 board|refilled:) ([A-Z]{16})", txt)   # the board as it is now: an attack made while we waited (a stage change) refills it
         if latest and latest[-1] != board: say("turn %d: the board changed while waiting: %s -> %s" % (turn, board, latest[-1])); board = latest[-1]
         mark = len(txt)
+        if QUICK:
+            press("SELECT"); time.sleep(0.5); press("CIRCLE"); time.sleep(0.5); press("SELECT"); time.sleep(0.5)
         b = best_word(board, words)
         if not b: say("turn %d: no word on %s" % (turn, board)); return 1
         val, word, cells = b

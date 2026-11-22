@@ -77,11 +77,13 @@ of turns/stacks. Find where the scripts keep the count (status effect objects) a
 Check: headless run with a burn on Lex: the number shows and counts down per turn; device screenshot.
 
 ## T14. The boss battle animation glitch (the owner, 2026-11-22)
-On one device run the boss battle's animation was wrong. NEEDS_HUMAN asks which part (intro, attack, death) and what it looked like.
+On one device run the boss battle's animation was wrong: the owner says the intro's revolving text was flipped. That text is drawn with DrawImageRotated(F)
+(added in T10, direction and centre guessed): check its arguments and SexyApp's rotation convention.
 
 ## T15. A better device loop
 The agent plays poorly (stale board reads, long words it cannot finish in time; fixed: the board is re-read each turn, the old app is closed before
 installing). Add debug-mode shortcuts so a device run can jump to a given enemy or the chapter's end instead of playing every turn.
+Status: done (--start C:E, --quick; docs/vita_agent.md). PC: attack_test T15; Vita: not yet run (a system dialog is up on it).
 
 ## Needs the owner (do not attempt, write NEEDS_HUMAN.md and stop)
 Reference clips from the original game, Vita config or plugin changes, any decision

@@ -42,6 +42,11 @@ static int g_debug, g_have_touch, g_tx, g_ty;
 void menuapp_toggle_debug(void) { g_debug = !g_debug; log_line("debug mode %s", g_debug ? "ON (crosshair + hit boxes; in battle: a full collection and a heap census every 10 s)" : "off"); }
 int menuapp_debug_on(void) { return g_debug; }
 /* debug mode, Triangle: Lex at a quarter heart, so the enemy's next hit is a defeat (the device loop tests the chapter restart with it). A no-op outside a battle. */
+void menuapp_debug_weak_enemy(void) {     /* T15: debug mode, Circle: the enemy to a quarter heart, so the next word kills it */
+    char o[200];
+    int r = eng_eval("gBattleEngine.mEnemyPtr:SetHealth(0.25, gBattleEngine.mEnemyPtr.mMaxHealth)", o, sizeof o);
+    log_line("debug: the enemy set to a quarter heart%s%s", r == 0 ? "" : ": ", r == 0 ? "" : o);
+}
 void menuapp_debug_low_health(void) {
     char o[200];
     int r = eng_eval("gBattleEngine.mPlayerPtr:SetHealth(0.25, gBattleEngine.mPlayerPtr.mMaxHealth)", o, sizeof o);
@@ -367,6 +372,16 @@ int menuapp_run(const MenuAppCfg *cfg) {
             eng_slow_tick_prof = VITA_SLOW_PROF;
             if (VITA_SLOW_PROF) eng_slow_native_ms = 1;     /* with the profiler: natives over 1 ms are logged too */      /* make vita VITA_SLOW_PROF=2 (T3 diagnostics): 2 profiles the updates of the attack, death and stage change (slows them); a slow one prints its top functions */
             loading_frame(0.1);
+            {   /* T15: a debug start, "CHAPTER:ENEMY" in <data>/debug_start.txt (the device loop uploads it, then deletes it) */
+                char dp[300]; snprintf(dp, sizeof dp, "%s/debug_start.txt", cfg->data);
+                FILE *df = fopen(dp, "r");
+                if (df) {
+                    int c = 0, e = 0;
+                    if (fscanf(df, "%d:%d", &c, &e) == 2) { eng_debug_chapter = c; eng_debug_stage = e; log_line("debug start: %s says chapter %d, enemy %d", dp, c, e); }
+                    else log_line("debug start: %s not understood (want CHAPTER:ENEMY)", dp);
+                    fclose(df);
+                }
+            }
             int rc = eng_battle_start();
             loading_frame(0.6);
             log_line("battle: start %s in %.2f s, %d missing native(s)", rc == 0 ? "ok" : "FAILED", cfg->now() - bs, eng_missing_count());

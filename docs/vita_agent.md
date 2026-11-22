@@ -75,3 +75,11 @@ the agent cannot press it. System partitions and the core plugins (HENkaku, YAMT
 
 **Not automated yet (ideas):** spelling a word needs the board's letters. Two options: read them from a screenshot, or (simpler) a debug key in our app that logs the board
 (`eng_battle_board`) so a script can pick a word and send the D-pad presses, like `tests/attack_test.py` does on the PC.
+
+## Shortcuts for device runs (T15)
+The agent plays slowly and badly, and the turns themselves are known to work, so runs can skip ahead:
+- `scripts/vita_agent_test.sh --start C:E ...` uploads `ux0:data/bookworm/debug_start.txt` ("C:E") before launching; the game reads it before its battle and
+  starts chapter C at enemy E (the scripts' own resume: the profile's CurrentStage with InGame = true), then the script deletes the file. Each upload leaves a
+  small staged copy in `ux0:data/vita-agent-use/transactions/` that only the owner can delete. PC: `build/battle --start C:E`.
+- `--quick`: before each word, Select (debug mode), Circle (the enemy to a quarter heart), Select: every word kills.
+- Example, the boss and the chapter's end, the map and chapter 2: `scripts/vita_agent_test.sh --chapter --start 1:6 --quick --turns 4`.

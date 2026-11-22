@@ -67,6 +67,7 @@ static void mb_init(void);
 static void map_mouse(int x, int y, int button, int down);
 static void map_key(int key);
 static int map_open_chapters(int *nums, int max);
+extern int eng_debug_chapter, eng_debug_stage;
 static TickSched g_ts;                 /* the 100 Hz schedule (eng_battle_update) */
 static Value g_screen_g = {0};
 static void set_global_from_linked(const char *glob, Value cobj) {
@@ -956,6 +957,7 @@ int eng_battle_start(void) {
     {   /* a saved profile (T8) whose chapter is done (the app was closed on the map, or this is the first start after a restart of the app): the first open
          * chapter instead. TODO: the original started at the map; the main menu's Adventure starts the battle directly here. */
         int nums[32], k = map_open_chapters(nums, 32), have = 0;
+        if (eng_debug_chapter > 0) { g_chapter = eng_debug_chapter; eng_debug_chapter = 0; have = 1; eng_log("battle: DEBUG start: chapter %d", g_chapter); }
         for (int i = 0; i < k; i++) if (nums[i] == g_chapter) have = 1;
         if (!have && k > 0) { eng_log("battle: chapter %d is done or not open: chapter %d (the first open one)", g_chapter, nums[0]); g_chapter = nums[0]; }
     }
@@ -966,6 +968,11 @@ int eng_battle_start(void) {
         table_sets(L, ch.v.h, "mSelected", vbool(1));
         eng_log("battle: chapter %d", g_chapter);
     }
+    if (eng_debug_stage > 1) {
+        table_sets(L, store(), "CurrentStage", vnum(eng_debug_stage)); table_sets(L, store(), "InGame", vbool(1));
+        eng_log("battle: DEBUG start: enemy %d of the chapter (CurrentStage %d, InGame true)", eng_debug_stage, eng_debug_stage);
+    }
+    eng_debug_stage = 0;
     eng_log("battle 2/4: gBookManager:StartGame()");
     if (call_global_m("gBookManager", "StartGame", NULL, 0, &out) < 0) return -1;
     {
@@ -1218,6 +1225,10 @@ static MapBtn g_mb[MB_N];
 static int g_map;            /* 0: no map; 1: the map is up; 2: going to the next chapter (the curtain closes, then the host restarts the engine) */
 static int g_chapter = 1;    /* the chapter eng_battle_start plays; survives eng_shutdown (battle_reset leaves it) */
 int eng_battle_chapter(void) { return g_chapter; }
+/* T15: debug start (the PC driver's --start, the Vita's debug_start.txt): the next eng_battle_start plays this chapter from this enemy (1-based), once.
+ * It uses the scripts' own resume: the profile's CurrentStage with InGame = true (Book:LoadChapterResources skips the enemies before it, as for the
+ * original's saved game). 0 = off. */
+int eng_debug_chapter, eng_debug_stage;
 int eng_battle_map(void) { return g_map; }
 static const char *const g_mb_img[MB_N] = {"IMAGE_UI_BOOK_BACK_BUTTON", "IMAGE_UI_BOOK_ENTER_BUTTON", "IMAGE_UI_BOOK_OPTIONS_BUTTON"};
 static const Image *mb_image(int id, int *cols) { int c = 1; const Image *im = eng_image(g_mb_img[id], &c, NULL); if (cols) *cols = c < 1 ? 1 : c; return im; }

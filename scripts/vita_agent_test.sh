@@ -17,6 +17,12 @@ make vita
 # runs need the persistent server (crash dumps, log watches and runs live there); it prints already_running if one is up
 "$VA" serve > "$OUT/serve.log" 2>&1 &
 sleep 3
+# T15: --start CHAPTER:ENEMY (e.g. 1:6 = chapter 1's boss): a debug start file the game reads before its battle; deleted once the battle is up
+START=""; prev=""; for a in "$@"; do [ "$prev" = "--start" ] && START="$a"; prev="$a"; done
+if [ -n "$START" ]; then
+    printf '%s\n' "$START" > "$OUT/debug_start.txt"
+    "$VA" fs upload "$OUT/debug_start.txt" ux0:data/bookworm/debug_start.txt --overwrite --yes > /dev/null && echo "debug start: $START uploaded"
+fi
 # 0. close the game if a previous run left it running: installing over a running app fails (native_result 0x80010013, 2026-11-22)
 "$VA" app close BKWM00001 > /dev/null 2>&1 || true
 # 1. install the VPK, launch it and wait until the menu loop is up (the run leaves the app running)
@@ -32,6 +38,7 @@ for i in $(seq 1 60); do
     "$VA" fs download ux0:data/bookworm/log.txt "$OUT/log.txt" --live > /dev/null
     grep -q "battle 4/4: ready" "$OUT/log.txt" && break; sleep 2
 done
+[ -n "$START" ] && "$VA" fs trash ux0:data/bookworm/debug_start.txt --yes > /dev/null && echo "debug start: file deleted"
 sleep 15                                                    # 10 s of battle stats, one timer flush (5 s)
 "$VA" screen capture --output "$OUT/battle.jpg" > /dev/null
 "$VA" fs download ux0:data/bookworm/log.txt "$OUT/log.txt" --live > /dev/null
