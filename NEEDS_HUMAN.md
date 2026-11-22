@@ -1,9 +1,6 @@
 # Needs the owner (updated 2026-11-22)
 
-## 1. The Vita dropped off the network again (2026-11-20, during the chapter 1 device run)
-It stopped answering after ~128 s of the run (three enemies killed on the device: Spearman, Warrior, Hound). The last log lines are ordinary battle
-stats, nothing points at a crash, but I cannot tell a hang from the Wi-Fi sleeping. Please check the screen (error dialog? frozen frame?) and wake it.
-Chapter 1 to its end is verified on PC only so far (attack_test); the device run of the whole chapter is owed.
+## 1. Done: the Vita's connection (stable in every run since)
 
 ## 2. Done: a defeat restarts the chapter (your choice), behind the curtain you described
 
@@ -30,6 +27,8 @@ The story dialogs now show (Cassandra, Hephaestus, ...: portrait, text, "(Click 
 from an image. A screenshot of any dialog in the original (e.g. the start of chapter 2 or 6) would let me match the box, the portrait's place and the fonts.
 Mine: build/device/dialog_1.jpg (the continue line is hard to read in Hephaestus's colours).
 
-## 9. Sound (T30): thanks; done as described
-Tile picks click, removals are silent, the menu items speak when highlighted, Quit says "Don't leave me!". Still open: is the main menu's music the right
-song (my guess: build/overlay/music/subsong_08.ogg; the others without a known place are subsong_12/13/14.ogg)?
+## 9. Done: sound (the owner: sounds great, the menu music is right)
+
+## 10. Needed: the intro loading screen (T31)
+Lex chomping across "loading" before the main menu. The photo did not arrive (nothing attached, nothing new in reference/): please save it into
+reference/ (e.g. reference/24_intro_loading.png) and tell me.
