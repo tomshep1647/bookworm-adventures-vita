@@ -110,6 +110,8 @@ def main():
     m = list(re.finditer(r"the 4x4 board ([A-Z]{16})", txt))
     if not m: say("no board in the log: is the battle up?"); return 1
     board = m[-1].group(1)
+    if START and not re.search(r"debug start: .* says chapter %s, enemy %s" % tuple(START.split(":")), txt):
+        say("the game did not use the debug start %s (no 'debug start' line in the log): stopping" % START); return 1
     dead = 0
     prev_mark = 0
     if MENU: return menu_run(txt)

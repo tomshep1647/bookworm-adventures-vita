@@ -21,7 +21,13 @@ sleep 3
 START=""; prev=""; for a in "$@"; do [ "$prev" = "--start" ] && START="$a"; prev="$a"; done
 if [ -n "$START" ]; then
     printf '%s\n' "$START" > "$OUT/debug_start.txt"
-    "$VA" fs upload "$OUT/debug_start.txt" ux0:data/bookworm/debug_start.txt --overwrite --yes > /dev/null && echo "debug start: $START uploaded"
+    ok=""   # retried: right after `serve` starts, the first upload can fail (2026-11-22: a --start 6:1 run silently played chapter 3)
+    for t in 1 2 3 4; do
+        if "$VA" fs upload "$OUT/debug_start.txt" ux0:data/bookworm/debug_start.txt --overwrite --yes > "$OUT/debug_upload.txt" 2>&1; then ok=1; break; fi
+        sleep 3
+    done
+    [ -n "$ok" ] || { echo "debug start: upload FAILED (see $OUT/debug_upload.txt)"; exit 1; }
+    echo "debug start: $START uploaded"
 fi
 # 0. close the game if a previous run left it running: installing over a running app fails (native_result 0x80010013, 2026-11-22)
 "$VA" app close BKWM00001 > /dev/null 2>&1 || true
