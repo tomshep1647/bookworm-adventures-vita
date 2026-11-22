@@ -100,6 +100,22 @@ Chapter 4 enemy 1: missing CObj:ScrambleUseNormalForDisabled. Chapter 6 enemy 1:
 loaded (script errors every frame); check whether this is only a --start artifact (the chapter's earlier enemies load it) or real.
 Check: the sweep (build/battle --start C:E for Book 1) shows no MISSING and no FAIL.
 
+## T17. No way out of a stun (the owner, 2026-11-22) [done on PC]
+A stunned Lex cannot select tiles; UpdateState waits for mPlayerPtr.mScrambled (BattleEngine.lua:2790), i.e. Scramble is the way out, and reference/20 shows
+Scramble lit during a stun. Scramble was not built. Now: CanScrambleTiles, gBattleEngine:Scramble, all 16 tiles replaced (refill), ScrambleComplete; the turn
+passes. When the stun greys the button, a Scramble press counts as yes to the C++'s scramble prompt (NeedsScrambleHint, no dialogs yet; TODO(verify)).
+gBoard:Scramble() for the scripts. attack_test T17. Owed: a device check (L or X on Scramble while stunned), and the scramble's own animation.
+
+## T18. Polyphemus's tile smash did nothing (the owner, 2026-11-22) [done on PC]
+Every tile attack (smash, lock, fire, poison, steal, vowel-to-consonant) asks gBoard:GetRandomizedTiles(); it was missing. Added (all tiles, shuffled), and
+tile:Hilite. PC frame: a smashed tile with its turns left. attack_test T18. Owed: a device check.
+
+## T19. Lag in chapter 2 (the owner, 2026-11-22; from the device log)
+Frame times average 17-18 ms, but many 10 s windows have 5-37 frames over 25 ms. Two kinds: (1) "other ~16.7 ms": the frame's work (update ~1.5 + draw ~8 +
+present ~6.5 ms) is just over the 16.7 ms budget in chapter 2's arena, so the frame waits a whole extra vblank (33 ms): a steady stutter; (2) single updates
+of 40-68 ms (stage changes and attacks, as in T3). Next: profile chapter 2's draw (the arena's layers) and why present takes 6-7 ms; aim for < 14 ms of work.
+Check: a device run of chapter 2 with fewer than 1 frame in 100 over 25 ms.
+
 ## Needs the owner (do not attempt, write NEEDS_HUMAN.md and stop)
 Reference clips from the original game, Vita config or plugin changes, any decision
 between two designs.

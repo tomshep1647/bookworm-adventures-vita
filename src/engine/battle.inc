@@ -431,6 +431,9 @@ static int c_GetRow(VM *Lx, Value *a, int n) { (void)Lx; int c = n > 0 ? tile_ce
 static int c_GetCol(VM *Lx, Value *a, int n) { (void)Lx; int c = n > 0 ? tile_cell(a[0]) : -1; return vm_ret(L, vnum(c < 0 ? -1 : c % GRID_N)); }
 /* tile:IsFalling(): moving down into its cell (the refill's fall; a slide to or from the word row is not a fall). Attribute.lua waits for it before drawing a gem. */
 static int c_IsFalling(VM *Lx, Value *a, int n) { (void)Lx; int c = n > 0 ? tile_cell(a[0]) : -1; return vm_ret(L, vbool(c >= 0 && g_tm[c].moving && g_tm[c].falling)); }
+/* tile:Hilite(on): the hover glow on or off (the tile effects turn it off on a smashed, locked or poisoned tile; the tutorial turns it on). Sets the flag IsHilited
+ * reads; the glow itself is the Lua tile's (Hilited, called by our hover code). */
+static int c_Hilite(VM *Lx, Value *a, int n) { (void)Lx; if (n > 0 && a[0].t == T_TABLE) table_sets(L, a[0].v.h, "_hil", vbool(n > 1 && a[1].t == T_BOOL && a[1].v.b)); return 0; }
 static int c_IsHilited(VM *Lx, Value *a, int n) { (void)Lx; Value v = n > 0 && a[0].t == T_TABLE ? table_gets(a[0].v.h, "_hil") : NILV; return vm_ret(L, vbool(v.t == T_BOOL && v.v.b)); }
 static int hit_grid(int x, int y) {
     for (int i = 0; i < GRID_N * GRID_N; i++) {
@@ -627,10 +630,60 @@ void eng_battle_mouse(int x, int y, int button, int down) {
     if (i >= 0) { select_tile(i); return; }
     if (x >= ATK_X && x < ATK_X + 244 && y >= ATK_Y && y < ATK_Y + 60) { g_attack_down = 1; do_attack(); }
 }
-static void scramble_pressed(const char *how) {
-    if (!g_scramble_visible || g_scramble_disabled) { eng_log("scramble (%s): the button is disabled (grey), nothing happens", how); return; }
-    eng_log("scramble (%s): comes with a later milestone (it costs a turn)", how);
+/* Scramble (T17; the C++ Board's job): all 16 tiles are replaced and Lex's turn is spent. gBattleEngine:Scramble() sets mPlayerPtr.mScrambled (UpdateState then
+ * ends the turn: BE_SWAP, the enemy's turn) and picks the banter; the tiles go and the board refills as after an attack (refill(): new tiles fall in); then
+ * gBattleEngine:ScrambleComplete(). It is also how Lex leaves a stun: UpdateState waits for mScrambled when Lex is the attacker and cannot attack
+ * (BattleEngine.lua:2790), and the owner's reference/20 shows Scramble lit during a stun. TODO(verify): the original's scramble animation (here the tiles just
+ * fall in) and whether ScrambleComplete came after the tiles landed (here at once). */
+static int g_scrambling;
+static void board_scramble(const char *how) {
+    if (g_submitted || g_scrambling) return;
+    g_scrambling = 1;
+    deselect_from(0);
+    call_global_m("gBattleEngine", "Scramble", NULL, 0, NULL);
+    for (int i = 0; i < GRID_N * GRID_N; i++) if (g_grid[i].t == T_TABLE) delete_tile(i);
+    refill();
+    call_global_m("gBattleEngine", "ScrambleComplete", NULL, 0, NULL);
+    char bd[GRID_N * GRID_N + 1]; eng_battle_board(bd);
+    eng_log("scramble (%s): the board is new: %s; Lex's turn is spent", how, bd);
+    cursor_fix();
+    g_scrambling = 0;
 }
+static int script_true(const char *obj, const char *m) { Value r = NILV; if (call_global_m(obj, m, NULL, 0, &r) < 0) return 0; return r.t != T_NIL && !(r.t == T_BOOL && !r.v.b); }
+static int player_stunned(void) {     /* Lex's turn, but he cannot attack (a stun, a freeze...): UpdateState waits for a scramble */
+    Value be = global_v("gBattleEngine"), lex = idx_get(be, "mPlayerPtr"), att = idx_get(be, "mAttacker"), r = NILV;
+    if (lex.t != T_TABLE || att.t != T_TABLE || att.v.h != lex.v.h) return 0;
+    if (call_m(lex, "CanAttack", NULL, 0, &r) < 0) return 0;
+    return r.t == T_NIL || (r.t == T_BOOL && !r.v.b);
+}
+static void scramble_pressed(const char *how) {
+    if (g_submitted) return;
+    int stunned = player_stunned();
+    if (!g_scramble_visible || g_scramble_disabled) {
+        if (stunned) {    /* the C++ asked "NeedsScrambleHint" here (a yes/no prompt; no dialogs yet): the press counts as yes. TODO(verify) */
+            eng_log("scramble (%s): Lex cannot attack and the button is grey: taken as yes to the scramble prompt (NeedsScrambleHintCallback)", how);
+            Value yes = vbool(1);
+            call_global_m("gBattleEngine", "NeedsScrambleHintCallback", &yes, 1, NULL);
+            return;
+        }
+        eng_log("scramble (%s): the button is disabled (grey), nothing happens", how); return;
+    }
+    if (!script_true("gBattleEngine", "CanScrambleTiles")) { eng_log("scramble (%s): not now (CanScrambleTiles false)", how); return; }
+    board_scramble(how);
+}
+/* gBoard:GetRandomizedTiles([flag]) -> every tile on the board (the C++ tile objects, keys of gTileTable), shuffled, as multiple results. The tile-affecting attacks
+ * (DestroyedTileEffect: the smash, Lock, Fire, Poison, Steal, VowelToConsonant) take the first suitable ones. Without it the smash did nothing (the owner,
+ * 2026-11-22, Polyphemus). The flag (true from LockTileEffect only) is not explained by its call site: ignored, TODO(verify). */
+static int c_GetRandomizedTiles(VM *Lx, Value *a, int n) {
+    (void)Lx; (void)a; (void)n;
+    int idx[GRID_N * GRID_N], k = 0;
+    for (int i = 0; i < GRID_N * GRID_N; i++) if (g_grid[i].t == T_TABLE) idx[k++] = i;
+    for (int i = k - 1; i > 0; i--) { int j = (int)(rand_next() % (unsigned long)(i + 1)), t = idx[i]; idx[i] = idx[j]; idx[j] = t; }
+    for (int i = 0; i < k && i < RBUF; i++) L->rbuf[i] = g_grid[idx[i]];
+    eng_log("board: GetRandomizedTiles: %d tiles in random order (a tile attack)", k);
+    return k < RBUF ? k : RBUF;
+}
+static int c_Scramble(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; board_scramble("gBoard:Scramble"); return 0; }
 /* X on a focused button (T2). Attack does what a click does (nothing while it is grey); Scramble as L; the battle menu is not built yet. */
 static void focus_activate(void) {
     if (g_focus == GC_FOCUS_ATTACK) {
@@ -1463,8 +1516,8 @@ static void battle_register(void) {
         vm_setmeta(ct, cmt);
         table_sets(L, L->globals, "convpanel", vtab(ct));
     }
-    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_HasOverlays}, {"IsHilited", c_IsHilited}, {"LuaSetScale", c_noop}, {"IsSelected", c_false}, {"ValidateWord", c_ValidateWord}, {"DeselectAllTiles", c_DeselectAllTiles}, {"RehupMouse", c_RehupMouse}, {"AddOverlayCallback", c_AddOverlayCallback}, {"RemoveOverlayCallback", c_RemoveOverlayCallback}, {"CursorIsOverGrid", c_false}, {"GetRow", c_GetRow}, {"GetCol", c_GetCol}, {"IsFalling", c_IsFalling},
-                                {"CreateTile", c_CreateTile}, {"DeleteTile", c_DeleteTile},
+    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_HasOverlays}, {"IsHilited", c_IsHilited}, {"Hilite", c_Hilite}, {"LuaSetScale", c_noop}, {"IsSelected", c_false}, {"ValidateWord", c_ValidateWord}, {"DeselectAllTiles", c_DeselectAllTiles}, {"RehupMouse", c_RehupMouse}, {"AddOverlayCallback", c_AddOverlayCallback}, {"RemoveOverlayCallback", c_RemoveOverlayCallback}, {"CursorIsOverGrid", c_false}, {"GetRow", c_GetRow}, {"GetCol", c_GetCol}, {"IsFalling", c_IsFalling},
+                                {"CreateTile", c_CreateTile}, {"DeleteTile", c_DeleteTile}, {"Scramble", c_Scramble}, {"GetRandomizedTiles", c_GetRandomizedTiles},
                                 /* the BookManager widget (the map, T10) */
                                 {"SetButtonState", c_SetButtonState}, {"GetButtonX", c_GetButtonX}, {"GetButtonY", c_GetButtonY}, {"GetButtonW", c_GetButtonW}, {"GetButtonH", c_GetButtonH},
                                 {"PositionButton", c_PositionButton}, {"DisableContinueButton", c_DisableContinueButton}, {"DoTreasureTransition", c_DoTreasureTransition},

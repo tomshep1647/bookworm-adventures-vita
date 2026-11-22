@@ -222,6 +222,21 @@ outh = run("DESCRIPTIONAMLKU", "wait 1;eval return gBattleEngine.mEnemyPtr.mLore
 hh = re.search(r"mLoreFacts\.mHeight => (\d+)", outh); ls = re.search(r"GetLineSpacing\(\) => (\d+)", outh)
 check(hh and ls and int(hh.group(1)) % int(ls.group(1)) != 0 and int(hh.group(1)) > 6 * int(ls.group(1)), "T12: the summary box is sized by the text's full height (%s px), not lines x spacing" % (hh.group(1) if hh else "?"))
 
+# 2n. (T17) a stun: chapter 3's first enemy stuns Lex; he cannot attack, and Scramble (L; greyed by the stun, so it counts as yes to the scramble prompt) re-deals
+#     the board and spends his turn; after the enemy's turn Lex can attack again. (T18) Polyphemus's tile smash: the tile attacks get the board's tiles in random
+#     order (GetRandomizedTiles), no missing native.
+st = "eval gBattleEngine.mEnemyPtr:SetHealth(50, 50);autoword;wait 0.6;key enter;wait 9;eval return gBattleEngine.mPlayerPtr:CanAttack()"
+outst = run("DESCRIPTIONAMLKU", "wait 2;" + ";".join([st] * 3) + ";key l;wait 9;eval return gBattleEngine.mPlayerPtr:CanAttack()", ["--start", "3:1"])
+ca = re.findall(r"^eval: return gBattleEngine\.mPlayerPtr:CanAttack\(\) => (\w+)$", outst, re.M)
+check("false" in ca[:3], "T17: chapter 3's first enemy stuns Lex (CanAttack false: %s)" % ca)
+check(re.search(r"^scramble \(gBoard:Scramble\): the board is new", outst, re.M) is not None, "T17: Scramble during the stun re-deals the board")
+check(ca and ca[-1] == "true", "T17: after the scramble and the enemy's turn Lex can attack again")
+check(re.search(r"MISSING native|^FAIL", outst, re.M) is None, "T17: no missing native or script error through the stun and the scramble")
+sm = "autoword;wait 0.6;key enter;wait 10"
+outsm = run("DESCRIPTIONAMLKU", "wait 10;eval gBattleEngine.mEnemyPtr:SetHealth(50, 50);eval gBattleEngine.mPlayerPtr:SetHealth(20, 20);" + ";".join([sm] * 5), ["--start", "2:6"])
+check(re.search(r"^board: GetRandomizedTiles: 16 tiles", outsm, re.M) is not None, "T18: Polyphemus's tile attack gets the board's tiles (GetRandomizedTiles)")
+check(re.search(r"MISSING native|^FAIL", outsm, re.M) is None, "T18: no missing native or script error against Polyphemus")
+
 # 3. (M6) the used cells are refilled: the board line printed after the attack has 16 letters and no gap
 m = re.search(r"^board: ([A-Z.]{16})$", out11, re.M)
 if "--no-refill" not in sys.argv:
