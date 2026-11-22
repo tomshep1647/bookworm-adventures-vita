@@ -202,8 +202,17 @@ static void ev_add(BEven *e, double dt, int ran) {
 
 /* while a valid word is on screen (the expensive phase: glow, sparkles, particles): one extra line per 60 frames, or when the word changes or goes */
 typedef struct { int frames, first; double up_sum, up_worst; unsigned long ticks; FastStats f0; char word[64]; int tiles; } VWord;
+static int g_vw_prof;      /* 1: the Lua profiler runs for this long-word window (once per run), 2: done */
 static void vw_emit(VWord *v, int last) {
     FastStats f = fast_stats(0);
+    if (g_vw_prof == 1) {     /* T19: where a long valid word's update time goes (the glow, the sparkles; up to 15 ms a frame with 11 tiles) */
+        vm_prof_on = 0; g_vw_prof = 2;
+        VMProfRow rows[12]; int pn = vm_prof_top(rows, 12);
+        VMStats vs = vm_stats();
+        log_line("lua profile, valid word %s (%d tiles), frames %d..%d: %lu native calls, %.0f ms in natives", v->word, v->tiles, v->first, last, vs.native_calls, vs.native_s * 1000);
+        for (int pi = 0; pi < pn; pi++) log_line("  #%d %.60s:%d self %.1f ms, %llu insn, %lu calls", pi + 1, rows[pi].src, rows[pi].line, rows[pi].self_s * 1000, rows[pi].insn, rows[pi].calls);
+        vm_prof_reset();
+    }
     log_line("valid word %s (%d tiles) on screen, battle frames %d..%d: update avg %.2f worst %.2f ms per frame, %.2f updates per frame (%.2f ms each); fast path in these frames: particles %lu C / %lu Lua, anims %lu C / %lu Lua",
              v->word, v->tiles, v->first, last, v->up_sum * 1000 / v->frames, v->up_worst * 1000, (double)v->ticks / v->frames, v->ticks ? v->up_sum * 1000 / (double)v->ticks : 0,
              f.part_fast - v->f0.part_fast, f.part_slow - v->f0.part_slow, f.anim_fast - v->f0.anim_fast, f.anim_slow - v->f0.anim_slow);
@@ -214,7 +223,10 @@ static void vw_frame(VWord *v, double up, int ran, int frameno) {
     int n = eng_battle_word(w, sizeof w, &valid, NULL);
     if (v->frames && (!valid || strcmp(w, v->word))) vw_emit(v, frameno - 1);
     if (!valid) return;
-    if (!v->frames) { v->f0 = fast_stats(0); snprintf(v->word, sizeof v->word, "%s", w); v->tiles = n; v->first = frameno; v->up_sum = v->up_worst = 0; v->ticks = 0; }
+    if (!v->frames) {
+        v->f0 = fast_stats(0); snprintf(v->word, sizeof v->word, "%s", w); v->tiles = n; v->first = frameno; v->up_sum = v->up_worst = 0; v->ticks = 0;
+        if (n >= 8 && !g_vw_prof && !vm_prof_on) { vm_prof_reset(); vm_stats_reset(); vm_prof_on = 1; g_vw_prof = 1; }
+    }
     v->frames++; v->up_sum += up; if (up > v->up_worst) v->up_worst = up; v->ticks += (unsigned long)(ran > 0 ? ran : 0);
     if (v->frames == 60) vw_emit(v, frameno);
 }
