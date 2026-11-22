@@ -185,6 +185,14 @@ by the agent): chapter 6's Hephaestus dialog (4 pages), read through, the free g
 Also found on the way: the Vita's profile had finished Book 1, so a start found no open chapter (now: the first book with one), and a debug start reopens its
 chapter.
 
+## T29. The hall of treasure (T10 step 3, 2026-11-22) [works on PC]
+TreasureScreen widget (DoTreasureTransition -> Setup/SlideIn; Update/Draw/DrawOverlay; clicks -> MouseDown with SexyApp's button numbers 0 left / 1 right;
+Continue -> ContinueButtonPressed + SlideOut; DoChapterTransition starts the chapter). Fixed: profile.GetTableSize returns (size, ok): SetupChapter tests both,
+so the hall was never chosen. Pad: D-pad steps through the treasures, Cross picks/drops, Square = Continue. PC: the Vita's profile (4 treasures after
+chapter 5) -> the Treasure Room, three picks, Continue -> chapter 6. Owed: (1) ContinueButtonPressed takes its timed-mode branch because our gBoard
+outlives the battle (FAIL at BattleEngine.lua:5600, missing App:EnableBoardForTMCheckpointContinuation; the chapter still starts): clear gBoard when the
+battle ends, or report it absent; (2) a test in attack_test; (3) the Vita run; (4) Back to the map.
+
 ## T28. The Sphinx's riddles (the owner, 2026-11-22) [done]
 The owner: answering just needs the answer on the 4x4. The exe calls gBattleEngine:GetCreaturePuzzleWord, so the C++ board used it: after the battle start,
 each refill and scramble, the answer's missing letters go onto tiles whose letters it can spare (puzzle_ensure; "riddle: the answer is now X" is logged).

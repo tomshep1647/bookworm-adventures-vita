@@ -101,7 +101,8 @@ static void ensure_class(const char *cls, const char *file) {
 static int create_linked(const char *cls, Value cobj) {
     ensure_class(cls, !strcmp(cls, "BattleEngine") ? "scripts/BattleEngine.lua" : !strcmp(cls, "TileEngine") ? "scripts/TileEngine.lua" :
                       !strcmp(cls, "Board") ? "scripts/Board.lua" : !strcmp(cls, "BookManager") ? "scripts/BookManager.lua" :
-                      !strcmp(cls, "ArrowHintManager") ? "scripts/ArrowHintManager.lua" : !strcmp(cls, "ArrowHint") ? "scripts/ArrowHint.lua" : "");
+                      !strcmp(cls, "ArrowHintManager") ? "scripts/ArrowHintManager.lua" : !strcmp(cls, "ArrowHint") ? "scripts/ArrowHint.lua" :
+                      !strcmp(cls, "TreasureScreen") ? "scripts/TreasureScreen.lua" : "");
     Value args[2] = {vstr(vm_cstr(cls)), cobj};
     return call_fn("CreateLinkedObject", lookup("CreateLinkedObject"), args, 2, NULL);
 }
@@ -1718,11 +1719,35 @@ static int c_PositionButton(VM *Lx, Value *a, int n) {    /* (id, x or nil, y or
     return 0;
 }
 static int c_DisableContinueButton(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; g_mb[MB_CONTINUE].en = 0; return 0; }
+/* ---- the hall of treasure (T10 step 3): the TreasureScreen widget (C++, script TreasureScreen.lua). The map slid out because the profile has more than 3
+ * treasures (BookManager:SetupChapter) and its widget called DoTreasureTransition: the TreasureScreen comes up (Setup once, SlideIn), the player picks the
+ * treasures to take (the script's mouse handling: a click on a treasure), Continue calls gTreasureScreen:ContinueButtonPressed (an exe string: the chosen
+ * treasures go to the profile, the chapter is set up) and the screen slides out; at its end the widget calls DoChapterTransition: the chapter starts as
+ * from the map. It shares the map's buttons (Back/Continue/Options: the same ButtonId values and the same art, TODO(verify)). g_map = 3 while it shows. */
+static int map_continue(void);
+static int g_hall_sel = -1;            /* the pad's treasure in the hall (-1: none yet) */
 static int c_DoTreasureTransition(VM *Lx, Value *a, int n) {
     (void)Lx; (void)a; (void)n;
-    eng_log("map: DoTreasureTransition: the hall of treasure is not built yet (T10 step 3)");
+    if (global_v("gTreasureScreen").t != T_TABLE) {
+        Value co = new_cobj("TreasureScreen");
+        table_sets(L, L->registry, "eng_ts_c", co);
+        if (create_linked("TreasureScreen", co) < 0) { eng_log("hall: TreasureScreen FAILED"); return 0; }
+        set_global_from_linked("gTreasureScreen", co);
+        Value ts = global_v("gTreasureScreen");
+        Value cls = ts.t == T_TABLE && ts.v.h->meta ? table_gets(ts.v.h->meta, "__index") : NILV;
+        Table *t = cls.t == T_TABLE ? cls.v.h : ts.t == T_TABLE ? ts.v.h : NULL;
+        static const char *const bk[] = {"ButtonId_Back", "ButtonId_Continue", "ButtonId_Options", NULL}, *const st[] = {"State_Normal", "State_SlidingIn", "State_SlidingOut", NULL};
+        for (int i = 0; t && bk[i]; i++) table_sets(L, t, bk[i], vnum(i));
+        for (int i = 0; t && st[i]; i++) table_sets(L, t, st[i], vnum(i));
+        call_global_m("gTreasureScreen", "Setup", NULL, 0, NULL);
+    }
+    mb_init();
+    g_map = 3; g_hall_sel = -1;
+    call_global_m("gTreasureScreen", "SlideIn", NULL, 0, NULL);
+    eng_log("hall: the hall of treasure (gTreasureScreen:SlideIn)");
     return 0;
 }
+static int c_DoChapterTransition(VM *Lx, Value *a, int n);
 static int a_DoCSToGameTransition(VM *Lx, Value *a, int n) {   /* the map's chapter is chosen: the curtain closes, then the chapter starts (the host: eng_restart) */
     (void)Lx; (void)a; (void)n;
     Value bm = global_v("gBookManager"), ch = NILV;
@@ -1733,6 +1758,10 @@ static int a_DoCSToGameTransition(VM *Lx, Value *a, int n) {   /* the map's chap
     curtain_close();
     eng_log("map: DoCSToGameTransition: chapter %d, the curtain closes", g_chapter);
     return 0;
+}
+static int c_DoChapterTransition(VM *Lx, Value *a, int n) {    /* the hall slid out: the chapter starts, as from the map */
+    eng_log("hall: DoChapterTransition");
+    return a_DoCSToGameTransition(Lx, a, n);
 }
 static void map_enter(void) {
     Value args[4]; int n = g_rtcs_n;
@@ -1792,6 +1821,7 @@ static int map_open_chapters(int *nums, int max) {
 }
 static int map_update(double dt) {
     int run = ticksched_advance(&g_ts, dt, 3);       /* BATTLE_MAX_TICKS (defined below) */
+    if (g_map == 3) { for (int i = 0; i < run && g_map == 3; i++) call_global_m("gTreasureScreen", "Update", NULL, 0, NULL); return run; }
     for (int i = 0; i < run && g_map == 1; i++) call_global_m("gBookManager", "Update", NULL, 0, NULL);
     Value fr = vnum(run);
     if (g_map == 1) call_global_m("gBookManager", "UpdateF", &fr, 1, NULL);
@@ -1799,7 +1829,8 @@ static int map_update(double dt) {
 }
 static void map_draw(Painter *pt, Value g) {
     Value args[3] = {g, vnum(0), vnum(0)};
-    call_global_m("gBookManager", "Draw", args, 3, NULL);
+    if (g_map == 3) call_global_m("gTreasureScreen", "Draw", args, 3, NULL);
+    else call_global_m("gBookManager", "Draw", args, 3, NULL);
     for (int id = 0; id < MB_N; id++) {
         if (!g_mb[id].vis) continue;
         int cols; const Image *im = mb_image(id, &cols);
@@ -1808,17 +1839,63 @@ static void map_draw(Painter *pt, Value g) {
         pt->blit(pt, g_mb_img[id], im, cel * w, 0, w, im->h, (int)g_mb[id].x, (int)g_mb[id].y, NULL);
     }
     overlays_draw(g);        /* T25: the widget's overlay callbacks over the map (the end-of-book scene: gBookManager:DrawEndBookScene) */
+    if (g_map == 3) call_global_m("gTreasureScreen", "DrawOverlay", &g, 1, NULL);
 }
 static int map_continue(void) {
     Value bm = global_v("gBookManager"), ok = NILV;
     if (!g_mb[MB_CONTINUE].vis || !g_mb[MB_CONTINUE].en) { eng_log("map: Continue is not enabled"); return 0; }
-    if (bm.t == T_TABLE) call_m(bm, "CanClickContinue", NULL, 0, &ok);
+    if (bm.t == T_TABLE && g_map != 3) call_m(bm, "CanClickContinue", NULL, 0, &ok);
     if (ok.t == T_BOOL && !ok.v.b) { eng_log("map: Continue: not now (CanClickContinue false)"); return 0; }
+    if (g_map == 3) {          /* the hall: the chosen treasures, then the screen slides out (its end calls DoChapterTransition) */
+        eng_log("hall: Continue");
+        call_global_m("gTreasureScreen", "ContinueButtonPressed", NULL, 0, NULL);
+        call_global_m("gTreasureScreen", "SlideOut", NULL, 0, NULL);
+        return 1;
+    }
     eng_log("map: Continue");
     call_global_m("gBookManager", "ContinueButtonPressed", NULL, 0, NULL);
     return 1;
 }
+static void hall_mouse(int x, int y, int button, int down) {
+    if (curtain_state() != CURTAIN_OPEN) return;
+    if (button == 1 && !down)
+        for (int id = 0; id < MB_N; id++)
+            if (g_mb[id].vis && x >= g_mb[id].x && x < g_mb[id].x + mb_w(id) && y >= g_mb[id].y && y < g_mb[id].y + mb_h(id)) {
+                if (id == MB_CONTINUE) map_continue(); else eng_log("hall: %s is not built yet", id == MB_BACK ? "Back (to the map)" : "Options");
+                return;
+            }
+    /* SexyApp's button numbers: 0 left, 1 right (TreasureScreen:MouseDown drops every pick on button 1); ours: 1 left, 3 right */
+    if (down) { Value args[4] = {vnum(x), vnum(y), vnum(button == 1 ? 0 : 1), vnum(1)}; call_global_m("gTreasureScreen", "MouseDown", args, 4, NULL); }
+}
+/* the pad in the hall (ours; the original had a mouse): the D-pad steps through the treasures (the script's MouseMove shows the one under it), Cross picks or
+ * drops it (a click on it), Square is Continue (lit once 3 are picked) */
+static int hall_treasure_xy(int i, int *x, int *y) {
+    Value ts = idx_get(global_v("gTreasureScreen"), "mTreasures");
+    Value t = ts.t == T_TABLE ? table_get(ts.v.h, vnum(i)) : NILV;
+    Value hx = idx_get(t, "mHX"), hy = idx_get(t, "mHY");
+    if (hx.t != T_NUM || hy.t != T_NUM) return 0;
+    int cols = 1; const Image *hl = eng_image("IMAGE_TREASURE_HILIGHT", &cols, NULL);
+    *x = (int)hx.v.n + (hl ? hl->w / (cols < 1 ? 1 : cols) / 2 : 30); *y = (int)hy.v.n + (hl ? hl->h / 2 : 40);
+    return 1;
+}
+static void hall_key(int key) {
+    Value ts = idx_get(global_v("gTreasureScreen"), "mTreasures");
+    int n = ts.t == T_TABLE ? table_len(ts.v.h) : 0, x, y;
+    if (key == GFX_KEY_SQUARE || key == GFX_KEY_ENTER) { map_continue(); return; }
+    if (n == 0) return;
+    if (key == GFX_KEY_LEFT || key == GFX_KEY_UP || key == GFX_KEY_RIGHT || key == GFX_KEY_DOWN) {
+        int d = key == GFX_KEY_LEFT || key == GFX_KEY_UP ? -1 : 1;
+        g_hall_sel = g_hall_sel < 0 ? 0 : (g_hall_sel + d + n) % n;
+        if (hall_treasure_xy(g_hall_sel, &x, &y)) { Value args[2] = {vnum(x), vnum(y)}; g_mx = x; g_my = y; call_global_m("gTreasureScreen", "MouseMove", args, 2, NULL); }
+        eng_log("hall: treasure %d of %d under the pad", g_hall_sel + 1, n);
+    } else if ((key == GFX_KEY_CROSS || key == GFX_KEY_SPACE) && g_hall_sel >= 0 && hall_treasure_xy(g_hall_sel, &x, &y)) {
+        Value args[4] = {vnum(x), vnum(y), vnum(0), vnum(1)};    /* a left click (SexyApp: 0) */
+        call_global_m("gTreasureScreen", "MouseDown", args, 4, NULL);
+        eng_log("hall: Cross on treasure %d", g_hall_sel + 1);
+    }
+}
 static void map_mouse(int x, int y, int button, int down) {
+    if (g_map == 3) { hall_mouse(x, y, button, down); return; }
     if (g_map != 1 || curtain_state() != CURTAIN_OPEN) return;
     if (button == 1 && !down) {
         for (int id = 0; id < MB_N; id++)
@@ -1830,7 +1907,9 @@ static void map_mouse(int x, int y, int button, int down) {
         call_global_m("gBookManager", "MouseUp", args, 4, NULL);
     }
 }
+static void hall_key(int key);
 static void map_key(int key) {
+    if (g_map == 3) { if (curtain_state() == CURTAIN_OPEN) hall_key(key); return; }
     if (g_map != 1 || curtain_state() != CURTAIN_OPEN) return;
     if (key == GFX_KEY_LEFT || key == GFX_KEY_RIGHT) {      /* the pad: step through the open chapters */
         int nums[32], k = map_open_chapters(nums, 32);
@@ -2077,7 +2156,7 @@ static void battle_register(void) {
                                 {"CreateTile", c_CreateTile}, {"DeleteTile", c_DeleteTile}, {"Scramble", c_Scramble}, {"GetRandomizedTiles", c_GetRandomizedTiles},
                                 /* the BookManager widget (the map, T10) */
                                 {"SetButtonState", c_SetButtonState}, {"GetButtonX", c_GetButtonX}, {"GetButtonY", c_GetButtonY}, {"GetButtonW", c_GetButtonW}, {"GetButtonH", c_GetButtonH},
-                                {"PositionButton", c_PositionButton}, {"DisableContinueButton", c_DisableContinueButton}, {"DoTreasureTransition", c_DoTreasureTransition},
+                                {"PositionButton", c_PositionButton}, {"DisableContinueButton", c_DisableContinueButton}, {"DoTreasureTransition", c_DoTreasureTransition}, {"DoChapterTransition", c_DoChapterTransition}, {"PreventRightClick", c_noop},
                                 {"SetVisible", c_noop}, {"SetDisabled", c_noop}, {"MarkDirty", c_noop}, {"RemoveMGButtons", c_noop}, {"DisableMGButtons", c_noop}, {"MakeMGButton", c_noop}, {"GiveKeyboardFocus", c_noop},
                                 {NULL, NULL}};
     add_methods("CObj", cobj_b);

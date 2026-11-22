@@ -935,10 +935,13 @@ static int p_Save(VM *Lx, Value *a, int n) {    /* T8: written to eng_profile_fi
     eng_profile_write();
     return 0;
 }
+/* profile.GetTableSize(key, ...) -> size, ok. Two results: BookManager:SetupChapter (the only caller) tests the second and compares 3 < the first
+ * (bytecode: CALL with 2 results, TEST R3, LT 3 R2) to send the map to the hall of treasure. ok = the key holds a table. TODO(verify) ok's exact meaning. */
 static int p_GetTableSize(VM *Lx, Value *a, int n) {
     (void)Lx;
     Value v = n >= 1 ? table_get(store(), a[0]) : NILV;
-    return vm_ret(L, vnum(v.t == T_TABLE ? table_len(v.v.h) : 0));
+    L->rbuf[0] = vnum(v.t == T_TABLE ? table_len(v.v.h) : 0); L->rbuf[1] = vbool(v.t == T_TABLE);
+    return 2;
 }
 static int p_GetName(VM *Lx, Value *a, int n) {
     (void)Lx; (void)a; (void)n;
