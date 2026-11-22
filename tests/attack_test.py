@@ -295,5 +295,11 @@ check("board: zoom toward 800,0 (an overkill)" in outo and "board: zoom done" in
 check(re.search(r"mOverkillDY => 1", outo) is not None, "T23: ZoomInComplete starts the overkill banner's float (mOverkillDY = 1)")
 check(re.search(r"MISSING native|^FAIL", outo, re.M) is None, "T23: no missing native or script error through the overkill")
 
+# 2r. (T24) two-letter names the scripts spell two ways read case-insensitively on a miss: CreatureBaseClass copies a replaced status icon's row as `sa.my`
+#     (written mY); without it the icon had no y and every draw failed (Book 3's first enemy on the Vita).
+outy = run("DESCRIPTIONAMLKU", "wait 1;eval return gBattleEngine.mPlayerPtr.mY;eval return gBattleEngine.mPlayerPtr.my")
+yy = re.findall(r"mPlayerPtr\.m[Yy] => (\S+)", outy)
+check(len(yy) == 2 and yy[0] == yy[1] and yy[0] != "nil", "T24: `my` reads mY (%s)" % yy)
+
 print("attack_test: %d failed" % fails)
 sys.exit(fails)

@@ -682,7 +682,8 @@ static Value *scratch(VM *L) {
 /* Names the shipped scripts spell two ways (mAltarPAMs / mAltarPAMS, mAnimId / mAnimID, mStageNum / mStagenum, ...): collected from the string
  * constants of every loaded chunk. A read of such a name that finds nothing retries ignoring case (icase_get), on any table. Evidence: Book:Init
  * creates self.mAltarPAMs but reads and fills self.mAltarPAMS on every start, and the book's altar fire works in the shipped game, so the original
- * resolved it; the same for the mAnimID read in PAMAnimator:Clone (docs/pam_natives.md). Only names that occur in two spellings are affected, only
+ * resolved it; the same for the mAnimID read in PAMAnimator:Clone (docs/pam_natives.md), and `sa.my` for mY in CreatureBaseClass (a status icon replacing
+ * another keeps its row: Book 3's first enemy, found on the Vita). Only names that occur in two spellings are affected, only
  * on a miss. setprot(t, "...i...") tables (the globals) keep their wider rule. TODO(verify) the original's exact rule (whole-table case-insensitivity?). */
 typedef struct { char *low, *first; int collide, mixed; } Spell;
 static Spell *spell_tab; static int spell_cap, spell_n;
@@ -695,7 +696,7 @@ static Spell *spell_find(const char *low) {
     return NULL;
 }
 static void spell_note(const char *s, size_t len) {
-    if (len < 4 || len > 60 || !(isalpha((unsigned char)s[0]) || s[0] == '_')) return;
+    if (len < 2 || len > 60 || !(isalpha((unsigned char)s[0]) || s[0] == '_')) return;   /* 2: CreatureBaseClass copies a replaced status icon's row as `sa.my` (written mY) */
     char low[64]; int upper = 0, lower = 0;
     for (size_t i = 0; i < len; i++) {
         unsigned char c = (unsigned char)s[i];
@@ -728,7 +729,7 @@ static void spell_note(const char *s, size_t len) {
     spell_tab[j].low = spell_dup(low); spell_tab[j].first = spell_dup(s); spell_tab[j].collide = 0; spell_tab[j].mixed = mixed; spell_n++;
 }
 static int spell_collides(const Str *k) {
-    if (!spell_n || k->len < 4 || k->len > 60) return 0;
+    if (!spell_n || k->len < 2 || k->len > 60) return 0;
     char low[64];
     for (int i = 0; i <= k->len; i++) low[i] = (char)tolower((unsigned char)k->s[i]);
     Spell *e = spell_find(low);
