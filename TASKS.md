@@ -79,11 +79,13 @@ Check: headless run with a burn on Lex: the number shows and counts down per tur
 ## T14. The boss battle animation glitch (the owner, 2026-11-22)
 On one device run the boss battle's animation was wrong: the owner says the intro's revolving text was flipped. That text is drawn with DrawImageRotated(F)
 (added in T10, direction and centre guessed): check its arguments and SexyApp's rotation convention.
+Status: fixed (positive angles turn counter-clockwise, as the ring's formula needs); PC frame checked. The device capture missed the ring (3 s between shots).
 
 ## T15. A better device loop
 The agent plays poorly (stale board reads, long words it cannot finish in time; fixed: the board is re-read each turn, the old app is closed before
 installing). Add debug-mode shortcuts so a device run can jump to a given enemy or the chapter's end instead of playing every turn.
-Status: done (--start C:E, --quick; docs/vita_agent.md). PC: attack_test T15; Vita: not yet run (a system dialog is up on it).
+Status: done (--start C:E, --quick; docs/vita_agent.md). PC: attack_test T15. Ran on the Vita (driven by the agent), 2026-11-22: --start 1:5 --quick:
+enemy 5, the boss, the chapter's end, the map, Continue, chapter 2 started (restart 6.2 s), no missing natives.
 
 ## Needs the owner (do not attempt, write NEEDS_HUMAN.md and stop)
 Reference clips from the original game, Vita config or plugin changes, any decision

@@ -144,23 +144,28 @@ def main():
                 m3, txt = wait_for(r"battle state: [A-Z_]+ -> END_CHAPTER", mark, 40)
                 say("chapter: %s" % ("END_CHAPTER reached" if m3 else "no END_CHAPTER within 40 s"))
                 if not m3: return 1
+                # the log arrives every 5 s and the game may be a step ahead of us: each step looks for its line anywhere after the chapter's end (mark),
+                # and Cross is pressed only when the step has not happened yet (2026-11-22: the chapter's end was clicked through before our Cross,
+                # which then landed on the map)
                 time.sleep(4); captures("chapter_end", 3, 0.5)
-                mark2 = len(txt); press("CROSS")
+                txt = log_text()
+                if not re.search(r"battle over: ", txt[mark:]): press("CROSS")
                 captures("chapter_curtain", 8, 0.3)
-                m4, txt = wait_for(r"battle over: .*", mark2, 30)
+                m4, txt = wait_for(r"battle over: .*", mark, 30)
                 say("chapter: %s" % (m4.group(0).split("] ", 1)[-1] if m4 else "no 'battle over' line within 30 s"))
                 if not m4: return 1
                 # T10: the map comes up behind the curtain, Cross = Continue, Lex warps, the curtain closes and chapter 2 starts behind it
-                m5, txt = wait_for(r"map: up .*", mark2, 30)
+                m5, txt = wait_for(r"map: up .*", mark, 30)
                 say("map: %s" % (m5.group(0).split("] ", 1)[-1] if m5 else "no 'map: up' line within 30 s"))
                 if not m5: return 1
                 time.sleep(3); captures("map", 3, 0.5)
-                mark3 = len(txt); press("CROSS")
+                txt = log_text()
+                if not re.search(r"map: Continue", txt[mark:]): press("CROSS")
                 captures("map_warp", 6, 0.4)
-                m6, txt = wait_for(r"battle: chapter 2", mark3, 90)
+                m6, txt = wait_for(r"battle: chapter 2", mark, 90)
                 say("next chapter: %s" % ("chapter 2 started" if m6 else "no 'battle: chapter 2' line within 90 s"))
                 if m6: time.sleep(4); captures("chapter2", 3, 0.5)
-                for l in re.findall(r"^.*(?:MISSING native|FAIL).*$", txt[mark2:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
+                for l in re.findall(r"^.*(?:MISSING native|FAIL).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
                 return 0 if m6 else 1
             if not m2: return 1
             time.sleep(3)

@@ -562,8 +562,10 @@ static void draw_img_quad(EGfx *gx, EImg *e, GfxQuad *q) {
 }
 /* DrawImageRotated(img, x, y, angle [, hasCenter, cx, cy [, cel]]) and DrawImageRotatedF (the same with float positions). Call sites: Book:Draw (the map's
  * chapter highlight: img, x, y, angle, true), AnimationClass:Draw (img, x, y, angle, true, rx, ry, cel), MiniGame (..., cx, cy, 0). The centre is relative to
- * the image's top-left; without one (or nil) it is the image's (cel's) middle. TODO(verify): radians and the direction (taken as our quads': clockwise),
- * and that the last argument is a cel. */
+ * the image's top-left; without one (or nil) it is the image's (cel's) middle. Radians, counter-clockwise on screen: the boss intro (BattleEngine) puts its
+ * title images on a ring at (cos a, sin a) * 175 and turns each by -a - pi/2, which is 0 at the ring's top (upright) and -pi/2 on the right, where the
+ * text's top must point outward, i.e. turned clockwise: so a negative angle turns clockwise (T14, the owner saw the side titles flipped when it was the
+ * other way). TODO(verify) that the last argument is a cel. */
 static int g_DrawImageRotated(VM *Lx, Value *a, int n) {
     (void)Lx; EGfx *gx = self_gfx(a, n);
     EImg *e = n > 1 ? img_get(hidden_id(a[1], "__img")) : NULL;
@@ -573,7 +575,7 @@ static int g_DrawImageRotated(VM *Lx, Value *a, int n) {
     GfxQuad q; memset(&q, 0, sizeof q);
     q.sx = (cel % cols) * cw; q.sy = (cel / cols % rows) * ch; q.sw = cw; q.sh = ch;
     q.dx = (float)num_arg(a, n, 2, 0); q.dy = (float)num_arg(a, n, 3, 0); q.dw = (float)cw; q.dh = (float)ch;
-    q.angle = (float)num_arg(a, n, 4, 0);
+    q.angle = -(float)num_arg(a, n, 4, 0);      /* SexyApp turns positive angles counter-clockwise on screen, our quads clockwise (T14) */
     int has_c = n > 7 && a[5].t == T_BOOL && a[5].v.b && a[6].t == T_NUM && a[7].t == T_NUM;
     q.cx = has_c ? (float)a[6].v.n : cw / 2.0f; q.cy = has_c ? (float)a[7].v.n : ch / 2.0f;
     draw_img_quad(gx, e, &q);
