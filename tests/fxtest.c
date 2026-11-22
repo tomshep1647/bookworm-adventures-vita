@@ -58,6 +58,7 @@ int main(int argc, char **argv) {
     if (!fs_overlay_path()) fs_set_overlay("build/overlay");
     eng_boot();
     eng_battle_fix_board("DSBTUBRRAOJUUTIA");
+    eng_cp_autoskip = 1;     /* T26: dialogs skip themselves */
     if (eng_battle_start() != 0) { printf("FAIL fxtest: battle start\n"); return 1; }
     canvas_init(&g_c, 800, 600);
     canvas_painter_init(&g_r.cp, &g_c);

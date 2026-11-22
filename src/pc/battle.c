@@ -33,7 +33,7 @@ static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t
 
 int main(int argc, char **argv) {
     const char *data = "input/main.pak", *png = "build/battle.png";
-    double secs = 2; int prof = 0;
+    double secs = 2; int prof = 0, dialogs = 0;
     const char *evals[16]; int nev = 0, dump = 0; const char *dump_path = NULL, *script = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--secs") && i + 1 < argc) secs = atof(argv[++i]);
@@ -48,6 +48,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--start") && i + 1 < argc) sscanf(argv[++i], "%d:%d", &eng_debug_chapter, &eng_debug_stage);   /* T15: CHAPTER:ENEMY, e.g. 1:6 = the boss */
         else if (!strcmp(argv[i], "--book") && i + 1 < argc) eng_debug_book = atoi(argv[++i]);   /* with --start: the book (1-3) */
         else if (!strcmp(argv[i], "--prior-done")) eng_debug_prior_done = 1;               /* with --start: the book's earlier chapters done */
+        else if (!strcmp(argv[i], "--dialogs")) dialogs = 1;                                /* T26: show the conversation panels (default: they skip themselves) */
         else if (!strcmp(argv[i], "--profile") && i + 1 < argc) eng_profile_file = argv[++i];     /* T8: read at boot, written on profile.Save and at exit */
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) script = argv[++i];
         else if (!strcmp(argv[i], "--dump-data") && i + 1 < argc) { dump = 1; dump_path = argv[++i]; }
@@ -57,6 +58,7 @@ int main(int argc, char **argv) {
     }
     char err[400];
     vm_gc_clock = now_s;
+    eng_cp_autoskip = !dialogs;
     if (eng_init(data, err, sizeof err) != 0) { fprintf(stderr, "%s\n", err); return 1; }
     if (!fs_overlay_path()) fs_set_overlay("build/overlay");
     int failed = eng_boot();

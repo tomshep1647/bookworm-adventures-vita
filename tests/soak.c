@@ -108,6 +108,7 @@ int main(int argc, char **argv) {
     if (!fs_overlay_path()) fs_set_overlay("build/overlay");
     eng_boot();
     eng_battle_fix_board(BOARD);
+    eng_cp_autoskip = 1;     /* T26: dialogs skip themselves in the soak */
     if (eng_battle_start() != 0) { fprintf(stderr, "battle start failed\n"); return 1; }
     Canvas c; canvas_init(&c, 800, 600);
     static CountPainter cp; canvas_painter_init(&cp.cp, &c);

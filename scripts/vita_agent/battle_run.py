@@ -120,7 +120,9 @@ def main():
     if MENU: return menu_run(txt)
     if DEFEAT: return defeat(board, words, txt)
     for turn in range(1, TURNS + 1):
+        clear_dialog()
         txt = clear_levelup(prev_mark)
+        if dialog_open(txt): txt = clear_dialog()
         latest = re.findall(r"(?:the 4x4 board|refilled:) ([A-Z]{16})", txt)   # the board as it is now: an attack made while we waited (a stage change) refills it
         if latest and latest[-1] != board: say("turn %d: the board changed while waiting: %s -> %s" % (turn, board, latest[-1])); board = latest[-1]
         mark = len(txt)
@@ -218,6 +220,22 @@ def main():
         time.sleep(3)
     say("%d of %d enemies died in %d turns" % (dead, ENEMIES, TURNS))
     return 1
+
+def dialog_open(txt):
+    return len(re.findall(r"dialog: \d+ panel\(s\)", txt)) > len(re.findall(r"dialog: closed", txt))
+def clear_dialog(after=0):
+    """T26: a conversation panel waits for clicks: Cross until the log says it closed (screenshot of the first page)"""
+    txt = log_text()
+    if not dialog_open(txt): return txt
+    m = list(re.finditer(r"dialog: \d+ panel\(s\), \d+ page\(s\).*$", txt, re.M))
+    say("dialog: %s" % (m[-1].group(0)[:120] if m else "?"))
+    time.sleep(1); agent("screen", "capture", "--output", "%s/dialog_%d.jpg" % (OUT, len(m)), check=False)
+    for _ in range(30):
+        press("CROSS"); time.sleep(1.2)
+        txt = log_text()
+        if not dialog_open(txt): say("dialog: read through"); time.sleep(1.5); return log_text()
+    say("dialog: still open after 30 presses")
+    return txt
 
 def clear_levelup(after):
     """T22: a level-up screen waits for a click: Cross until the log says it is gone (it can only go once its trophy has shown, a few seconds)"""

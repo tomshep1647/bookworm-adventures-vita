@@ -70,6 +70,9 @@ static int map_open_chapters(int *nums, int max);
 static int g_be_state;                 /* the BattleEngine state (defined with the state names below) */
 static int g_battle_over;              /* ReturnToChapterSelect was called (see below) */
 static int g_bmenu, g_quitting;        /* T9: the battle menu (see "the battle menu") */
+static int g_cp_active;                /* T26: the conversation panel is up (see "the conversation panel") */
+int eng_cp_autoskip;                   /* tests: dialogs skip themselves (build/battle without --dialogs) */
+static void cp_advance(void);
 static void bm_open(const char *how);
 static void bm_mouse(int x, int y, int down);
 static int menu_button_hit(int x, int y);
@@ -193,7 +196,6 @@ static int a_MakeTooltip(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; 
 static int a_RegistryRead(VM *Lx, Value *a, int n) { (void)Lx; return n > 1 ? vm_ret(L, a[1]) : 0; }   /* TODO(verify): second arg = default; nothing is stored yet */
 /* Board methods whose answer matters for the flow and whose "off" value is known: not zooming, not paused, no overlays, the cursor is not over the grid. Logged once. */
 static int c_false(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(0)); }
-static int c_stub_logged(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return 0; }
 /* ---- the board (C++ in the original): the grid, its tiles, the three buttons. Only what M2 draws; every other gBoard method is a logged stub. ---- */
 #define GRID_X 301      /* DEFAULT_GRID_X / DEFAULT_GRID_Y in main.lua */
 #define GRID_Y 309
@@ -719,6 +721,7 @@ void eng_battle_board(char out[GRID_N * GRID_N + 1]) {
 void eng_battle_mouse(int x, int y, int button, int down) {
     g_mx = x; g_my = y;
     if (global_v("gBattleEngine").t != T_TABLE) return;
+    if (g_cp_active) { if (button == 1 && !down) cp_advance(); return; }      /* T26: the conversation panel takes the clicks */
     if (g_map) { map_mouse(x, y, button, down); return; }
     if (g_bmenu) { if (button == 1) bm_mouse(x, y, down); return; }
     if (g_quitting) return;
@@ -928,6 +931,10 @@ static void focus_activate(void) {
 void eng_battle_key(int key) {
     if (global_v("gBattleEngine").t != T_TABLE) return;
     int n = GRID_N * GRID_N;
+    if (g_cp_active) {                              /* T26: Cross (or Square, Enter, Space) is a click on the panel */
+        if (key == GFX_KEY_CROSS || key == GFX_KEY_SPACE || key == GFX_KEY_ENTER || key == GFX_KEY_SQUARE) cp_advance();
+        return;
+    }
     if (g_map) { map_key(key); return; }
     if (g_bmenu) { bm_key(key); return; }
     if (g_quitting) return;
@@ -1790,19 +1797,161 @@ static int a_BreakupString(VM *Lx, Value *a, int n) {
     }
     return vm_ret(L, tv);
 }
-/* the skipped conversation panel: the callback names the scripts give it, fired on the next update after Activate (cp_tick). One dialog at a time;
- * a new name replaces the old one. TODO(verify) the order the C++ fired them in (finished, generic completion, inactive is a guess). */
-static char g_cp_cb[3][64]; static int g_cp_pending;
-static int cp_set(int i, Value *a, int n) { const char *s = str_arg(a, n, 0); snprintf(g_cp_cb[i], sizeof g_cp_cb[i], "%s", s ? s : ""); return 0; }
-static int cp_SetFinished(VM *Lx, Value *a, int n) { (void)Lx; return cp_set(0, a, n); }
-static int cp_SetGeneric(VM *Lx, Value *a, int n) { (void)Lx; return cp_set(1, a, n); }
-static int cp_SetInactive(VM *Lx, Value *a, int n) { (void)Lx; return cp_set(2, a, n); }
-static int cp_Activate(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; g_cp_pending = 1; return 0; }
+/* ---- the conversation panel (T26; C++ in the exe, `convpanel.*`: 27 names in its strings, 25 called by the scripts) ----
+ * The story dialogs: common.CPanelNew(who, dir, pages...) = New + SetDefaults(dir, inner colour, portrait, font) + SetContinueTextColor + AddTextPage per
+ * page; CPanelAddPage(who, ...) = AddNewPanel + SetInnerColor/SetContinueTextColor/SetAnim/AlignAnim/SlidePortrait/SetTextRect + pages; then the callbacks and
+ * Activate. A click (or Cross) shows the next page, then the next panel; after the last the callbacks fire (finished, generic completion, inactive: the order
+ * is a guess) on the next update. Active() is true meanwhile; the board takes no input. The panel has no image in the pak: a box in the speaker's inner colour,
+ * the portrait (200x200, IMAGE_TUT_PIC_*) on the `dir` side (1 = left, -1 = right, TODO(verify)), the text in FONT_HUGE, "(Click to continue.)" in the
+ * continue colour. All placement TODO(verify): no frame of the original's panel yet (NEEDS_HUMAN). */
+#define CP_PANELS 16
+#define CP_PAGES 12
+typedef struct { int dir; Rgba inner, cont; int has_img; char *page[CP_PAGES]; int npage; } CPanel;
+static CPanel g_cpp[CP_PANELS]; static int g_ncp, g_cp_cur, g_cp_page; static double g_cp_t;
+static char g_cp_cb[3][96]; static int g_cp_pending;
+static char g_cp_upd[96], g_cp_drw[96], g_cp_start[96], g_cp_disap[96];
+static Rgba g_cp_screen; static int g_cp_has_screen, g_cp_yoff;
+static EGfx *SCREEN_GX_PTR(void) { return &g_gfx[hidden_id(g_screen_g, "__gfx")]; }
+static Rgba cp_color(Value v, Rgba def) {
+    if (v.t != T_TABLE) return def;
+    Value r = table_gets(v.v.h, "r"), g = table_gets(v.v.h, "g"), b = table_gets(v.v.h, "b"), al = table_gets(v.v.h, "a");
+    Rgba c = {(unsigned char)(r.t == T_NUM ? r.v.n : 0), (unsigned char)(g.t == T_NUM ? g.v.n : 0), (unsigned char)(b.t == T_NUM ? b.v.n : 0), (unsigned char)(al.t == T_NUM ? al.v.n : 255)};
+    return c;
+}
+static Table *cp_imgs(void) {           /* the portraits, rooted: index = panel */
+    Value t = table_gets(L->registry, "eng_cp_imgs");
+    if (t.t != T_TABLE) { t = vtab(vm_newtable()); table_sets(L, L->registry, "eng_cp_imgs", t); }
+    return t.v.h;
+}
+static void cp_clear(void) {
+    for (int i = 0; i < g_ncp; i++) for (int k = 0; k < g_cpp[i].npage; k++) free(g_cpp[i].page[k]);
+    memset(g_cpp, 0, sizeof g_cpp); g_ncp = 0; g_cp_has_screen = 0; g_cp_yoff = 0;
+    table_sets(L, L->registry, "eng_cp_imgs", vtab(vm_newtable()));
+}
+static CPanel *cp_cur(void) {
+    if (g_ncp == 0) { g_ncp = 1; g_cpp[0].dir = 1; g_cpp[0].inner = (Rgba){0, 0, 0, 255}; g_cpp[0].cont = (Rgba){255, 255, 255, 255}; }
+    return &g_cpp[g_ncp - 1];
+}
+static void cp_set_img(Value v) { int i = g_ncp - 1; cp_cur()->has_img = v.t == T_TABLE; table_set(L, cp_imgs(), vnum(i), v); }
+/* New(): a fresh panel, and the old one's callbacks go with it (Tutorial.Chap2TreasureUpdate, the update callback of one panel, makes the next one with
+ * New + Activate once the curtain has moved: if the old update callback stayed it would remake the panel every frame) */
+static int cp_New(VM *Lx, Value *a, int n) {
+    (void)Lx; (void)a; (void)n; cp_clear(); cp_cur();
+    memset(g_cp_cb, 0, sizeof g_cp_cb); g_cp_upd[0] = g_cp_drw[0] = g_cp_start[0] = g_cp_disap[0] = 0; g_cp_pending = 0;
+    return 0;
+}
+static int cp_SetDefaults(VM *Lx, Value *a, int n) {          /* (dir, inner colour, portrait, font) */
+    (void)Lx; CPanel *p = cp_cur();
+    p->dir = (int)num_arg(a, n, 0, 1) < 0 ? -1 : 1; p->inner = cp_color(n > 1 ? a[1] : NILV, p->inner);
+    cp_set_img(n > 2 ? a[2] : NILV);
+    return 0;
+}
+static int cp_AddNewPanel(VM *Lx, Value *a, int n) {
+    (void)Lx; (void)a; (void)n;
+    CPanel *prev = cp_cur();
+    if (g_ncp >= CP_PANELS) return 0;
+    CPanel *p = &g_cpp[g_ncp++]; memset(p, 0, sizeof *p); p->dir = prev->dir; p->inner = prev->inner; p->cont = prev->cont;
+    return 0;
+}
+static int cp_AddTextPage(VM *Lx, Value *a, int n) {
+    (void)Lx; const char *t = str_arg(a, n, 0); CPanel *p = cp_cur();
+    if (t && p->npage < CP_PAGES) { size_t l = strlen(t) + 1; p->page[p->npage] = (char *)malloc(l); if (p->page[p->npage]) { memcpy(p->page[p->npage], t, l); p->npage++; } }
+    return 0;
+}
+static int cp_SetInnerColor(VM *Lx, Value *a, int n) { (void)Lx; CPanel *p = cp_cur(); p->inner = cp_color(n > 0 ? a[0] : NILV, p->inner); return 0; }
+static int cp_SetContinueTextColor(VM *Lx, Value *a, int n) { (void)Lx; CPanel *p = cp_cur(); p->cont = cp_color(n > 0 ? a[0] : NILV, p->cont); return 0; }
+static int cp_SetAnim(VM *Lx, Value *a, int n) { (void)Lx; cp_set_img(n > 0 ? a[0] : NILV); return 0; }
+static int cp_AlignAnim(VM *Lx, Value *a, int n) { (void)Lx; cp_cur()->dir = (int)num_arg(a, n, 0, 1) < 0 ? -1 : 1; return 0; }
+static int cp_SetScreenColor(VM *Lx, Value *a, int n) { (void)Lx; g_cp_screen = cp_color(n > 0 ? a[0] : NILV, (Rgba){0, 0, 0, 128}); g_cp_has_screen = 1; return 0; }
+static int cp_OffsetPanelY(VM *Lx, Value *a, int n) { (void)Lx; g_cp_yoff = (int)num_arg(a, n, 0, 0); return 0; }
+static int cp_set(char *dst, size_t sz, Value *a, int n) { const char *s = str_arg(a, n, 0); snprintf(dst, sz, "%s", s ? s : ""); return 0; }
+static int cp_SetFinished(VM *Lx, Value *a, int n) { (void)Lx; return cp_set(g_cp_cb[0], sizeof g_cp_cb[0], a, n); }
+static int cp_SetGeneric(VM *Lx, Value *a, int n) { (void)Lx; return cp_set(g_cp_cb[1], sizeof g_cp_cb[1], a, n); }
+static int cp_SetInactive(VM *Lx, Value *a, int n) { (void)Lx; return cp_set(g_cp_cb[2], sizeof g_cp_cb[2], a, n); }
+static int cp_SetUpdate(VM *Lx, Value *a, int n) { (void)Lx; return cp_set(g_cp_upd, sizeof g_cp_upd, a, n); }
+static int cp_SetDraw(VM *Lx, Value *a, int n) { (void)Lx; return cp_set(g_cp_drw, sizeof g_cp_drw, a, n); }
+static int cp_SetStarted(VM *Lx, Value *a, int n) { (void)Lx; return cp_set(g_cp_start, sizeof g_cp_start, a, n); }
+static int cp_SetDisappearing(VM *Lx, Value *a, int n) { (void)Lx; return cp_set(g_cp_disap, sizeof g_cp_disap, a, n); }
+static int cp_Active(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(g_cp_active)); }
+static int cp_Activate(VM *Lx, Value *a, int n) {
+    (void)Lx; (void)a; (void)n;
+    int pages = 0; for (int i = 0; i < g_ncp; i++) pages += g_cpp[i].npage;
+    if (!pages) { g_cp_pending = 1; eng_log("dialog: empty, its callbacks fire"); return 0; }
+    if (eng_cp_autoskip) {       /* tests: as if clicked through at once (the callbacks fire on the next update) */
+        eng_log("dialog skipped (tests: --dialogs shows them): \"%.60s\"", g_cpp[0].npage ? g_cpp[0].page[0] : "");
+        g_cp_pending = 1; return 0;
+    }
+    if (g_cp_active) {      /* already showing: keep the page being read (Tutorial.Chap2TreasureUpdate rebuilds and re-activates the same panel every update
+                             * while it shows; the original must have kept it, or nobody could read past page 1). TODO(verify) */
+        if (g_cp_cur >= g_ncp) g_cp_cur = g_ncp - 1;
+        if (g_cp_page >= g_cpp[g_cp_cur].npage) g_cp_page = g_cpp[g_cp_cur].npage - 1;
+        return 0;
+    }
+    g_cp_active = 1; g_cp_cur = 0; g_cp_page = 0; g_cp_t = 0;
+    while (g_cp_cur < g_ncp && g_cpp[g_cp_cur].npage == 0) g_cp_cur++;
+    eng_log("dialog: %d panel(s), %d page(s): \"%.60s\"", g_ncp, pages, g_cpp[g_cp_cur].page[0]);
+    if (g_cp_start[0]) { char cb[96]; snprintf(cb, sizeof cb, "%s", g_cp_start); call_named(cb, NULL, 0); }
+    return 0;
+}
+static void cp_advance(void) {           /* a click: the next page, panel, or the end */
+    if (!g_cp_active || g_cp_t < 0.25) return;            /* a click right as it opens is not a read */
+    g_cp_t = 0;
+    if (++g_cp_page < g_cpp[g_cp_cur].npage) return;
+    g_cp_page = 0;
+    do g_cp_cur++; while (g_cp_cur < g_ncp && g_cpp[g_cp_cur].npage == 0);
+    if (g_cp_cur < g_ncp) return;
+    g_cp_active = 0;
+    eng_log("dialog: closed");
+    if (g_cp_disap[0]) { char cb[96]; snprintf(cb, sizeof cb, "%s", g_cp_disap); g_cp_disap[0] = 0; call_named(cb, NULL, 0); }
+    g_cp_pending = 1;
+}
 static void cp_tick(void) {
+    if (g_cp_active) {
+        if (g_cp_upd[0]) { char cb[96]; snprintf(cb, sizeof cb, "%s", g_cp_upd); call_named(cb, NULL, 0); }
+        return;
+    }
     if (!g_cp_pending) return;
     g_cp_pending = 0;
-    char cb[3][64]; memcpy(cb, g_cp_cb, sizeof cb); memset(g_cp_cb, 0, sizeof g_cp_cb);
-    for (int i = 0; i < 3; i++) if (cb[i][0]) { eng_log("dialog skipped (the conversation panel is not built): %s", cb[i]); call_named(cb[i], NULL, 0); }
+    char cb[3][96]; memcpy(cb, g_cp_cb, sizeof cb); memset(g_cp_cb, 0, sizeof g_cp_cb);
+    g_cp_upd[0] = g_cp_drw[0] = g_cp_start[0] = 0;
+    for (int i = 0; i < 3; i++) if (cb[i][0]) { eng_log("dialog: callback %s", cb[i]); call_named(cb[i], NULL, 0); }
+}
+static void cp_frame(double dt) { if (g_cp_active) g_cp_t += dt; }
+static void cp_draw(Painter *pt, Value g) {
+    if (!g_cp_active || g_cp_cur >= g_ncp) return;
+    const CPanel *p = &g_cpp[g_cp_cur];
+    if (g_cp_has_screen) pt->fill(pt, 0, 0, 800, 600, g_cp_screen);
+    int bx = 30, bw = 740, bh = 220, by = (600 - bh) / 2 + g_cp_yoff;        /* centred; OffsetPanelY moves it (the chapter 2 tutorial: -100, to uncover the treasures) */
+    pt->fill(pt, bx - 4, by - 4, bw + 8, bh + 8, (Rgba){20, 12, 4, 255});
+    pt->fill(pt, bx - 2, by - 2, bw + 4, bh + 4, (Rgba){p->cont.r, p->cont.g, p->cont.b, 255});
+    pt->fill(pt, bx, by, bw, bh, (Rgba){p->inner.r, p->inner.g, p->inner.b, 255});
+    int tx = bx + 20, tw = bw - 40;
+    Value img = table_get(cp_imgs(), vnum(g_cp_cur));
+    EImg *e = img.t == T_TABLE ? img_get(hidden_id(img, "__img")) : NULL;
+    if (p->has_img && e && e->state == 1) {
+        int iw = img_w(e), ih = img_h(e);
+        double slide = g_cp_t < 0.3 && g_cp_page == 0 ? 1 - g_cp_t / 0.3 : 0;           /* the portrait slides in from its side (SlidePortrait) */
+        int ix = p->dir > 0 ? bx + 20 - (int)(slide * (iw + 40)) : bx + bw - 20 - iw + (int)(slide * (iw + 40)), iy = by + (bh - ih) / 2;
+        draw_img(SCREEN_GX_PTR(), e, 0, 0, iw, ih, ix, iy);
+        if (p->dir > 0) tx = bx + 20 + iw + 20;
+        tw = bw - 40 - iw - 20;
+    }
+    Value fv = global_v("FONT_HUGE"); EFont *f = fv.t == T_TABLE ? font_get(hidden_id(fv, "__font")) : NULL;
+    if (f && g_cp_page < p->npage) {
+        EGfx *gx = SCREEN_GX_PTR();
+        WWCtx c; memset(&c, 0, sizeof c);
+        c.gx = gx; c.st = &gx->st[gx->depth]; c.f = &f->font; c.fid = g_man.res[f->res].id; c.col = (Rgba){255, 255, 255, 255};
+        int lines = ww_count(&f->font, p->page[g_cp_page], tw), sp = font_line_spacing(&f->font);
+        int th = lines * sp, ty = by + (bh - 30 - th) / 2;
+        ww_layout(&c, p->page[g_cp_page], tx, ty < by + 10 ? by + 10 : ty, tw, sp, 0, 1);
+    }
+    Value fm = global_v("FONT_LARGE"); EFont *f2 = fm.t == T_TABLE ? font_get(hidden_id(fm, "__font")) : NULL;
+    if (f2) {
+        const char *msg = "(Click to continue.)";
+        PTextCtx t = {pt, (Rgba){p->cont.r, p->cont.g, p->cont.b, 255}, g_man.res[f2->res].id, &f2->font};
+        font_draw(&f2->font, msg, tx + (tw - font_string_width(&f2->font, msg)) / 2, by + bh - 14, ptext_blit, &t);
+    }
+    if (g_cp_drw[0]) { char cb[96]; snprintf(cb, sizeof cb, "%s", g_cp_drw); call_named(cb, &g, 1); }
 }
 static void battle_register(void) {
     static const Reg app_b[] = {
@@ -1818,12 +1967,13 @@ static void battle_register(void) {
             "SetDefaults", "OffsetPanelY", "New", "DontSlidePortrait", "SetDrawCallback", "SetStartedCallback", "SetDisappearingCallback", "SetAnimXY", "SetDimensions",
             "SetBeamColor", "SetOuterColor", NULL};
         Table *ct = vm_newtable(), *cmt = new_class("convpanel", NULL, cp);
-        for (int i = 0; cp[i]; i++) table_sets(L, ct, cp[i], vcf(c_stub_logged));
-        table_sets(L, ct, "Active", vcf(c_false));
-        table_sets(L, ct, "Activate", vcf(cp_Activate));                          /* T7: the dialog is skipped, its callbacks still fire (cp_tick) */
-        table_sets(L, ct, "SetFinishedCallback", vcf(cp_SetFinished));
-        table_sets(L, ct, "SetGenericCompletionCallback", vcf(cp_SetGeneric));
-        table_sets(L, ct, "SetInactiveCallback", vcf(cp_SetInactive));
+        for (int i = 0; cp[i]; i++) table_sets(L, ct, cp[i], vcf(c_noop));    /* the rest (SetDrawPriority, SetTextRect, SlidePortrait, ...): layout we do not model */
+        static const Reg cpr[] = {{"Active", cp_Active}, {"Activate", cp_Activate}, {"New", cp_New}, {"SetDefaults", cp_SetDefaults}, {"AddNewPanel", cp_AddNewPanel},
+            {"AddTextPage", cp_AddTextPage}, {"SetInnerColor", cp_SetInnerColor}, {"SetContinueTextColor", cp_SetContinueTextColor}, {"SetAnim", cp_SetAnim},
+            {"AlignAnim", cp_AlignAnim}, {"SetScreenColor", cp_SetScreenColor}, {"OffsetPanelY", cp_OffsetPanelY}, {"SetFinishedCallback", cp_SetFinished},
+            {"SetGenericCompletionCallback", cp_SetGeneric}, {"SetInactiveCallback", cp_SetInactive}, {"SetUpdateCallback", cp_SetUpdate},
+            {"SetDrawCallback", cp_SetDraw}, {"SetStartedCallback", cp_SetStarted}, {"SetDisappearingCallback", cp_SetDisappearing}, {NULL, NULL}};
+        for (const Reg *r = cpr; r->name; r++) table_sets(L, ct, r->name, vcf(r->fn));
         vm_setmeta(ct, cmt);
         table_sets(L, L->globals, "convpanel", vtab(ct));
     }
@@ -1887,7 +2037,8 @@ EngBattleStats eng_battle_stats(int reset) { EngBattleStats s = g_bst; if (reset
 int eng_battle_update(double dt) {
     if (global_v("gBattleEngine").t != T_TABLE) return 0;
     battle_curtain_tick(dt);
-    if (g_map) return map_update(dt);
+    cp_frame(dt);
+    if (g_map) { int r = map_update(dt); cp_tick(); return r; }
     if (g_battle_over) return 0;
     if (g_bmenu || g_quitting) return 0;       /* T9: paused under the battle menu, and while the curtain closes for the main menu */
     zoom_tick(dt);
@@ -1961,7 +2112,7 @@ void eng_battle_draw(Painter *pt) {
     gx->depth = 0; memset(&gx->st[0], 0, sizeof gx->st[0]);
     gx->st[0].color = (Rgba){255, 255, 255, 255}; gx->st[0].font = -1;
     Value g = g_screen_g;
-    if (g_map) { map_draw(pt, g); curtain_draw(pt); return; }
+    if (g_map) { map_draw(pt, g); cp_draw(real_pt, g); curtain_draw(real_pt); return; }
     double ph[12]; int np = 0;                       /* T3: phase times, logged when the draw is slow */
 #define PH() (ph[np < 12 ? np++ : 11] = vm_gc_clock ? vm_gc_clock() : 0)
     PH();
@@ -1995,6 +2146,7 @@ void eng_battle_draw(Painter *pt) {
     overlays_draw(g); PH();       /* gBoard's overlay callbacks (gBattleEngine:DrawOverlay while registered) */
     if (g_levelup_mode && idx_get(global_v("gBattleEngine"), "mLevelupEffect").t == T_TABLE)
         call_global_m("gBattleEngine", "DrawLevelupOverlay", &g, 1, NULL);     /* the level-up screen over the battle (exe string gBattleEngine:DrawLevelupOverlay) */
+    cp_draw(real_pt, g);          /* T26: the conversation panel */
     bm_draw(real_pt);             /* T9: the battle menu over the paused game */
     curtain_draw(real_pt);        /* the curtain transition, over everything */
     if (g_battle_over == 2 && curtain_state() == CURTAIN_CLOSED && !g_map) {     /* our own placeholder line (not game text): the map did not come up */

@@ -311,5 +311,14 @@ for want, what in (("CueCassCutscenePart3", "the cutscene reaches its third part
     check(want in outb, "T25: %s (%s)" % (what, want))
 check(re.search(r"MISSING native|^FAIL|not a function", outb, re.M) is None, "T25: no missing native, script error or unresolved callback through Book 1's end")
 
+# 2t. (T26) the conversation panel (--dialogs): chapter 2's treasure tutorial opens a 3-page panel; it stays up (Active) and the board ignores clicks; three
+#     Crosses read it through, it closes and its callback (Tutorial.Chap2IntroComplete) fires.
+outc = run("DESCRIPTIONAMLKU", "wait 4;eval return convpanel.Active();click 326 334;word;key cross;wait 0.5;eval return convpanel.Active();key cross;wait 0.5;key cross;wait 1;eval return convpanel.Active()", ["--start", "2:1", "--dialogs"])
+act = re.findall(r"convpanel\.Active\(\) => (\w+)", outc)
+check(re.search(r"^dialog: 1 panel\(s\), 3 page\(s\)", outc, re.M) is not None and act[:2] == ["true", "true"], "T26: the panel opens and stays up (%s)" % act)
+check(re.search(r"^word: tiles=0 ", outc, re.M) is not None, "T26: a click on the board while the panel is up selects nothing")
+check(act[-1:] == ["false"] and "dialog: callback Tutorial.Chap2IntroComplete" in outc, "T26: three Crosses read it through; it closes and its callback fires")
+check(re.search(r"MISSING native|^FAIL", outc, re.M) is None, "T26: no missing native or script error through the panel")
+
 print("attack_test: %d failed" % fails)
 sys.exit(fails)
