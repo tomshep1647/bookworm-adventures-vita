@@ -18,3 +18,7 @@ A screenshot of the closed curtain with the loading bar in the original: the ban
 The battle's Menu button now opens a menu (Options / Quit To Main Menu / Return To Game, then "Are you sure?" YES / NO) built from the game's own dialog art,
 but where things sit is my guess: reference/14 and 15 turned out to be battle frames from Volume 2. A screenshot of the original's menu over a battle, and of
 "Are you sure?", would let me match it. Device screenshots of mine: build/device/menu_open.jpg, build/device/menu_confirm.jpg.
+
+## 6. When convenient: an overkill in the original (T23)
+When a word does far more damage than the enemy has left ("Whomped!", "Vanquished!", ...), the original zooms the view toward the enemy. I built the zoom, but
+how far, how fast and for how long are guesses. A short clip (phone video is fine) of one overkill from chapter 6 on would let me match it.

@@ -218,6 +218,73 @@ static int c_DoLevelUp(VM *Lx, Value *a, int n) {
     return 0;
 }
 static int c_AllowTooltips(VM *Lx, Value *a, int n) { (void)Lx; g_allow_tooltips = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
+/* The overkill zoom (Lex:HandleOverkill: gBoard:SetZoomCoords(800, 0); gBoard:DoZoom(true)). The C++ Board zoomed the view toward the anchor and back; exe
+ * strings: DoZoom, SetZoomCoords, GetZoomValue, DoingZoomEffect, and the callbacks gBattleEngine:ZoomInComplete (the overkill banner starts to float up) and
+ * ZoomEffectComplete. The scripts widen their arena clip by GetZoomValue (0..1) toward the full screen height, so the whole frame is scaled here around the
+ * anchor. TODO(verify) all numbers (no clip of the original's zoom yet): ZOOM_MAX, the in/hold/out times. */
+#define ZOOM_MAX 1.35
+#define ZOOM_IN_S 0.30
+#define ZOOM_HOLD_S 1.40
+#define ZOOM_OUT_S 0.40
+static double g_zoom_ax = 800, g_zoom_ay = 0, g_zoom_t; static int g_zoom_phase;    /* 0 off, 1 in, 2 hold, 3 out */
+static double zoom_value(void) {
+    if (g_zoom_phase == 1) { double u = g_zoom_t / ZOOM_IN_S; return u > 1 ? 1 : u; }
+    if (g_zoom_phase == 2) return 1;
+    if (g_zoom_phase == 3) { double u = 1 - g_zoom_t / ZOOM_OUT_S; return u < 0 ? 0 : u; }
+    return 0;
+}
+static void zoom_tick(double dt) {
+    if (!g_zoom_phase) return;
+    g_zoom_t += dt;
+    if (g_zoom_phase == 1 && g_zoom_t >= ZOOM_IN_S) { g_zoom_phase = 2; g_zoom_t = 0; call_global_m("gBattleEngine", "ZoomInComplete", NULL, 0, NULL); }
+    else if (g_zoom_phase == 2 && g_zoom_t >= ZOOM_HOLD_S) { g_zoom_phase = 3; g_zoom_t = 0; }
+    else if (g_zoom_phase == 3 && g_zoom_t >= ZOOM_OUT_S) { g_zoom_phase = 0; g_zoom_t = 0; eng_log("board: zoom done"); call_global_m("gBattleEngine", "ZoomEffectComplete", NULL, 0, NULL); }
+}
+static int c_SetZoomCoords(VM *Lx, Value *a, int n) { (void)Lx; g_zoom_ax = num_arg(a, n, 1, 800); g_zoom_ay = num_arg(a, n, 2, 0); return 0; }
+static int c_DoZoom(VM *Lx, Value *a, int n) {
+    (void)Lx; int on = n > 1 && a[1].t == T_BOOL && a[1].v.b;
+    if (on) { g_zoom_phase = 1; g_zoom_t = 0; eng_log("board: zoom toward %.0f,%.0f (an overkill)", g_zoom_ax, g_zoom_ay); }
+    else if (g_zoom_phase && g_zoom_phase != 3) { double z = zoom_value(); g_zoom_phase = 3; g_zoom_t = (1 - z) * ZOOM_OUT_S; }
+    return 0;
+}
+static int c_DoingZoomEffect(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(g_zoom_phase != 0)); }
+static int c_GetZoomValue(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vnum(zoom_value())); }
+/* a painter that scales everything around the anchor by s (the zoom), passing it on to the real one */
+typedef struct { Painter base; Painter *in; double s, ax, ay; } ZoomPainter;
+static float zx(ZoomPainter *z, double x) { return (float)(z->ax + (x - z->ax) * z->s); }
+static float zy(ZoomPainter *z, double y) { return (float)(z->ay + (y - z->ay) * z->s); }
+static void zp_blit(Painter *p, const char *key, const Image *img, int sx, int sy, int sw, int sh, int dx, int dy, const Rgba *tint) {
+    ZoomPainter *z = (ZoomPainter *)p;
+    GfxQuad q; memset(&q, 0, sizeof q);
+    q.sx = sx; q.sy = sy; q.sw = sw; q.sh = sh; q.dx = zx(z, dx); q.dy = zy(z, dy); q.dw = (float)(sw * z->s); q.dh = (float)(sh * z->s);
+    q.r = tint ? tint->r : 255; q.g = tint ? tint->g : 255; q.b = tint ? tint->b : 255; q.a = tint ? tint->a : 255; q.blend = GFX_BLEND_ALPHA;
+    z->in->draw_quad(z->in, key, img, &q);
+}
+static void zp_fill(Painter *p, int x, int y, int w, int h, Rgba c) {
+    ZoomPainter *z = (ZoomPainter *)p;
+    int x0 = (int)zx(z, x), y0 = (int)zy(z, y), x1 = (int)(zx(z, x + w) + 0.999f), y1 = (int)(zy(z, y + h) + 0.999f);
+    z->in->fill(z->in, x0, y0, x1 - x0, y1 - y0, c);
+}
+static void zp_quad(Painter *p, const char *key, const Image *img, const GfxQuad *q0) {
+    ZoomPainter *z = (ZoomPainter *)p; GfxQuad q = *q0;
+    q.dx = zx(z, q0->dx); q.dy = zy(z, q0->dy); q.dw = (float)(q0->dw * z->s); q.dh = (float)(q0->dh * z->s); q.cx = (float)(q0->cx * z->s); q.cy = (float)(q0->cy * z->s);
+    z->in->draw_quad(z->in, key, img, &q);
+}
+static void zp_clip(Painter *p, int x, int y, int w, int h) {
+    ZoomPainter *z = (ZoomPainter *)p;
+    if (!z->in->clip) return;
+    if (w <= 0) { z->in->clip(z->in, x, y, w, h); return; }
+    int x0 = (int)zx(z, x), y0 = (int)zy(z, y), x1 = (int)(zx(z, x + w) + 0.999f), y1 = (int)(zy(z, y + h) + 0.999f);
+    z->in->clip(z->in, x0, y0, x1 - x0, y1 - y0);
+}
+static Painter *zoom_wrap(ZoomPainter *z, Painter *in) {
+    double v = zoom_value();
+    if (v <= 0) return in;
+    v = v * v * (3 - 2 * v);           /* smoothstep */
+    z->base.blit = zp_blit; z->base.fill = zp_fill; z->base.draw_quad = zp_quad; z->base.clip = in->clip ? zp_clip : NULL;
+    z->in = in; z->s = 1 + (ZOOM_MAX - 1) * v; z->ax = g_zoom_ax; z->ay = g_zoom_ay;
+    return &z->base;
+}
 static int c_SetScrambleDisabled(VM *Lx, Value *a, int n) { (void)Lx; g_scramble_disabled = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
 static int c_SetAttackDisabled(VM *Lx, Value *a, int n) { (void)Lx; g_attack_disabled = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
 /* ---- the dictionary (data/compressed.txt, format verified in CLAUDE.md): optional decimal prefix length + suffix per line, the prefix carries over when
@@ -1683,7 +1750,7 @@ static void battle_register(void) {
         vm_setmeta(ct, cmt);
         table_sets(L, L->globals, "convpanel", vtab(ct));
     }
-    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"ScrambleUseNormalForDisabled", c_ScrambleUseNormalForDisabled}, {"DoLevelUp", c_DoLevelUp}, {"AllowTooltips", c_AllowTooltips}, {"MaxAlpha", c_MaxAlpha}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_HasOverlays}, {"IsHilited", c_IsHilited}, {"Hilite", c_Hilite}, {"LuaSetScale", c_noop}, {"IsSelected", c_false}, {"ValidateWord", c_ValidateWord}, {"DeselectAllTiles", c_DeselectAllTiles}, {"RehupMouse", c_RehupMouse}, {"AddOverlayCallback", c_AddOverlayCallback}, {"RemoveOverlayCallback", c_RemoveOverlayCallback}, {"CursorIsOverGrid", c_false}, {"GetRow", c_GetRow}, {"GetCol", c_GetCol}, {"IsFalling", c_IsFalling}, {"GetFallTarget", c_GetFallTarget},
+    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"ScrambleUseNormalForDisabled", c_ScrambleUseNormalForDisabled}, {"DoLevelUp", c_DoLevelUp}, {"AllowTooltips", c_AllowTooltips}, {"MaxAlpha", c_MaxAlpha}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_DoingZoomEffect}, {"DoZoom", c_DoZoom}, {"SetZoomCoords", c_SetZoomCoords}, {"GetZoomValue", c_GetZoomValue}, {"IsPaused", c_false}, {"HasOverlays", c_HasOverlays}, {"IsHilited", c_IsHilited}, {"Hilite", c_Hilite}, {"LuaSetScale", c_noop}, {"IsSelected", c_false}, {"ValidateWord", c_ValidateWord}, {"DeselectAllTiles", c_DeselectAllTiles}, {"RehupMouse", c_RehupMouse}, {"AddOverlayCallback", c_AddOverlayCallback}, {"RemoveOverlayCallback", c_RemoveOverlayCallback}, {"CursorIsOverGrid", c_false}, {"GetRow", c_GetRow}, {"GetCol", c_GetCol}, {"IsFalling", c_IsFalling}, {"GetFallTarget", c_GetFallTarget},
                                 {"CreateTile", c_CreateTile}, {"DeleteTile", c_DeleteTile}, {"Scramble", c_Scramble}, {"GetRandomizedTiles", c_GetRandomizedTiles},
                                 /* the BookManager widget (the map, T10) */
                                 {"SetButtonState", c_SetButtonState}, {"GetButtonX", c_GetButtonX}, {"GetButtonY", c_GetButtonY}, {"GetButtonW", c_GetButtonW}, {"GetButtonH", c_GetButtonH},
@@ -1746,6 +1813,7 @@ int eng_battle_update(double dt) {
     if (g_map) return map_update(dt);
     if (g_battle_over) return 0;
     if (g_bmenu || g_quitting) return 0;       /* T9: paused under the battle menu, and while the curtain closes for the main menu */
+    zoom_tick(dt);
     cp_tick();             /* the original left the battle screen here (ReturnToChapterSelect) */
     double t0 = vm_gc_clock ? vm_gc_clock() : 0;
     unsigned long dropped0 = g_ts.dropped, snapped0 = g_ts.snapped;
@@ -1806,6 +1874,9 @@ int eng_battle_update(double dt) {
  * bottom edge, so y = 309 is used. TODO(verify) the 1 px. */
 void eng_battle_draw(Painter *pt) {
     if (global_v("gBattleEngine").t != T_TABLE || !pt) return;
+    Painter *real_pt = pt;                       /* the menu and the curtain are drawn unzoomed */
+    static ZoomPainter zpt;
+    pt = zoom_wrap(&zpt, pt);                    /* the overkill zoom: the whole battle scaled around the anchor */
     g_pt = pt;
     if (g_screen_g.t != T_TABLE) { g_screen_g = new_graphics(-1); table_sets(L, L->registry, "eng_screen_g", g_screen_g); }
 #define SCREEN_GX (&g_gfx[hidden_id(g_screen_g, "__gfx")])     /* looked up at every use: a script that calls GetGraphics during the draw reallocs g_gfx, so a pointer kept across a Lua call dangles (found by ASan, make test-gc) */
@@ -1847,8 +1918,8 @@ void eng_battle_draw(Painter *pt) {
     overlays_draw(g); PH();       /* gBoard's overlay callbacks (gBattleEngine:DrawOverlay while registered) */
     if (g_levelup_mode && idx_get(global_v("gBattleEngine"), "mLevelupEffect").t == T_TABLE)
         call_global_m("gBattleEngine", "DrawLevelupOverlay", &g, 1, NULL);     /* the level-up screen over the battle (exe string gBattleEngine:DrawLevelupOverlay) */
-    bm_draw(pt);                  /* T9: the battle menu over the paused game */
-    curtain_draw(pt);             /* the curtain transition, over everything */
+    bm_draw(real_pt);             /* T9: the battle menu over the paused game */
+    curtain_draw(real_pt);        /* the curtain transition, over everything */
     if (g_battle_over == 2 && curtain_state() == CURTAIN_CLOSED && !g_map) {     /* our own placeholder line (not game text): the map did not come up */
         Value fv = global_v("FONT_MEDIUM"); EFont *f = fv.t == T_TABLE ? font_get(hidden_id(fv, "__font")) : NULL;
         const char *msg = "Chapter won. The map did not come up (see the log).";
@@ -2223,7 +2294,7 @@ static void battle_reset(void) {
     ticksched_reset(&g_ts);
     g_nhint = 0;
     for (int i = 0; i < GRID_N * GRID_N; i++) g_grid[i] = NILV;
-    g_attack_disabled = 0; g_scramble_visible = 1; g_scramble_disabled = 0; g_scramble_normal_look = 0; g_bmenu = BM_CLOSED; g_quitting = 0; g_bmenu_down = -1; g_levelup_mode = 0; g_allow_tooltips = 1;
+    g_attack_disabled = 0; g_scramble_visible = 1; g_scramble_disabled = 0; g_scramble_normal_look = 0; g_bmenu = BM_CLOSED; g_quitting = 0; g_bmenu_down = -1; g_levelup_mode = 0; g_allow_tooltips = 1; g_zoom_phase = 0; g_zoom_t = 0;
     memset(g_tm, 0, sizeof g_tm);
     g_nword = 0; g_valid = 0; g_hover = -1; g_cursor = -1; g_mx = g_my = -1; g_attack_down = 0;
     if (g_attack_fx) { pam_anim_free(g_attack_fx); g_attack_fx = NULL; }

@@ -138,6 +138,11 @@ After a kill that filled the XP bar, gBoard:DoLevelUp was missing and the battle
 the engine calls gBattleEngine:UpdateLevelupOverlay per update and DrawLevelupOverlay per frame (both exe strings, no script calls them); a click or Cross
 dismisses it. attack_test T22. The device loop presses Cross on it.
 
+## T23. The overkill zoom (found on the Vita, 2026-11-22) [done on PC]
+Lex:HandleOverkill calls gBoard:SetZoomCoords/DoZoom (missing: the overkill gem and banner never came). Added the zoom (whole frame scaled toward the
+anchor; in 0.3 s, hold 1.4 s, out 0.4 s, x1.35: all TODO(verify)), DoingZoomEffect/GetZoomValue, and the callbacks ZoomInComplete/ZoomEffectComplete.
+attack_test T23. Owed: a clip of the original's overkill (NEEDS_HUMAN) to match the zoom.
+
 ## T21. The sea's animation in chapter 3 is broken (the owner, 2026-11-22)
 Chapter 3's arena (The Wandering Rocks, the ship's deck): the sea's animation is wrong. Find the arena script and what draws/moves the sea (layers, offsets,
 tiled or scrolled images), compare with the original's behaviour, fix. Ask the owner what exactly looks wrong if it is not obvious from frames.
