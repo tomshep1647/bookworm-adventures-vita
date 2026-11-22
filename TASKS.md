@@ -152,7 +152,8 @@ chapter 6 (Level 4, Defense Increased). Owed: the device loop's Cross on it (the
 Lex:HandleOverkill calls gBoard:SetZoomCoords/DoZoom (missing: the overkill gem and banner never came). Added the zoom (whole frame scaled toward the
 anchor; in 0.3 s, hold 1.4 s, out 0.4 s, x1.35: all TODO(verify)), DoingZoomEffect/GetZoomValue, and the callbacks ZoomInComplete/ZoomEffectComplete.
 attack_test T23. Ran on the Vita (driven by the agent): two overkill zooms in chapter 6, no errors (no frame caught mid-zoom).
-Owed: a clip of the original's overkill (NEEDS_HUMAN) to match the zoom.
+Owed: a clip of the original's overkill (NEEDS_HUMAN) to match the zoom. The owner (2026-11-22) saw a "Decimated" overkill on the Vita: overkill gives a
+gem tile whose strength depends on how far the damage went past the enemy's health (the script's OVERKILL_TABLE).
 
 ## T24. Books 2 and 3 (2026-11-22) [fights done on PC and the Vita]
 A debug start can pick the book (PC: --book N with --start; Vita: debug_start.txt "BOOK:CHAPTER:ENEMY"). tools/sweep.py --book N: book 1 60 fights, book 2 48,
@@ -174,6 +175,10 @@ Debug: --prior-done (PC) / BOOK:CHAPTER:ENEMY:1 (Vita) marks the book's earlier 
 --chapter --start 1:10:6:1 --quick: Medusa, the cutscene, the map, "You have completed Book 1!" with the profile's stats, Book 2's map, Book 2 ch. 1
 (Port of Alexandria, the Cutthroat; the Medusa Bust treasure carried over), no errors. Owed: the book intro cutscenes (Book2Intro.swf is not in the pak:
 the scripts fall back to the curtain), Book 2/3's ends; the conversation panel (every story dialog is skipped so far).
+
+## T27. The curtain at startup (the owner, 2026-11-22)
+The original plays the curtain animation when the game starts, before the main menu appears. Ours shows the menu at once. Add the curtain opening onto the
+menu at startup (curtain.c already does the battle's).
 
 ## T21. The sea's animation in chapter 3 is broken (the owner, 2026-11-22) [done]
 Chapter 3's arena (The Wandering Rocks, the ship's deck): the sea's animation is wrong. Find the arena script and what draws/moves the sea (layers, offsets,

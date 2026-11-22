@@ -1258,7 +1258,30 @@ int eng_battle_start(void) {
         mb_init();
     }
     if (eng_debug_chapter > 0 && eng_debug_book >= 1 && eng_debug_book <= 3) { g_book = eng_debug_book; eng_log("battle: DEBUG start: book %d", g_book); }
+    else if (eng_debug_chapter <= 0) {      /* T25: the profile's book (after Book 1's end CurrentBook is 2; Book 1 has no open chapter left to start) */
+        Value get = idx_get(global_v("profile"), "Get"), key = vstr(vm_cstr("CurrentBook")), cb = NILV;
+        if (get.t == T_LFUNC || get.t == T_CFUNC) call_fn("profile.Get", get, &key, 1, &cb);
+        if (cb.t == T_NUM && cb.v.n >= 1 && cb.v.n <= 3 && (int)cb.v.n != g_book) { g_book = (int)cb.v.n; eng_log("battle: the profile's current book: %d", g_book); }
+    }
     eng_debug_book = 0;
+    if (eng_debug_chapter > 0 && !eng_debug_prior_done) {      /* a debug start reopens its chapter: CompletedChapters[book] keeps only the chapters before it
+                                                                 * (BookManager:StartGame needs an open chapter, or it passes nil to SetupLexWarpAnim) */
+        Value get = idx_get(global_v("profile"), "Get"), set = idx_get(global_v("profile"), "Set"), key = vstr(vm_cstr("CompletedChapters")), all = NILV;
+        if (get.t == T_LFUNC || get.t == T_CFUNC) call_fn("profile.Get", get, &key, 1, &all);
+        Value lst = all.t == T_TABLE ? table_get(all.v.h, vnum(g_book)) : NILV;
+        if (lst.t == T_TABLE) {
+            Table *keep = vm_newtable(); int k = 0, dropped = 0;
+            table_sets(L, L->registry, "eng_dbg_keep", vtab(keep));
+            for (int i = 0; i < table_len(lst.v.h); i++) { Value c = table_get(lst.v.h, vnum(i)); if (c.t == T_NUM && c.v.n < eng_debug_chapter) table_set(L, keep, vnum(k++), c); else dropped++; }
+            if (dropped) {
+                table_set(L, all.v.h, vnum(g_book), vtab(keep));
+                Value av[2] = {key, all};
+                if (set.t == T_LFUNC || set.t == T_CFUNC) call_fn("profile.Set", set, av, 2, NULL);
+                eng_log("battle: DEBUG start: chapter %d and later reopened in book %d (%d dropped from CompletedChapters)", eng_debug_chapter, g_book, dropped);
+            }
+            table_sets(L, L->registry, "eng_dbg_keep", NILV);
+        }
+    }
     if (eng_debug_chapter > 1 && eng_debug_prior_done) {      /* the book's earlier chapters done, as after a real playthrough: profile CompletedChapters[book] = {1..C-1}
                                                                 * (Book.lua reads it when the book is selected; a list, 0-based like every script list) */
         Value get = idx_get(global_v("profile"), "Get"), set = idx_get(global_v("profile"), "Set"), key = vstr(vm_cstr("CompletedChapters")), all = NILV;
@@ -1282,6 +1305,15 @@ int eng_battle_start(void) {
     {   /* a saved profile (T8) whose chapter is done (the app was closed on the map, or this is the first start after a restart of the app): the first open
          * chapter instead. TODO: the original started at the map; the main menu's Adventure starts the battle directly here. */
         int nums[32], k = map_open_chapters(nums, 32), have = 0;
+        for (int b = 1; k == 0 && eng_debug_chapter <= 0 && b <= 3; b++) {     /* the book has no open chapter (finished): the first book that has one. The original
+                                                                                 * went to the map, whose Back led to the book shelf (not built) */
+            if (b == g_book) continue;
+            Value a3[3] = {vnum(b), vbool(1), vbool(0)};
+            if (call_global_m("gBookManager", "SelectBookNumber", a3, 3, NULL) < 0) continue;
+            k = map_open_chapters(nums, 32);
+            if (k > 0) { eng_log("battle: book %d has no open chapter: book %d", g_book, b); g_book = b; }
+        }
+        if (k == 0) { Value a3[3] = {vnum(g_book), vbool(1), vbool(0)}; call_global_m("gBookManager", "SelectBookNumber", a3, 3, NULL); }
         if (eng_debug_chapter > 0) { g_chapter = eng_debug_chapter; eng_debug_chapter = 0; have = 1; eng_log("battle: DEBUG start: chapter %d", g_chapter); }
         for (int i = 0; i < k; i++) if (nums[i] == g_chapter) have = 1;
         if (!have && k > 0) { eng_log("battle: chapter %d is done or not open: chapter %d (the first open one)", g_chapter, nums[0]); g_chapter = nums[0]; }
