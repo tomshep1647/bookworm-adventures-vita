@@ -154,7 +154,7 @@ anchor; in 0.3 s, hold 1.4 s, out 0.4 s, x1.35: all TODO(verify)), DoingZoomEffe
 attack_test T23. Ran on the Vita (driven by the agent): two overkill zooms in chapter 6, no errors (no frame caught mid-zoom).
 Owed: a clip of the original's overkill (NEEDS_HUMAN) to match the zoom.
 
-## T21. The sea's animation in chapter 3 is broken (the owner, 2026-11-22)
+## T21. The sea's animation in chapter 3 is broken (the owner, 2026-11-22) [done]
 Chapter 3's arena (The Wandering Rocks, the ship's deck): the sea's animation is wrong. Find the arena script and what draws/moves the sea (layers, offsets,
 tiled or scrolled images), compare with the original's behaviour, fix. Ask the owner what exactly looks wrong if it is not obvious from frames.
 Check: PC frames over a few seconds; device screenshots.
@@ -165,7 +165,7 @@ The owner: the animation does not finish; towards its end it skips, in the sail.
 on STOPPED and every replay restarted the sprites in it; now a top-level sprite on screen keeps its own frame count across play() jumps; (2) the 40-frame sail
 sits inside the 60- and 32-frame ship sprites and restarted at every ship loop (the 32-frame one never showed its last 8 frames); now a looping child that spans
 its parent's loop keeps running. Running instances only; single-frame draws unchanged. pamnative T21 (sea, sail in stages 2 and 3; fail before, pass after).
-TODO(verify) these are the engine's rules. Owed: the owner's look on the Vita.
+TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail looks good. [done]
 
 ## Needs the owner (do not attempt, write NEEDS_HUMAN.md and stop)
 Reference clips from the original game, Vita config or plugin changes, any decision
