@@ -18,7 +18,7 @@ RESINC := -Isrc/res -Ithird_party/stb
 SDL_CFLAGS := $(shell sdl2-config --cflags 2>/dev/null)
 SDL_LIBS   := $(shell sdl2-config --libs 2>/dev/null)
 
-.PHONY: soak all extract test test-gc clean resview overlay fontsheet pseudo exe-api boot findpos menushot game
+.PHONY: soak all extract test test-gc clean resview overlay fontsheet pseudo exe-api boot findpos menushot game bench
 
 # pseudo-Lua of every script into build/pseudo (reading aid, tools/pseudo.py)
 pseudo:
@@ -32,6 +32,11 @@ all: $(B)/pamscripts $(B)/pamnative $(B)/pamtest_c $(B)/pamdump $(B)/vitamenu $(
 
 $(B)/vmtest: $(VMSRC) src/vm/lvm.h tests/vmtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -Isrc/vm $(VMSRC) tests/vmtest.c -o $@ -lm
+# VM microbenchmarks (PC; tests/vmbench.c). tools/bench_ab.py A B compares two vmbench builds.
+bench: $(B)/vmbench
+	$(B)/vmbench
+$(B)/vmbench: $(VMSRC) src/vm/lvm.h tests/vmbench.c | $(B)
+	$(CC) $(CFLAGS) -std=c99 -Isrc/vm $(VMSRC) tests/vmbench.c -o $@ -lm
 $(B)/fasttest: $(VMSRC) src/vm/lvm.h src/engine/fastpath.c src/engine/fastpath.h tests/fasttest.c | $(B)
 	$(CC) $(CFLAGS) -std=gnu99 -Isrc/vm -Isrc/engine $(VMSRC) src/engine/fastpath.c tests/fasttest.c -o $@ -lm
 $(B)/canvastest: $(GFXSRC) src/gfx/canvas.h src/gfx/painter.h tests/canvastest.c | $(B)
