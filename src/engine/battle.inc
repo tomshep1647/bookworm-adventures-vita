@@ -636,6 +636,7 @@ void eng_battle_mouse(int x, int y, int button, int down) {
  * (BattleEngine.lua:2790), and the owner's reference/20 shows Scramble lit during a stun. TODO(verify): the original's scramble animation (here the tiles just
  * fall in) and whether ScrambleComplete came after the tiles landed (here at once). */
 static int g_scrambling;
+static int g_be_state;                 /* the BattleEngine state (defined with the state names below) */
 static void board_scramble(const char *how) {
     if (g_submitted || g_scrambling) return;
     g_scrambling = 1;
@@ -650,23 +651,33 @@ static void board_scramble(const char *how) {
     g_scrambling = 0;
 }
 static int script_true(const char *obj, const char *m) { Value r = NILV; if (call_global_m(obj, m, NULL, 0, &r) < 0) return 0; return r.t != T_NIL && !(r.t == T_BOOL && !r.v.b); }
-static int player_stunned(void) {     /* Lex's turn, but he cannot attack (a stun, a freeze...): UpdateState waits for a scramble */
-    Value be = global_v("gBattleEngine"), lex = idx_get(be, "mPlayerPtr"), att = idx_get(be, "mAttacker"), r = NILV;
-    if (lex.t != T_TABLE || att.t != T_TABLE || att.v.h != lex.v.h) return 0;
-    if (call_m(lex, "CanAttack", NULL, 0, &r) < 0) return 0;
-    return r.t == T_NIL || (r.t == T_BOOL && !r.v.b);
+/* Lex's turn and a status effect on him forbids attacking (a stun, a freeze, a petrify): UpdateState waits for mScrambled then (BattleEngine.lua:2790). Only
+ * when both creatures are idle, as UpdateState checks, and only for an effect's own CanAttack() saying no: Lex:CanAttack() alone is also false during intros and
+ * animations, which skipped ordinary turns. */
+static int player_stunned(void) {
+    Value be = global_v("gBattleEngine"), lex = idx_get(be, "mPlayerPtr"), en = idx_get(be, "mEnemyPtr"), att = idx_get(be, "mAttacker");
+    if (lex.t != T_TABLE || en.t != T_TABLE || att.t != T_TABLE || att.v.h != lex.v.h) return 0;
+    Value ls = idx_get(lex, "mState"), es = idx_get(en, "mState"), idle = idx_get(be, "CREATURE_IDLE");
+    if (idle.t != T_NUM) idle = global_v("CREATURE_IDLE");                      /* a global the scripts reach through self (docs/opcodes.md, T_NOSELF) */
+    if (idle.t != T_NUM || ls.t != T_NUM || es.t != T_NUM || ls.v.n != idle.v.n || es.v.n != idle.v.n) return 0;
+    Value fx = idx_get(lex, "mStatusEffects");
+    if (fx.t != T_TABLE) return 0;
+    Value k = NILV, ok, ov;
+    while (table_next(fx.v.h, k, &ok, &ov)) {
+        k = ok;
+        if (ov.t != T_TABLE) continue;
+        Value f = idx_get(ov, "CanAttack"), r = NILV;
+        if (f.t != T_LFUNC && f.t != T_CFUNC) continue;
+        if (call_fn("effect:CanAttack", f, &ov, 1, &r) < 0) continue;
+        if (r.t == T_NIL || (r.t == T_BOOL && !r.v.b)) return 1;
+    }
+    return 0;
 }
 static void scramble_pressed(const char *how) {
     if (g_submitted) return;
     int stunned = player_stunned();
     if (!g_scramble_visible || g_scramble_disabled) {
-        if (stunned) {    /* the C++ asked "NeedsScrambleHint" here (a yes/no prompt; no dialogs yet): the press counts as yes. TODO(verify) */
-            eng_log("scramble (%s): Lex cannot attack and the button is grey: taken as yes to the scramble prompt (NeedsScrambleHintCallback)", how);
-            Value yes = vbool(1);
-            call_global_m("gBattleEngine", "NeedsScrambleHintCallback", &yes, 1, NULL);
-            return;
-        }
-        eng_log("scramble (%s): the button is disabled (grey), nothing happens", how); return;
+        eng_log("scramble (%s): the button is disabled (grey), nothing happens%s", how, stunned ? " (Lex is stunned: his turn is skipped by itself)" : ""); return;
     }
     if (!script_true("gBattleEngine", "CanScrambleTiles")) { eng_log("scramble (%s): not now (CanScrambleTiles false)", how); return; }
     board_scramble(how);
@@ -682,6 +693,24 @@ static int c_GetRandomizedTiles(VM *Lx, Value *a, int n) {
     for (int i = 0; i < k && i < RBUF; i++) L->rbuf[i] = g_grid[idx[i]];
     eng_log("board: GetRandomizedTiles: %d tiles in random order (a tile attack)", k);
     return k < RBUF ? k : RBUF;
+}
+/* A stunned (or frozen...) Lex while Scramble is grey: his turn is skipped. The owner (2026-11-22): a stun just skips a turn; Scramble only comes with chapter
+ * 4 (Book 1's StunEffect:EndTurn re-enables it from chapter 4 on). UpdateState waits for mPlayerPtr.mScrambled, so the C++ set it (no tiles change). After
+ * STUN_SKIP_S of idle so the stun can be seen. TODO(verify): the original's delay, and whether it also skipped while Scramble was lit (here: the player
+ * scrambles, as reference/20 shows the button lit during a stun in chapter 5). */
+#define STUN_SKIP_S 1.2
+static double g_stun_idle;
+static void stun_skip_tick(double dt) {
+    if (g_be_state != 2 || g_submitted || g_scrambling || (g_scramble_visible && !g_scramble_disabled) || !player_stunned()) { g_stun_idle = 0; return; }
+    g_stun_idle += dt;
+    if (g_stun_idle < STUN_SKIP_S) return;
+    g_stun_idle = 0;
+    Value lex = idx_get(global_v("gBattleEngine"), "mPlayerPtr");
+    Value sc = idx_get(lex, "mScrambled");
+    if (lex.t != T_TABLE || (sc.t == T_BOOL && sc.v.b)) return;
+    table_sets(L, lex.v.h, "mScrambled", vbool(1));
+    deselect_from(0);
+    eng_log("stunned: Lex cannot attack and Scramble is grey: his turn is skipped");
 }
 static int c_Scramble(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; board_scramble("gBoard:Scramble"); return 0; }
 /* X on a focused button (T2). Attack does what a click does (nothing while it is grey); Scramble as L; the battle menu is not built yet. */
@@ -1623,6 +1652,7 @@ int eng_battle_update(double dt) {
     }
     g_bst.ticks += (unsigned long)run; g_bst.frames++; g_cur_ticks += (unsigned long)run;
     focus_check();
+    stun_skip_tick(dt);
     if (run > 0) tile_pool_fill(1);           /* one tile per frame back into the pool (~4 ms on the Vita) */
     Value fr = vnum(run > 0 ? run : 0);       /* UpdateF(frac): the number of updates this frame made (SexyApp passes the fraction of an update; TODO(verify)) */
     call_global_m("gBattleEngine", "UpdateF", &fr, 1, NULL);

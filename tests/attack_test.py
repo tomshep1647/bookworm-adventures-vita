@@ -222,16 +222,16 @@ outh = run("DESCRIPTIONAMLKU", "wait 1;eval return gBattleEngine.mEnemyPtr.mLore
 hh = re.search(r"mLoreFacts\.mHeight => (\d+)", outh); ls = re.search(r"GetLineSpacing\(\) => (\d+)", outh)
 check(hh and ls and int(hh.group(1)) % int(ls.group(1)) != 0 and int(hh.group(1)) > 6 * int(ls.group(1)), "T12: the summary box is sized by the text's full height (%s px), not lines x spacing" % (hh.group(1) if hh else "?"))
 
-# 2n. (T17) a stun: chapter 3's first enemy stuns Lex; he cannot attack, and Scramble (L; greyed by the stun, so it counts as yes to the scramble prompt) re-deals
-#     the board and spends his turn; after the enemy's turn Lex can attack again. (T18) Polyphemus's tile smash: the tile attacks get the board's tiles in random
+# 2n. (T17) a stun: chapter 3's first enemy stuns Lex; he cannot attack, and with Scramble grey (it comes with chapter 4) his turn is skipped by itself (the owner:
+#     a stun just skips a turn); after the enemy's turn Lex can attack again. (T18) Polyphemus's tile smash: the tile attacks get the board's tiles in random
 #     order (GetRandomizedTiles), no missing native.
 st = "eval gBattleEngine.mEnemyPtr:SetHealth(50, 50);autoword;wait 0.6;key enter;wait 9;eval return gBattleEngine.mPlayerPtr:CanAttack()"
-outst = run("DESCRIPTIONAMLKU", "wait 2;" + ";".join([st] * 3) + ";key l;wait 9;eval return gBattleEngine.mPlayerPtr:CanAttack()", ["--start", "3:1"])
+outst = run("DESCRIPTIONAMLKU", "wait 2;" + ";".join([st] * 3) + ";wait 9;eval return gBattleEngine.mPlayerPtr:CanAttack()", ["--start", "3:1"])
 ca = re.findall(r"^eval: return gBattleEngine\.mPlayerPtr:CanAttack\(\) => (\w+)$", outst, re.M)
-check("false" in ca[:3], "T17: chapter 3's first enemy stuns Lex (CanAttack false: %s)" % ca)
-check(re.search(r"^scramble \(gBoard:Scramble\): the board is new", outst, re.M) is not None, "T17: Scramble during the stun re-deals the board")
-check(ca and ca[-1] == "true", "T17: after the scramble and the enemy's turn Lex can attack again")
-check(re.search(r"MISSING native|^FAIL", outst, re.M) is None, "T17: no missing native or script error through the stun and the scramble")
+check(re.search(r"^stunned: ", outst, re.M) is not None, "T17: chapter 3's first enemy stuns Lex (a status effect on him forbids attacking)")
+check(re.search(r"^stunned: Lex cannot attack and Scramble is grey: his turn is skipped", outst, re.M) is not None, "T17: the stunned turn is skipped by itself")
+check(ca and ca[-1] == "true", "T17: after the skipped turn and the enemy's turn Lex can attack again")
+check(re.search(r"MISSING native|^FAIL", outst, re.M) is None, "T17: no missing native or script error through the stun")
 sm = "autoword;wait 0.6;key enter;wait 10"
 outsm = run("DESCRIPTIONAMLKU", "wait 10;eval gBattleEngine.mEnemyPtr:SetHealth(50, 50);eval gBattleEngine.mPlayerPtr:SetHealth(20, 20);" + ";".join([sm] * 5), ["--start", "2:6"])
 check(re.search(r"^board: GetRandomizedTiles: 16 tiles", outsm, re.M) is not None, "T18: Polyphemus's tile attack gets the board's tiles (GetRandomizedTiles)")

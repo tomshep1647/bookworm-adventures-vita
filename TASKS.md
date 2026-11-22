@@ -100,15 +100,16 @@ Chapter 4 enemy 1: missing CObj:ScrambleUseNormalForDisabled. Chapter 6 enemy 1:
 loaded (script errors every frame); check whether this is only a --start artifact (the chapter's earlier enemies load it) or real.
 Check: the sweep (build/battle --start C:E for Book 1) shows no MISSING and no FAIL.
 
-## T17. No way out of a stun (the owner, 2026-11-22) [done on PC]
-A stunned Lex cannot select tiles; UpdateState waits for mPlayerPtr.mScrambled (BattleEngine.lua:2790), i.e. Scramble is the way out, and reference/20 shows
-Scramble lit during a stun. Scramble was not built. Now: CanScrambleTiles, gBattleEngine:Scramble, all 16 tiles replaced (refill), ScrambleComplete; the turn
-passes. When the stun greys the button, a Scramble press counts as yes to the C++'s scramble prompt (NeedsScrambleHint, no dialogs yet; TODO(verify)).
-gBoard:Scramble() for the scripts. attack_test T17. Owed: a device check (L or X on Scramble while stunned), and the scramble's own animation.
+## T17. No way out of a stun (the owner, 2026-11-22) [done]
+A stunned Lex cannot select tiles; UpdateState waits for mPlayerPtr.mScrambled (BattleEngine.lua:2790). The owner: a stun just skips a turn, and Scramble only
+comes with chapter 4 (Circe's island). So: while Scramble is grey and a status effect on Lex forbids attacking (both creatures idle), his turn is skipped by
+itself after 1.2 s (mScrambled set, no tiles change; the delay TODO(verify)). Scramble itself is built too (CanScrambleTiles, gBattleEngine:Scramble, all tiles
+replaced, ScrambleComplete; gBoard:Scramble) for chapter 4 on. attack_test T17. Ran on the Vita (driven by the agent): chapter 3's stun skipped.
+Owed: the scramble's own animation; whether a stun with Scramble lit (chapter 4+) also skipped by itself.
 
-## T18. Polyphemus's tile smash did nothing (the owner, 2026-11-22) [done on PC]
+## T18. Polyphemus's tile smash did nothing (the owner, 2026-11-22) [done]
 Every tile attack (smash, lock, fire, poison, steal, vowel-to-consonant) asks gBoard:GetRandomizedTiles(); it was missing. Added (all tiles, shuffled), and
-tile:Hilite. PC frame: a smashed tile with its turns left. attack_test T18. Owed: a device check.
+tile:Hilite. attack_test T18. Ran on the Vita (driven by the agent): two tile attacks, a smashed tile with its 2.
 
 ## T19. Lag in chapter 2 (the owner, 2026-11-22; from the device log)
 Frame times average 17-18 ms, but many 10 s windows have 5-37 frames over 25 ms. Two kinds: (1) "other ~16.7 ms": the frame's work (update ~1.5 + draw ~8 +
