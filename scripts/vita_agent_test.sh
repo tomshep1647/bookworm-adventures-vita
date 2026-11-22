@@ -41,6 +41,9 @@ while :; do p=$(phase); case "$p" in completed|failed|cancelled|connection_lost|
 "$VA" screen capture --output "$OUT/menu.jpg" > /dev/null
 # 2. Cross on the menu's default focus (Adventure) starts the first battle; wait for it (the battle logs 'battle 4/4: ready')
 "$VA" input submit scripts/vita_agent/press_cross.json > /dev/null
+# with nothing selected on the menu the first Cross only selects Adventure (2026-11-22: a run sat on the menu): Cross again unless the log shows it activated
+sleep 6; "$VA" fs download ux0:data/bookworm/log.txt "$OUT/log.txt" --live > /dev/null
+grep -q "activated adventure" "$OUT/log.txt" || { echo "menu: Cross again (the first only selected Adventure)"; "$VA" input submit scripts/vita_agent/press_cross.json > /dev/null; }
 for i in 1 2 3 4 5 6; do "$VA" screen capture --output "$OUT/curtain_0$i.jpg" > /dev/null; sleep 0.3; done   # the curtain closing over the menu, then the loading screen
 for i in $(seq 1 60); do
     "$VA" fs download ux0:data/bookworm/log.txt "$OUT/log.txt" --live > /dev/null

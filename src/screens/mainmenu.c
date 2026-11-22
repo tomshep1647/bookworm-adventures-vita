@@ -297,7 +297,10 @@ int mm_nav(const MainMenu *m, int from, int dir) {
 static const int ORDER[] = {MM_OPTIONS, MM_MINIGAMES, MM_ADVENTURE, MM_CHANGE_USER, MM_TOME, MM_ARENA, MM_HALLOFFAME, MM_QUIT};
 #define NORDER ((int)(sizeof ORDER / sizeof ORDER[0]))
 int mm_key(MainMenu *m, int key) {
-    if (key == MMK_ACTIVATE) return m->focus >= 0 && m->unlocked[m->focus] ? m->focus : -1;
+    if (key == MMK_ACTIVATE) {      /* with nothing selected (a touch clears the selection) the first press selects the default item, like the D-pad */
+        if (m->focus < 0) { m->focus = mm_default_focus(m); m->hover = -1; return -1; }
+        return m->unlocked[m->focus] ? m->focus : -1;
+    }
     int cur = m->focus >= 0 ? m->focus : m->hover;
     if (key == MMK_NEXT) {
         int at = -1;
