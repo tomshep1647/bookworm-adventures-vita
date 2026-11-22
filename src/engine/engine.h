@@ -65,6 +65,9 @@ int eng_restart(const char *data, void (*progress)(double), char *err, int errsz
 int eng_battle_chapter(void);                       /* the chapter eng_battle_start plays (1 at first; the map's choice after a win) */
 char *eng_profile_dump(size_t *len);                /* the profile as bytes (malloc'd; our own format, engine.c) */
 int eng_profile_load(const char *data, size_t len); /* merges a dump into the profile; 0 = ok */
+extern const char *eng_profile_file;                /* T8: the profile's file (Vita: ux0:data/bookworm/profile.dat); NULL = memory only (the tests) */
+int eng_profile_write(void);                        /* profile.Save: the whole profile to eng_profile_file; 0 = ok */
+int eng_profile_read(void);                         /* eng_boot calls it: the saved profile over the defaults; 0 = ok or no file yet */
 const char *eng_battle_state_name(void);           /* the BattleEngine's state as last seen (IDLE, ATTACK, DYING, ...) */
 void eng_load_stats(unsigned long *n, double *ms);   /* image decodes + pam loads so far, and their total time (slow-frame reports) */
 int eng_battle_word_drawn(int *behind);              /* tests: word-row tiles drawn in the last eng_battle_draw; *behind = 1 if drawn behind the creatures (a submitted word) */

@@ -55,6 +55,12 @@ Status: steps 1, 2 and 4 done on PC (attack_test T10; docs/battle_plan.md 16). O
 ## T8. Save and load the profile
 The profile lives in memory only (profile:Save is a stub). Write it to ux0:data/bookworm (PC: build/), load it at start.
 Check: a test saves, restarts the engine and reads the same values; on the Vita XP/level survive closing the app.
+Status: done on PC (attack_test T8; docs/battle_plan.md 17). Owed: the Vita check (close the app from the home screen, start again).
+
+## T11. XP through chapter 1
+In our runs Lex's XP stays 0 through the whole chapter (XPLevel 1). AllowXPBar is unset because the tutorial is skipped; find what awards XP in the scripts
+and whether it depends on that, then match the original (a level-up after a few enemies, reference/09 and 10).
+Check: headless chapter run ends with XP > 0 (or a level-up); device screenshot of the XP bar.
 
 ## T9. The battle menu
 The Menu button only logs. Build the pause menu the scripts expect (resume, quit to the main menu); reference/14 and 15 show it.

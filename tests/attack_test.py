@@ -7,7 +7,7 @@ table by adjusted length, and gem bonuses (percent of the base damage, rounded u
 game's own gDamageByWordLength equals the readme's table, and (M6) that the used cells are refilled.
     tests/attack_test.py [build/battle] [DATA]      exit status = number of failures. PC only (headless build/battle); nothing here ran on the Vita.
 """
-import math, re, subprocess, sys
+import math, os, re, subprocess, sys
 
 BATTLE = sys.argv[1] if len(sys.argv) > 1 else "build/battle"
 DATA = sys.argv[2] if len(sys.argv) > 2 else "input/main.pak"
@@ -41,8 +41,8 @@ def clicks(board, word, cells=None):
         out.append("click %d %d;wait 0.3" % (325 + (i % 4) * 50, 330 + (i // 4) * 50))
     return ";".join(out), used
 
-def run(board, script):
-    r = subprocess.run([BATTLE, "--board", board, "--secs", "6", "--script", script, "--png", "/dev/null", DATA], capture_output=True, text=True, timeout=300)
+def run(board, script, extra=()):
+    r = subprocess.run([BATTLE, "--board", board, "--secs", "6", "--script", script, "--png", "/dev/null"] + list(extra) + [DATA], capture_output=True, text=True, timeout=300)
     return r.stdout + r.stderr
 
 def attack_case(board, word, gem_cells=(), cells=None):
@@ -156,8 +156,12 @@ check(len(re.findall(r"^attack over: ", out, re.M)) == 9 and re.search(r"MISSING
 # 2i. (T10) then the map: BookManager:ReturnToChapterSelect opens chapter 2, the curtain opens on the map, Enter/Cross = Continue (the turns left over press
 #     it), Lex warps, DoCSToGameTransition closes the curtain, the engine restarts with the profile carried over and chapter 2's first enemy appears.
 T = "autoword;wait 0.6;key enter;wait 12;eval return gBattleEngine.mEnemyPtr.mName;eval gBattleEngine.mPlayerPtr:SetHealth(500, 500)"
+PROF = "build/t8_profile.dat"
+for f in (PROF, PROF + ".tmp"):
+    if os.path.exists(f): os.remove(f)
 out = run("DESCRIPTIONAMLKU", "eval gBattleEngine.mPlayerPtr:SetHealth(500, 500);" + ";".join([T] * 30) +
-          ";wait 2;key cross;wait 10;eval return gBattleEngine.mEnemyPtr.mName;eval return profile.Get('CompletedChapters')[1][0]")
+          ";wait 2;key cross;wait 10;eval return gBattleEngine.mEnemyPtr.mName;eval return profile.Get('CompletedChapters')[1][0];eval profile.Set('T8Check', 42)",
+          ["--profile", PROF])
 ch1 = out.split("battle: chapter 2")[0]
 names = []
 for n in re.findall(r"^eval: return gBattleEngine\.mEnemyPtr\.mName => (.*)$", ch1, re.M):
@@ -173,6 +177,24 @@ m = re.findall(r"^eval: return gBattleEngine\.mEnemyPtr\.mName => (.*)$", ch2, r
 check(len(m) > 0 and m[-1] not in names and not m[-1].startswith("("), "T10: chapter 2's first enemy is on screen: %s" % (m[-1] if m else "none"))
 check(re.search(r"^eval: return profile\.Get\('CompletedChapters'\)\[1\]\[0\] => 1$", out, re.M) is not None, "T10: the profile carried over: chapter 1 is in CompletedChapters")
 check(re.search(r"MISSING native|^FAIL", out, re.M) is None, "T7/T10: no MISSING native and no script error through the chapter, the map and chapter 2's start")
+
+# 2j. (T8) the profile file: written during the run above (after each enemy, at the map, at exit); a new start reads it: the XP is kept, chapter 1 is done,
+#     so the battle starts on chapter 2 (the first open one), with full health and no battle in progress. A damaged file is ignored and kept as it is.
+saves = re.findall(r"^profile: saved build/t8_profile\.dat \((\d+) bytes\)", out, re.M)
+check(len(saves) >= 7 and os.path.exists(PROF) and not os.path.exists(PROF + ".tmp"), "T8: the profile was written after each enemy, at the map and at exit (%d writes), no .tmp left" % len(saves))
+out2 = run("DESCRIPTIONAMLKU", "wait 1;eval return profile.Get('T8Check');eval return profile.Get('CompletedChapters')[1][0];eval return gBattleEngine.mEnemyPtr.mName", ["--profile", PROF])
+check(re.search(r"^profile: loaded build/t8_profile\.dat", out2, re.M) is not None, "T8: a new start loads the saved profile")
+check(re.search(r"^eval: return profile\.Get\('T8Check'\) => 42$", out2, re.M) is not None, "T8: a value set in the first run (written at exit) is read back")
+check(re.search(r"^eval: return profile\.Get\('CompletedChapters'\)\[1\]\[0\] => 1$", out2, re.M) is not None, "T8: chapter 1 is still completed")
+check(re.search(r"^battle: chapter 2$", out2, re.M) is not None, "T8: the battle starts on chapter 2, the first open chapter")
+en2 = re.findall(r"^eval: return gBattleEngine\.mEnemyPtr\.mName => (.*)$", out2, re.M)
+check(m and en2 and en2[0] == m[-1], "T8: no battle in progress is restored: chapter 2 starts at its first enemy (%s)" % (en2[0] if en2 else "none"))
+check(re.search(r"MISSING native|^FAIL", out2, re.M) is None, "T8: no MISSING native and no script error on the start from a saved profile")
+with open(PROF, "wb") as f: f.write(b"not a profile")
+out3 = run("DESCRIPTIONAMLKU", "wait 0.5", ["--profile", PROF])
+with open(PROF, "rb") as f: kept = f.read()
+check("is not a profile we can read" in out3 and kept == b"not a profile" and re.search(r"^battle start: ok", out3, re.M) is not None,
+      "T8: a damaged profile file is ignored (a new profile in memory) and not overwritten")
 
 # 3. (M6) the used cells are refilled: the board line printed after the attack has 16 letters and no gap
 m = re.search(r"^board: ([A-Z.]{16})$", out11, re.M)

@@ -44,6 +44,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--slow-native") && i + 1 < argc) { eng_slow_native_ms = atof(argv[++i]); eng_materialize_log_ms = eng_slow_native_ms; }   /* log natives slower than MS (default 20) */
         else if (!strcmp(argv[i], "--cursor")) eng_cursor_overlay = 1;      /* the Vita's D-pad cursor frame */
         else if (!strcmp(argv[i], "--board") && i + 1 < argc) eng_battle_fix_board(argv[++i]);
+        else if (!strcmp(argv[i], "--profile") && i + 1 < argc) eng_profile_file = argv[++i];     /* T8: read at boot, written on profile.Save and at exit */
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) script = argv[++i];
         else if (!strcmp(argv[i], "--dump-data") && i + 1 < argc) { dump = 1; dump_path = argv[++i]; }
         else if (!strcmp(argv[i], "--eval") && i + 1 < argc && nev < 16) evals[nev++] = argv[++i];

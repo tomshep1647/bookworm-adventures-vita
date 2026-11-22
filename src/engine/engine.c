@@ -721,6 +721,7 @@ static int a_GetImage(VM *Lx, Value *a, int n) {
  * Get(key [, flag [, copy]]): arg 2 is NOT a default (a missing key reads as nil: see p_Get; 90 sites pass false, 3 pass true), TODO(verify) its meaning; arg 3 = true
  * only for table values ("Treasures"), read as "return a copy". */
 static Table *store(void) { return reg("profile_store"); }
+static int g_prof_ok;          /* T8: the profile file was read, or there was none (see eng_profile_read) */
 static Value copy_table(Value v) {
     if (v.t != T_TABLE) return v;
     Table *t = vm_newtable();
@@ -902,7 +903,13 @@ static int s_DrawPopAnim(VM *Lx, Value *a, int n) {
     return 0;
 }
 static void pa_free_all(void) { while (g_npa) { NAnim *na = g_pa[g_npa - 1]; g_npa--; pam_anim_free(na->a); free(na); } free(g_pa); g_pa = NULL; }
-static int p_Save(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; note_missing("profile", "Save (kept in memory only)", "stub (silent)"); return 0; }
+int eng_profile_write(void);
+static int p_Save(VM *Lx, Value *a, int n) {    /* T8: written to eng_profile_file (the host's choice; none: memory only) */
+    (void)Lx; (void)a; (void)n;
+    if (!eng_profile_file) { note_missing("profile", "Save (kept in memory only)", "stub (silent)"); return 0; }
+    eng_profile_write();
+    return 0;
+}
 static int p_GetTableSize(VM *Lx, Value *a, int n) {
     (void)Lx;
     Value v = n >= 1 ? table_get(store(), a[0]) : NILV;
@@ -1208,6 +1215,7 @@ int eng_boot(void) {
     if (eng_call("main.NeedsIntroCutscene", &v) != 0) failed++;
     else eng_log("  -> %s", vm_tostr(L, v, b, sizeof b));
     eng_log("boot done: %d failed step(s), %d missing native(s) reached", failed, g_missing);
+    eng_profile_read();          /* T8: the saved profile over the boot's defaults */
     return failed;
 }
 
@@ -1241,6 +1249,8 @@ const Font *eng_font(const char *id) {
 }
 
 void eng_shutdown(void) {
+    if (L && eng_profile_file && g_prof_ok) eng_profile_write();    /* the last state (a restart reads its in-memory copy, not the file) */
+    g_prof_ok = 0;
     battle_reset();
     pa_free_all();
     for (int i = 0; i < g_nimg; i++) { if (g_img[i].is_canvas) canvas_free(&g_img[i].cv); else img_free(&g_img[i].img); }
@@ -1340,11 +1350,63 @@ int eng_profile_load(const char *data, size_t len) {
     table_sets(L, L->registry, "eng_pv_keep", NILV);
     return r == 0 && v.t == T_TABLE ? 0 : -1;
 }
+/* ---- the profile file (T8). The original kept a users folder (a .bwa list and a .dat per user); we keep one profile in our own format: a header line, then
+ * eng_profile_dump's bytes. Written whole to NAME.tmp, then renamed over NAME (the old file stays whole until the rename). Read at the end of eng_boot;
+ * the keys of a battle in progress are dropped (the battle restarts from the chapter's first enemy) and Lex starts with full health. ---- */
+const char *eng_profile_file;
+#define PROF_MAGIC "BWVITA-PROFILE 1\n"
+static void profile_fresh_battle(void) {
+    static const char *const drop[] = {"CurrentStage", "InGame", "GridState", "PreHPHealth", NULL};
+    for (int i = 0; drop[i]; i++) table_sets(L, store(), drop[i], NILV);
+    Value mh = table_gets(store(), "MaxHealth");
+    if (mh.t == T_NUM && mh.v.n > 0) table_sets(L, store(), "Health", mh);
+}
+int eng_profile_write(void) {
+    if (!eng_profile_file) return 0;
+    if (!g_prof_ok) { eng_log("profile: not written (the saved file could not be read; it is kept as it is)"); return -1; }
+    size_t len = 0; char *d = eng_profile_dump(&len);
+    if (!d) { eng_log("profile: not written (out of memory)"); return -1; }
+    char tmp[600]; snprintf(tmp, sizeof tmp, "%s.tmp", eng_profile_file);
+    FILE *f = fopen(tmp, "wb");
+    int ok = f && fwrite(PROF_MAGIC, 1, sizeof PROF_MAGIC - 1, f) == sizeof PROF_MAGIC - 1 && fwrite(d, 1, len, f) == len;
+    if (f && fclose(f) != 0) ok = 0;
+    free(d);
+    if (!ok) { eng_log("profile: writing %s FAILED", tmp); remove(tmp); return -1; }
+    remove(eng_profile_file);                          /* rename does not replace an existing file everywhere (the Vita's FAT) */
+    if (rename(tmp, eng_profile_file) != 0) { eng_log("profile: renaming %s FAILED", tmp); return -1; }
+    eng_log("profile: saved %s (%lu bytes)", eng_profile_file, (unsigned long)len);
+    return 0;
+}
+int eng_profile_read(void) {
+    g_prof_ok = 0;
+    if (!eng_profile_file) return 0;
+    FILE *f = fopen(eng_profile_file, "rb");
+    if (!f) { g_prof_ok = 1; eng_log("profile: no %s yet (a new profile)", eng_profile_file); return 0; }
+    size_t cap = 1 << 14, len = 0; char *d = (char *)malloc(cap);
+    for (;;) {
+        if (!d) break;
+        if (len == cap) { char *nd = (char *)realloc(d, cap * 2); if (!nd) { free(d); d = NULL; break; } d = nd; cap *= 2; }
+        size_t r = fread(d + len, 1, cap - len, f);
+        if (r == 0) break;
+        len += r;
+    }
+    fclose(f);
+    size_t ml = sizeof PROF_MAGIC - 1;
+    if (!d || len < ml || memcmp(d, PROF_MAGIC, ml) != 0 || eng_profile_load(d + ml, len - ml) != 0) {
+        free(d);
+        eng_log("profile: %s is not a profile we can read: ignored, and not overwritten", eng_profile_file);
+        return -1;
+    }
+    free(d);
+    profile_fresh_battle();
+    g_prof_ok = 1;
+    eng_log("profile: loaded %s (%lu bytes)", eng_profile_file, (unsigned long)len);
+    return 0;
+}
 /* A fresh engine behind the closed curtain: a chapter restart after a defeat, or the next chapter after the map (eng_battle_set_chapter). The whole
  * profile is carried over (eng_profile_dump) except the keys of a battle in progress; Lex starts with full health. */
 int eng_restart(const char *data, void (*progress)(double), char *err, int errsz) {
-    static const char *const drop[] = {"CurrentStage", "InGame", "GridState", "PreHPHealth", NULL};
-    for (int i = 0; drop[i]; i++) table_sets(L, store(), drop[i], NILV);
+    profile_fresh_battle();
     size_t plen = 0; char *prof = eng_profile_dump(&plen);
     if (!prof) { snprintf(err, (size_t)errsz, "profile dump failed"); return -1; }
     char ovl[512] = ""; if (fs_overlay_path()) snprintf(ovl, sizeof ovl, "%s", fs_overlay_path());
@@ -1359,8 +1421,7 @@ int eng_restart(const char *data, void (*progress)(double), char *err, int errsz
     int lr = eng_profile_load(prof, plen);
     free(prof);
     if (lr != 0) { snprintf(err, (size_t)errsz, "profile load failed"); return -1; }
-    {   Value mh = table_gets(store(), "MaxHealth");
-        if (mh.t == T_NUM && mh.v.n > 0) table_sets(L, store(), "Health", mh); }
+    profile_fresh_battle();
     if (eng_battle_start() != 0) { snprintf(err, (size_t)errsz, "battle start failed"); return -1; }
     if (progress) progress(0.75);
     return 0;

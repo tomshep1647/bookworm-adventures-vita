@@ -357,3 +357,20 @@ there is one), then the next chapter. Both screens are scripts (BookManager + Bo
   for now. The owner remembers it after chapter 1 (NEEDS_HUMAN asks).
 - Also needed: `loadstring("NAME = nil")` (Book:EndChapter unloads the chapter's classes this way; the subset compiler now has `Name = exp`),
   Graphics `DrawImageRotated`/`DrawImageRotatedF` (the map's chapter highlight) and `DrawImageMirror`, `CObj:MarkDirty` (no-op).
+
+## 17. T8: the profile file (PC: attack_test; **not yet run on the Vita**: it was charging)
+- **Where:** `eng_profile_file`, chosen by the host: the Vita app uses `ux0:data/bookworm/profile.dat`; the PC driver only with `--profile PATH`; the tests'
+  other runs have none (memory only, so they stay repeatable).
+- **Format:** our own, not the original's (it kept a users folder): a header line `BWVITA-PROFILE 1`, then the bytes of `eng_profile_dump` (section 16).
+- **Writing:** the whole file to `NAME.tmp`, then remove + rename (rename does not replace an existing file on every system); a failed write leaves the
+  old file. When: every `profile.Save` the scripts make (a defeat, a completed chapter, the tutorial), after each enemy (RESTART_BATTLE -> IDLE or
+  END_CHAPTER), when the map comes up, and at engine shutdown (app exit, and each restart). The battle's own `main.SaveUserData(..., false)` keeps the
+  profile in memory, so the C++ chose when to write; ours is a choice too, made so that closing the app from the Vita's home screen loses at most the
+  current enemy.
+- **Reading:** at the end of `eng_boot`, over the boot's defaults. The keys of a battle in progress (CurrentStage, InGame, GridState, PreHPHealth) are
+  dropped and Lex gets his full health: a chapter is resumed from its first enemy (TODO: the original's mid-chapter checkpoint, InitSavedGame). A file
+  that cannot be read is ignored and never overwritten (the engine plays on with a new profile in memory).
+- **Which chapter:** when the saved profile has the chapter done, the battle starts on the first open chapter (the main menu's Adventure starts a battle
+  directly; the original went to the map first).
+- **Seen along the way:** Lex's XP stays 0 through chapter 1 in our runs (XPLevel 1). The XP bar is enabled by a tutorial step we skip (AllowXPBar,
+  section on the profile defaults); whether XP is also not awarded without it needs a look (TASKS.md).

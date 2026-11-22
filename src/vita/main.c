@@ -14,6 +14,7 @@
  * Hold L while launching: the old test screen instead. Its controls: Left/Right previous/next image, L/R jump 10,
  *   Triangle run the VM check (once), Start quit.
  */
+#include "engine.h"
 #include <psp2/ctrl.h>
 #include <psp2/touch.h>
 #include <psp2/display.h>
@@ -222,6 +223,7 @@ static void max_clocks(void) {
 
 static int run_menu(void) {
     max_clocks();
+    eng_profile_file = DATA_ROOT "/profile.dat";     /* T8: the saved profile (read at boot, written on profile.Save and at exit) */
     MenuAppCfg cfg = {DATA_ROOT, BUILD_ID, now_s, memory_text, poll_input, NULL, 0};
     int rc = menuapp_run(&cfg);
     log_line("exit from the menu (rc %d); %s", rc, log_ok() ? "log OK" : log_first_error());

@@ -66,6 +66,7 @@ static int g_map, g_chapter;           /* the map between chapters (T10, see "th
 static void mb_init(void);
 static void map_mouse(int x, int y, int button, int down);
 static void map_key(int key);
+static int map_open_chapters(int *nums, int max);
 static TickSched g_ts;                 /* the 100 Hz schedule (eng_battle_update) */
 static Value g_screen_g = {0};
 static void set_global_from_linked(const char *glob, Value cobj) {
@@ -920,10 +921,12 @@ int eng_battle_start(void) {
     {   /* a profile that has been through chapter 1's tutorial: Tutorial.NeedsStageTutorial reads SeenStageDialog (list of {mChapter, mStage, mBook}), and with it
          * HasInitialTileDialog is false, so InitChapterStart calls the enemy's ChapterInit (the engage animation) at once. Without it the enemy waits for the intro
          * dialogs (convpanel, not built) and the tutorial's forced letter order (TileEngine:CanSelect) applies. TODO: the tutorial itself (a later milestone). */
-        Table *e = vm_newtable(), *list = vm_newtable();
-        table_sets(L, e, "mChapter", vnum(1)); table_sets(L, e, "mStage", vnum(0)); table_sets(L, e, "mBook", vnum(1));
-        table_set(L, list, vnum(0), vtab(e));
-        table_sets(L, store(), "SeenStageDialog", vtab(list));
+        if (table_gets(store(), "SeenStageDialog").t == T_NIL) {     /* a saved profile (T8) keeps its own list */
+            Table *e = vm_newtable(), *list = vm_newtable();
+            table_sets(L, e, "mChapter", vnum(1)); table_sets(L, e, "mStage", vnum(0)); table_sets(L, e, "mBook", vnum(1));
+            table_set(L, list, vnum(0), vtab(e));
+            table_sets(L, store(), "SeenStageDialog", vtab(list));
+        }
         table_sets(L, store(), "NeedsIntroTileHelp", vbool(0));
         /* Tutorial.SaveFirstProfile (Tutorial.lua:953, run when the first tutorial ends) sets AllowHealthBar = true: Lex.lua:168 reads it into mDisplayHealthBar,
          * so without it Lex has no hearts on screen. AllowXPBar stays unset: a later tutorial step (Tutorial.XPConvPanelDone) turns it on. */
@@ -950,6 +953,12 @@ int eng_battle_start(void) {
     if (call_global_m("gBookManager", "Setup", NULL, 0, NULL) < 0) return -1;
     args[0] = vnum(1); args[1] = vbool(1); args[2] = vbool(0);       /* load_res: Book:LoadChapterSelScreenResources sets the chapters' mini-map images the battle reads */
     if (call_global_m("gBookManager", "SelectBookNumber", args, 3, NULL) < 0) return -1;
+    {   /* a saved profile (T8) whose chapter is done (the app was closed on the map, or this is the first start after a restart of the app): the first open
+         * chapter instead. TODO: the original started at the map; the main menu's Adventure starts the battle directly here. */
+        int nums[32], k = map_open_chapters(nums, 32), have = 0;
+        for (int i = 0; i < k; i++) if (nums[i] == g_chapter) have = 1;
+        if (!have && k > 0) { eng_log("battle: chapter %d is done or not open: chapter %d (the first open one)", g_chapter, nums[0]); g_chapter = nums[0]; }
+    }
     {   /* the chapter the map click would select (Book:SelectChapter also moves the map's arrows, which need the map screen): mark chapter 1 selected */
         Value book = idx_get(global_v("gBookManager"), "mSelectedBook"), ch;
         args[0] = vnum(g_chapter);
@@ -1266,6 +1275,7 @@ static void map_enter(void) {
     Value out = NILV;
     if (call_global_m("gBookManager", "ReturnToChapterSelect", args, n, &out) < 0) eng_log("map: gBookManager:ReturnToChapterSelect FAILED");
     eng_log("map: up (gBookManager:ReturnToChapterSelect: %g chapter(s) open), the curtain opens", out.t == T_NUM ? out.v.n : -1.0);
+    eng_profile_write();         /* T8: the chapter's result */
     curtain_open();
 }
 /* the chapters a click could choose (Book:MouseUp's test): not completed, not a mini-game, and chapter 1 or all its previous chapters completed */
@@ -1472,6 +1482,9 @@ static void battle_state_tick(void) {
     if (g_be_state >= 0) eng_log("battle state: %s -> %s", g_be_state >= 0 && g_be_state <= 10 ? g_be_names[g_be_state] : "?", s >= 0 && s <= 10 ? g_be_names[s] : "?");
     int from = g_be_state; g_be_state = s;
     refill_after_attack(from, s);
+    /* T8: the profile to the file after each enemy (the battle's own main.SaveUserData calls keep it in memory: the C++ chose when to write; closing the
+     * app from the Vita's home screen gives no chance at exit) */
+    if (from == 7 && (s == 2 || s == 9)) eng_profile_write();
 }
 void eng_battle_reset_clock(void) { ticksched_reset(&g_ts); }
 EngBattleStats eng_battle_stats(int reset) { EngBattleStats s = g_bst; if (reset) memset(&g_bst, 0, sizeof g_bst); return s; }
