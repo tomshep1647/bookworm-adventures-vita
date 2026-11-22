@@ -110,7 +110,7 @@ def main():
     m = list(re.finditer(r"the 4x4 board ([A-Z]{16})", txt))
     if not m: say("no board in the log: is the battle up?"); return 1
     board = m[-1].group(1)
-    if START and not re.search(r"debug start: .* says chapter %s, enemy %s" % tuple(START.split(":")), txt):
+    if START and not re.search(r"debug start: .* says chapter %s, enemy %s" % tuple(START.split(":")[-2:]), txt):     # CHAPTER:ENEMY or BOOK:CHAPTER:ENEMY
         say("the game did not use the debug start %s (no 'debug start' line in the log): stopping" % START); return 1
     dead = 0
     prev_mark = 0
@@ -155,6 +155,9 @@ def main():
         if not rb: say("turn %d: no refilled board in the log" % turn); return 1
         board = rb[-1]
         if re.search(r"battle state: ATTACK -> DYING", txt[mark:]):
+            m_l, txt = wait_for(r"ReturnToChapterSelect\(Lex lost\)|RESTART_BATTLE -> (IDLE|END_CHAPTER)", mark, 20)
+            if m_l and "Lex lost" in m_l.group(0):          # DYING is Lex's death too: the chapter restarts behind the curtain
+                say("turn %d: Lex died (the chapter restarts)" % turn); return 1
             dead += 1
             say("turn %d: the enemy died (%d of %d); capturing the stage change" % (turn, dead, ENEMIES))
             shots = captures("stage%s" % ("" if dead == 1 else "%d" % dead), 16, 0.6)
