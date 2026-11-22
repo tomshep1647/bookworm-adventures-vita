@@ -13,6 +13,7 @@ typedef struct {
     void (*poll)(void);               /* read pad + touch, push events through gfxsw_* */
     const char *overlay;              /* optional PNG overlay dir if the data root has none (PC); NULL on the Vita */
     int max_frames;                   /* 0 = run until quit; tests stop after this many frames */
+    int (*audio_open)(char *info, int infosz);   /* T30: opens the sound device (the Vita: SDL audio); NULL = silent (the tests) */
 } MenuAppCfg;
 
 /* returns 0 after a normal exit (quit), -1 if start-up failed */

@@ -263,6 +263,11 @@ int menuapp_run(const MenuAppCfg *cfg) {
     else log_line("overlay: none (the JPEG 2000 images, e.g. the menu background, will not load)");
     int failed = eng_boot();
     log_line("boot: %d failed step(s), %d missing native(s), %.2f s", failed, eng_missing_count(), cfg->now() - t0);
+    if (cfg->audio_open) {      /* T30: the game's sound (the mixer: src/audio/) */
+        char ai[200]; int ar = cfg->audio_open(ai, sizeof ai);
+        eng_audio_on = ar == 0;
+        log_line("%s", ai[0] ? ai : ar == 0 ? "audio: on" : "audio: FAILED");
+    } else log_line("audio: off (no device in this host)");
     log_gc_mem("after boot");
     log_line("curtain: %s", curtain_load() == 0 ? "images copied (11 cels, banner, wait bar)" : "images MISSING (no curtain)");
 
@@ -288,6 +293,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
     double sum_work = 0, worst_work = 0, sum_frame = 0, worst_frame = 0, sum_draw = 0;
     int worst_work_at = 0, frames = 0, win_frames = 0, stat_lines = 0, win_start = 1;
     double frame_start = cfg->now(), last_anim = frame_start;
+    eng_music_menu();                          /* T30: the main menu's song (the C++ played it; the scripts only play map, battle and jingles) */
     curtain_set_closed(); curtain_open();      /* T27: the original opens the curtain onto the main menu at startup (the owner, 2026-11-22). TODO(verify) its timing */
     log_line("menu loop: start (the curtain opens onto the menu)");
     log_flush("menu loop");
@@ -512,6 +518,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
         mm_paint(&m, &gp.base);
         if (g_debug) mm_debug_paint(&m, &gp.base, g_have_touch, g_tx, g_ty);
         curtain_tick(1.0 / 60);          /* one 60 Hz frame (the menu is vblank-locked) */
+        eng_audio_tick(1.0 / 60);
         curtain_draw(&gp.base);
         double b = cfg->now();
         gfx_end_canvas();                                     /* bilinear canvas -> screen, letterboxed */

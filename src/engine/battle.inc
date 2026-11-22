@@ -2220,6 +2220,7 @@ EngBattleStats eng_battle_stats(int reset) { EngBattleStats s = g_bst; if (reset
 int eng_battle_update(double dt) {
     if (global_v("gBattleEngine").t != T_TABLE) return 0;
     battle_curtain_tick(dt);
+    eng_audio_tick(dt);
     cp_frame(dt);
     if (g_map) { int r = map_update(dt); cp_tick(); return r; }
     if (g_battle_over) return 0;

@@ -171,6 +171,9 @@ if [ -f input/main.pak ]; then
     echo "fast path: C Particle/AnimationClass:Update against the original Lua on random object pairs, every field after every call (tests/fasttest.c)"
     ${FASTTEST:-./build/fasttest} build/extracted > build/fasttest.out 2>&1 || { grep -E '^FAIL' build/fasttest.out | head; tail -1 build/fasttest.out; exit 1; }
     grep -E '^fasttest' build/fasttest.out
+    echo "sound: the mixer on the game's files: effects decode, pitch, loop, fade, delay; music streams, crossfades, queues (tests/audiotest.c)"
+    ./build/audiotest input/main.pak > build/audiotest.out 2>&1 || { grep -E '^FAIL' build/audiotest.out; tail -1 build/audiotest.out; exit 1; }
+    tail -1 build/audiotest.out
     echo "word effects: glow pulse, sparkle cels and fade, Attack glow loop (tests/fxtest.c)"
     ./build/fxtest > build/fxtest.out 2>&1 || { grep -E '^FAIL' build/fxtest.out; tail -1 build/fxtest.out; exit 1; }
     tail -1 build/fxtest.out

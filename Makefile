@@ -7,11 +7,11 @@ RESSRC := src/res/fs.c src/res/pak.c src/res/resources.c src/res/image.c src/res
 RESHDR := src/res/fs.h src/res/pak.h src/res/resources.h src/res/image.h src/res/font.h
 GFXSRC := src/gfx/canvas.c src/gfx/painter.c
 ANIMSRC := src/anim/pam.c
-ENGSRC = src/engine/engine.c src/engine/fastpath.c src/engine/ticksched.c src/engine/gridcur.c src/engine/curtain.c $(VMSRC) $(RESSRC) $(GFXSRC) $(ANIMSRC)
+ENGSRC = src/engine/engine.c src/engine/fastpath.c src/engine/ticksched.c src/engine/gridcur.c src/engine/curtain.c src/audio/audio.c $(VMSRC) $(RESSRC) $(GFXSRC) $(ANIMSRC)
 SCRSRC = src/screens/mainmenu.c
 .DEFAULT_GOAL := all
 src/engine/engine.c: src/engine/battle.inc   # included into engine.c: no recipe, only the dependency
-ENGINC = -Isrc/anim -Isrc/engine -Isrc/vm -Isrc/gfx -Isrc/screens $(RESINC)
+ENGINC = -Isrc/audio -Isrc/anim -Isrc/engine -Isrc/vm -Isrc/gfx -Isrc/screens $(RESINC)
 RESINC := -Isrc/res -Ithird_party/stb
 
 # SDL2 is only needed for the PC frontend; everything else builds without it.
@@ -28,7 +28,7 @@ pseudo:
 # exe names vs script calls (needs the owner's build/exe_strings_ascii.txt; never commit it)
 exe-api:
 	python3 tools/exe_api.py $(B)/exe_strings_ascii.txt $(B)/pseudo
-all: $(B)/pamscripts $(B)/pamnative $(B)/pamtest_c $(B)/pamdump $(B)/vitamenu $(B)/menuinput $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot $(B)/battle $(B)/soak $(B)/fxtest $(B)/fasttest $(B)/schedtest $(B)/gridcurtest $(B)/canvastest $(if $(SDL_LIBS),$(B)/game)
+all: $(B)/audiotest $(B)/pamscripts $(B)/pamnative $(B)/pamtest_c $(B)/pamdump $(B)/vitamenu $(B)/menuinput $(B)/vmtest $(B)/vmcall $(B)/restest $(B)/paktest $(B)/vmtest-pak $(B)/logtest $(B)/fonttest $(B)/fontsheet $(B)/boot $(B)/menushot $(B)/battle $(B)/soak $(B)/fxtest $(B)/fasttest $(B)/schedtest $(B)/gridcurtest $(B)/canvastest $(if $(SDL_LIBS),$(B)/game)
 
 $(B)/vmtest: $(VMSRC) src/vm/lvm.h tests/vmtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -Isrc/vm $(VMSRC) tests/vmtest.c -o $@ -lm
@@ -37,6 +37,9 @@ bench: $(B)/vmbench
 	$(B)/vmbench
 $(B)/vmbench: $(VMSRC) src/vm/lvm.h tests/vmbench.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -Isrc/vm $(VMSRC) tests/vmbench.c -o $@ -lm
+# T30: the mixer on real data (an effect from the pak, a song from the overlay): decodes, mixes, crossfades, queues (tests/audiotest.c)
+$(B)/audiotest: src/audio/audio.c src/audio/audio.h $(RESSRC) tests/audiotest.c | $(B)
+	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE -Isrc/audio $(RESINC) src/audio/audio.c $(RESSRC) tests/audiotest.c -o $@ -lm
 $(B)/fasttest: $(VMSRC) src/vm/lvm.h src/engine/fastpath.c src/engine/fastpath.h tests/fasttest.c | $(B)
 	$(CC) $(CFLAGS) -std=gnu99 -Isrc/vm -Isrc/engine $(VMSRC) src/engine/fastpath.c tests/fasttest.c -o $@ -lm
 $(B)/canvastest: $(GFXSRC) src/gfx/canvas.h src/gfx/painter.h tests/canvastest.c | $(B)
@@ -137,6 +140,7 @@ extract:
 # JPEG 2000 images -> PNG overlay (build/overlay; copy it to ux0:data/bookworm/overlay/). Checked by restest.
 overlay: $(B)/restest
 	tools/jp2overlay.sh $(B)/extracted $(B)/overlay
+	tools/music_render.sh $(B)/extracted $(B)/overlay
 	$(B)/restest $(if $(wildcard input/main.pak),input/main.pak,$(B)/extracted) $(B)/overlay | grep -E '^(overlay|images|timing|FAIL|[0-9]+ passed)'
 
 test: all
@@ -189,9 +193,9 @@ VITA_VER     := 01.00
 VFONT_DIR    := $(VITASDK)/share/gcc-arm-vita-eabi/samples/common
 BUILD_ID     := $(shell git describe --always --dirty 2>/dev/null || echo nogit)
 VCFLAGS  := -O2 -Wall -Wextra -std=gnu99 -D_DEFAULT_SOURCE -DBUILD_ID='"$(BUILD_ID)"' -DTITLE_ID='"$(VITA_TITLEID)"' \
-            -Isrc/vm -Isrc/res -Isrc/vita -Isrc/anim -Isrc/engine -Isrc/gfx -Isrc/screens -Ithird_party/stb -I$(VFONT_DIR) \
+            -Isrc/vm -Isrc/res -Isrc/vita -Isrc/anim -Isrc/engine -Isrc/audio -Isrc/gfx -Isrc/screens -Ithird_party/stb -I$(VFONT_DIR) \
             -I$(VITASDK)/arm-vita-eabi/include/SDL2
-VITA_SRC := $(VMSRC) $(RESSRC) $(ANIMSRC) src/engine/engine.c src/engine/fastpath.c src/engine/ticksched.c src/engine/gridcur.c src/engine/curtain.c $(GFXSRC) $(SCRSRC) src/gfx/painter_gfx.c src/gfx/gfx_sdl.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/applog.c src/vita/texprobe.c src/vita/main.c tests/vmtest.c
+VITA_SRC := $(VMSRC) $(RESSRC) $(ANIMSRC) src/engine/engine.c src/engine/fastpath.c src/engine/ticksched.c src/engine/gridcur.c src/engine/curtain.c src/audio/audio.c src/audio/audio_sdl.c $(GFXSRC) $(SCRSRC) src/gfx/painter_gfx.c src/gfx/gfx_sdl.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/applog.c src/vita/texprobe.c src/vita/main.c tests/vmtest.c
 VITA_OBJ := $(patsubst %.c,$(VB)/obj/%.o,$(VITA_SRC))
 # SDL2 (vdpm install sdl2) with the system stubs it needs (sdl2-config --libs lists them)
 VITA_LIBS := $(shell $(VITASDK)/arm-vita-eabi/bin/sdl2-config --libs 2>/dev/null) -lSceDisplay_stub -lSceCtrl_stub -lSceTouch_stub -lScePower_stub -lSceSysmem_stub -lSceLibKernel_stub -lm

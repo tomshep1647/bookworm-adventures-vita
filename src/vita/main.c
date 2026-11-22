@@ -221,10 +221,13 @@ static void max_clocks(void) {
              scePowerGetGpuXbarClockFrequency());
 }
 
+#include "audio_sdl.h"
+#include "fs.h"
+static int open_audio(char *info, int infosz) { return audio_sdl_open(fs_read, info, infosz); }   /* T30: the game's sound */
 static int run_menu(void) {
     max_clocks();
     eng_profile_file = DATA_ROOT "/profile.dat";     /* T8: the saved profile (read at boot, written on profile.Save and at exit) */
-    MenuAppCfg cfg = {DATA_ROOT, BUILD_ID, now_s, memory_text, poll_input, NULL, 0};
+    MenuAppCfg cfg = {DATA_ROOT, BUILD_ID, now_s, memory_text, poll_input, NULL, 0, open_audio};
     int rc = menuapp_run(&cfg);
     log_line("exit from the menu (rc %d); %s", rc, log_ok() ? "log OK" : log_first_error());
     return rc;

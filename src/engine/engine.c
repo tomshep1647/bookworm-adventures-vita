@@ -1021,6 +1021,62 @@ static int g_DrawImageBox(VM *Lx, Value *a, int n);
 static int g_WriteWordWrapped(VM *Lx, Value *a, int n);
 static int a_StartLoadChapterResources(VM *Lx, Value *a, int n);
 /* ------------------------------------------------------------------ registration */
+/* ------------------------------------------------------------------ sound (T30; the mixer: src/audio/audio.c, docs/audio.md)
+ * The exe used SexyApp's sound manager for the effects and FMOD's FMUSIC for the music (one tracker module, sounds/music.mo3; FMUSIC_SetOrder plays a song
+ * from an order position). The book scripts set the MUSIC_* globals to those order positions themselves (Book1: battle 0, map 27, boss 32; Book: win level
+ * 39, win boss 40, death 158; Book2: 42/67/72; Book3: 102/128/133; TimedMode reuses 0/27/32; MUSIC_FADE_SPEED 0.005 per update). Our music is the module
+ * rendered per subsong to OGG (tools/music_render.sh -> the overlay's music/subsong_NN.ogg). The 16 subsongs follow the module's order, so the positions map
+ * in order (the lengths agree: battles 3-4 min, maps and bosses ~40-60 s, the jingles 2.5-12.5 s, death last). Subsongs 8 and 12-14 have no script position:
+ * one is the main menu's song, which the C++ played; 8 is the guess. TODO(verify) by ear (NEEDS_HUMAN). */
+#include "audio.h"
+typedef struct { const char *what; double pos; int subsong; } MusicPos;
+#define MENU_POS (-1)                                       /* ours: the main menu's song (no script position) */
+static const MusicPos g_music[] = {
+    {"Greek battle", 0, 0}, {"Greek map", 27, 1}, {"Greek boss", 32, 2}, {"win level", 39, 3}, {"win boss fight", 40, 4},
+    {"Arabian battle", 42, 5}, {"Arabian map", 67, 6}, {"Arabian boss", 72, 7}, {"main menu (guess)", MENU_POS, 8},
+    {"Monster battle", 102, 9}, {"Monster map", 128, 10}, {"Monster boss", 133, 11}, {"death", 158, 15}, {NULL, 0, 0}};
+int eng_audio_on;                 /* the host opened a device and called audio_init */
+static int snd_id(Value *a, int n, int k) { return n > k && a[k].t == T_TABLE ? hidden_id(a[k], "__snd") : -1; }
+static int music_path(double value, char *out, size_t sz) {
+    for (const MusicPos *m = g_music; m->what; m++) if (m->pos == value) { snprintf(out, sz, "music/subsong_%02d.ogg", m->subsong); return 1; }
+    return 0;
+}
+static double fade_s(double per_update) { return per_update > 0 ? 1.0 / (per_update * 100.0) : 0; }   /* volume per 1/100 s update (MUSIC_FADE_SPEED 0.005: 2 s). TODO(verify) */
+static int a_PlaySample(VM *Lx, Value *a, int n) { (void)Lx; if (eng_audio_on) audio_play(snd_id(a, n, 1), 1, 0, 0, 0); return 0; }
+static int s_PlaySample(VM *Lx, Value *a, int n) { (void)Lx; if (eng_audio_on) audio_play(snd_id(a, n, 0), 1, 0, 0, 0); return 0; }
+static int a_PlayPitchShifted(VM *Lx, Value *a, int n) { (void)Lx; if (eng_audio_on) audio_play(snd_id(a, n, 1), 1, 0, num_arg(a, n, 2, 0), 0); return 0; }   /* semitones (SexyApp AdjustPitch) */
+/* (snd, delay, pitch): delay in 1/100 s updates, TODO(verify) (call sites: 50 and 150 before an enemy's engage sound) */
+static int a_PlayDelayed(VM *Lx, Value *a, int n) { (void)Lx; if (eng_audio_on) audio_play_delayed(snd_id(a, n, 1), num_arg(a, n, 2, 0) / 100.0, num_arg(a, n, 3, 0)); return 0; }
+/* (first, then, gap, pitch): `then` after `first` ends and the gap (1/100 s, TODO(verify)); the boss's engage sound, then "Lex boss battle" */
+static int a_PlayChained(VM *Lx, Value *a, int n) { (void)Lx; if (eng_audio_on) audio_play_chained(snd_id(a, n, 1), snd_id(a, n, 2), num_arg(a, n, 3, 0) / 100.0, num_arg(a, n, 4, 0)); return 0; }
+static int a_LoopSample(VM *Lx, Value *a, int n) { (void)Lx; int id = snd_id(a, n, 1); if (eng_audio_on && !audio_is_playing(id)) audio_play(id, 1, 0, 0, 1); return 0; }
+static int a_StopSample(VM *Lx, Value *a, int n) { (void)Lx; if (eng_audio_on) audio_stop(snd_id(a, n, 1)); return 0; }
+static int a_FadeOutSample(VM *Lx, Value *a, int n) { (void)Lx; if (eng_audio_on) audio_fade_out(snd_id(a, n, 1), num_arg(a, n, 2, 0.02) * 100.0); return 0; }
+static int a_SetSampleVolume(VM *Lx, Value *a, int n) { (void)Lx; if (eng_audio_on) audio_set_sample_volume(snd_id(a, n, 1), num_arg(a, n, 2, 1)); return 0; }
+/* PlayCachedSample(snd, 0, 0): the low-health beep, which SetSampleVolume then turns down: a loop. TODO(verify) */
+static int a_PlayCached(VM *Lx, Value *a, int n) { (void)Lx; int id = snd_id(a, n, 1); if (eng_audio_on && !audio_is_playing(id)) audio_play(id, 1, 0, 0, 1); return 0; }
+static int a_ReleaseCached(VM *Lx, Value *a, int n) { (void)Lx; if (eng_audio_on) audio_stop(snd_id(a, n, 1)); return 0; }
+/* PlaySong(pos, fade speed, loop) */
+static int a_PlaySong(VM *Lx, Value *a, int n) {
+    (void)Lx; char p[64];
+    if (n < 2 || a[1].t != T_NUM) return 0;
+    if (!music_path(a[1].v.n, p, sizeof p)) { eng_log("music: no song for position %g", a[1].v.n); return 0; }
+    int loop = !(n > 3 && a[3].t == T_BOOL && !a[3].v.b);
+    if (eng_audio_on && strcmp(audio_music_current(), p) != 0) audio_music_play(p, fade_s(num_arg(a, n, 2, 0.01)), loop);
+    eng_log("music: %g -> %s%s", a[1].v.n, p, loop ? " (loop)" : "");
+    return 0;
+}
+/* PlaySongWhenDone(pos, fade speed, end order, -1): after the current song (a jingle) ends */
+static int a_PlaySongWhenDone(VM *Lx, Value *a, int n) {
+    (void)Lx; char p[64];
+    if (n < 2 || a[1].t != T_NUM || !music_path(a[1].v.n, p, sizeof p)) return 0;
+    if (eng_audio_on) audio_music_queue(p, fade_s(num_arg(a, n, 2, 0.1)), 1);
+    eng_log("music: %g queued after the current song (%s)", a[1].v.n, p);
+    return 0;
+}
+void eng_audio_tick(double dt) { if (eng_audio_on) audio_tick(dt); }
+void eng_music_menu(void) { char p[64]; if (eng_audio_on && music_path(MENU_POS, p, sizeof p)) audio_music_play(p, 1.0, 1); }
+
 static void register_all(void) {
     pam_set_log(pa_log);
     static const Reg image_m[] = {
@@ -1041,15 +1097,17 @@ static void register_all(void) {
         {"DrawImageMirror", g_DrawImageMirror}, {"GetColorizedAlpha", g_GetColorizedAlpha}, {NULL, NULL}};
     static const Reg cobj_m[] = {{"SetState", c_SetState}, {"GetState", c_GetState}, {"GetWidget", c_GetWidget}, {"RegisterObject", c_noop}, {NULL, NULL}};
     static const Reg app_m[] = {{"GetImage", a_GetImage}, {"MakeGrayscale", a_MakeGrayscale}, {"MakeSepia", a_MakeSepia}, {"StartLoadChapterResources", a_StartLoadChapterResources}, {NULL, NULL}};
-    /* audio: silent until there is a sound layer (logged once each) */
-    static const char *const app_stubs[] = {"PlaySample", "PlaySong", "PlayPitchShiftedSample", "PlayDelayedSample",
-        "PlaySampleMinTime", "StopSample", "FadeOutSample", "LoopSample", "SetSampleVolume", "PlaySongWhenDone",
-        "PlayCachedSample", "ReleaseCachedSample", "PlayChainedSample", NULL};
+    static const char *const app_stubs[] = {NULL};
+    static const Reg app_snd[] = {{"PlaySample", a_PlaySample}, {"PlaySong", a_PlaySong}, {"PlayPitchShiftedSample", a_PlayPitchShifted},
+        {"PlayDelayedSample", a_PlayDelayed}, {"PlaySampleMinTime", a_PlaySample}, {"StopSample", a_StopSample}, {"FadeOutSample", a_FadeOutSample},
+        {"LoopSample", a_LoopSample}, {"SetSampleVolume", a_SetSampleVolume}, {"PlaySongWhenDone", a_PlaySongWhenDone}, {"PlayCachedSample", a_PlayCached},
+        {"ReleaseCachedSample", a_ReleaseCached}, {"PlayChainedSample", a_PlayChained}, {NULL, NULL}};
     new_class("Image", image_m, NULL);
     new_class("Font", font_m, NULL);
     new_class("Graphics", gfx_m, NULL);
     new_class("Sound", NULL, NULL);
     new_class("App", app_m, app_stubs);
+    { Value m = table_gets(reg("App"), "__methods"); for (const Reg *r = app_snd; r->name; r++) table_sets(L, m.v.h, r->name, vcf(r->fn)); }
     new_class("CObj", cobj_m, NULL);
 
     static const Reg profile_f[] = {
@@ -1064,9 +1122,9 @@ static void register_all(void) {
         {"LoadPAMFile", s_LoadPAMFile}, {"ClonePAM", s_ClonePAM}, {"PlayPopAnim", s_PlayPopAnim}, {"UpdatePopAnim", s_UpdatePopAnim},
         {"ResetPopAnim", s_ResetPopAnim}, {"GetPopAnimLabelFrame", s_GetPopAnimLabelFrame}, {"GetPopAnimFile", s_GetPopAnimFile},
         {"ChangePopAnimCallback", s_ChangePopAnimCallback}, {"SetPopAnimColor", s_SetPopAnimColor}, {"DeletePopAnim", s_DeletePopAnim},
-        {"DrawPopAnim", s_DrawPopAnim}, {"DoHandCursor", s_noop}, {"DoPointerCursor", s_noop}, {NULL, NULL}};
+        {"DrawPopAnim", s_DrawPopAnim}, {"DoHandCursor", s_noop}, {"DoPointerCursor", s_noop}, {"PlaySample", s_PlaySample}, {NULL, NULL}};
     /* profile and sexy are plain tables with a class metatable, so unknown names are reported too */
-    static const char *const sexy_stubs[] = {"PlaySample", NULL};     /* audio: silent, logged once when reached */
+    static const char *const sexy_stubs[] = {NULL};
     Table *pmt = new_class("profile", NULL, NULL), *smt = new_class("sexy", NULL, sexy_stubs);
     Table *pt = vm_newtable(), *st = vm_newtable();
     for (const Reg *r = profile_f; r->name; r++) table_sets(L, pt, r->name, vcf(r->fn));
@@ -1084,9 +1142,10 @@ static void register_all(void) {
         Value v = NILV;
         if (r->type == RES_IMAGE) { int id = img_slot(r->id, i); if (id >= 0) { v = new_object(imt, "__img", id); ni++; } }
         else if (r->type == RES_FONT) { g_font[g_nfont].res = i; v = new_object(fmt, "__font", g_nfont++); nf++; }
-        else if (r->type == RES_SOUND) { v = new_object(smt2, "__snd", i); ns++; }
+        else if (r->type == RES_SOUND) { v = new_object(smt2, "__snd", i); ns++; audio_sample_path(i, r->path); }
         if (v.t != T_NIL) table_sets(L, L->globals, r->id, v);
     }
+
     battle_register();
     eng_log("resources: %d IMAGE_, %d FONT_, %d SOUND_ globals from resources.xml", ni, nf, ns);
 }

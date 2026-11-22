@@ -228,7 +228,7 @@ int main(int argc, char **argv) {
         const char *lg = "build/vitamenu-battle.log";
         log_start(lg, "vitamenu battle debug test");
         gfxsw_set_present(present_none, NULL);
-        MenuAppCfg bcfg = {data, "test-build-id-0123456789", fake_now, memtext, poll_battle, "build/overlay", 0};
+        MenuAppCfg bcfg = {data, "test-build-id-0123456789", fake_now, memtext, poll_battle, "build/overlay", 0, NULL};
         g_pass = g_fail = 0;
         eng_battle_fix_board("DSBTUBRRAOJUUTIA");
         check(menuapp_run(&bcfg) == 0, "menuapp_run returned 0");
@@ -251,7 +251,7 @@ int main(int argc, char **argv) {
         printf("vitamenu battle debug: %d passed, %d failed; live heap %ld KB at the first census, %ld KB at the last, %ld KB at exit (%s)\n", g_pass, g_fail, a, b, e, lg);
         return g_fail != 0;
     }
-    MenuAppCfg cfg = {data, "test-build-id-0123456789", now_s, memtext, poll, "build/overlay", 0};
+    MenuAppCfg cfg = {data, "test-build-id-0123456789", now_s, memtext, poll, "build/overlay", 0, NULL};
     /* menuapp mounts the data itself; the overlay is the PC one unless the data folder has its own */
     menuapp_battle_enabled = 0;     /* this test is about the menu input */
     int rc = menuapp_run(&cfg);
