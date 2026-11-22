@@ -165,6 +165,16 @@ case-insensitively on a miss like the longer ones (attack_test T24). Ran on the 
 ch. 1 (enemy killed in 3 turns; a later run lost to it with 3-letter words and the chapter restarted), no errors after the fix.
 Owed: the books' maps and the book-to-book flow (Book 1's end -> Book 2), the Sphinx's riddle answering, the other special fights.
 
+## T25. From Book 1's end into Book 2 (2026-11-22) [done]
+Medusa's death runs the Cassandra cutscene (its listener string "Book1.CutscenePAMListener" names Book1.CutScenePAMListener: dotted callback names now resolve
+ignoring case on a miss; the dialogs' callbacks "gBookManager.mSelectedBook:Cue..." now resolve: call_named walks a.b:m). When the book's final chapter is won
+(BookManager:ChapterCompleted moves the profile's CurrentBook on) the map runs gBookManager:DoEndOfBookSequence (exe string): the stats scene, drawn as the
+map widget's overlay; Cross (or a click) goes on to NextBookCutsceneDone: the next book's map, then its first fight. TODO(verify) the moment the C++ called it.
+Debug: --prior-done (PC) / BOOK:CHAPTER:ENEMY:1 (Vita) marks the book's earlier chapters done. attack_test T25. Ran on the Vita (driven by the agent),
+--chapter --start 1:10:6:1 --quick: Medusa, the cutscene, the map, "You have completed Book 1!" with the profile's stats, Book 2's map, Book 2 ch. 1
+(Port of Alexandria, the Cutthroat; the Medusa Bust treasure carried over), no errors. Owed: the book intro cutscenes (Book2Intro.swf is not in the pak:
+the scripts fall back to the curtain), Book 2/3's ends; the conversation panel (every story dialog is skipped so far).
+
 ## T21. The sea's animation in chapter 3 is broken (the owner, 2026-11-22) [done]
 Chapter 3's arena (The Wandering Rocks, the ship's deck): the sea's animation is wrong. Find the arena script and what draws/moves the sea (layers, offsets,
 tiled or scrolled images), compare with the original's behaviour, fix. Ask the owner what exactly looks wrong if it is not obvious from frames.
