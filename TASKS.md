@@ -130,6 +130,10 @@ Frame times average 17-18 ms, but many 10 s windows have 5-37 frames over 25 ms.
 present ~6.5 ms) is just over the 16.7 ms budget in chapter 2's arena, so the frame waits a whole extra vblank (33 ms): a steady stutter; (2) single updates
 of 40-68 ms (stage changes and attacks, as in T3). Next: profile chapter 2's draw (the arena's layers) and why present takes 6-7 ms; aim for < 14 ms of work.
 Check: a device run of chapter 2 with fewer than 1 frame in 100 over 25 ms.
+Status: ran on the Vita (driven by the agent), 2026-11-22, --start 2:1 --short, ~4000 frames: work ~10.5 ms a frame (update 1.8 + draw 8.5), 0-5 frames over
+25 ms per 600 (at most 0.8%): the check passes. Left: one 114 ms update when the tutorial's treasure curtain was decoded mid-play (now preloaded while the
+profile has not opened it; PC: no decode during play, the device profile has opened it since, so not re-seen there), and the stage change's 40-60 ms updates
+(as T3). The 11-tile word's sparkles cost up to 15 ms of update per frame (chapter 6): the next thing to look at if frames drop with long words.
 
 ## T20. Gem tiles in play (the owner asked, 2026-11-22)
 Gems unlock after chapter 5 (AllowGems). The damage bonus is tested (attack_test); their spawn on long words, look and effects (poison, heal, freeze...) are not

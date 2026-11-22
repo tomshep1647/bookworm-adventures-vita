@@ -2162,6 +2162,20 @@ int eng_battle_preload(Painter *pt) {
         n++;
         if (pt) pt->blit(pt, ids[i], im, 0, 0, 1, 1, 0, 0, NULL);          /* a 1 px draw uploads the whole texture */
     }
+    {   /* T19: the tutorial's curtains over the treasure slots and the lore panel (Tutorial.mHideTreasures / mHideLore, chapters 2 and 3): 1370x208, decoded
+         * on first use they took 113 ms in one update on the Vita (2026-11-22). Only when one is up: they are big and most battles never draw them. */
+        /* The tutorial raises them during the chapter intro (after this preload) and then opens them; the profile's HideTreasures / HideLore turn false once
+         * opened (main.lua:924), so preload unless the profile says false. */
+        Value get = idx_get(global_v("profile"), "Get");
+        static const char *const cur[] = {"IMAGE_TUT_CURTAIN_LEFT", "IMAGE_TUT_CURTAIN_RIGHT"}, *const key[] = {"HideTreasures", "HideLore"};
+        for (int i = 0; i < 2; i++) {
+            Value k = vstr(vm_cstr(key[i])), on = NILV;
+            if (get.t == T_LFUNC || get.t == T_CFUNC) call_fn("profile.Get", get, &k, 1, &on);
+            if (on.t == T_BOOL && !on.v.b) continue;
+            const Image *im = eng_image(cur[i], NULL, NULL);
+            if (im) { n++; if (pt) pt->blit(pt, cur[i], im, 0, 0, 1, 1, 0, 0, NULL); eng_log("preload: %s (the tutorial's curtain is not opened yet in this profile)", cur[i]); }
+        }
+    }
     {   /* T3: every font of the manifest (10 small bitmap fonts). FONT_BANTER (the enemy's speech bubble, first drawn after the stage change) loaded on first use
          * in the middle of play before. */
         int nf = 0;
