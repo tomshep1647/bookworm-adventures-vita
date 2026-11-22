@@ -2127,6 +2127,11 @@ static void battle_state_tick(void) {
     /* T8: the profile to the file after each enemy (the battle's own main.SaveUserData calls keep it in memory: the C++ chose when to write; closing the
      * app from the Vita's home screen gives no chance at exit) */
     if (from == 7 && (s == 2 || s == 9)) eng_profile_write();
+    if (s == 2 && from != 2) {     /* IDLE: the board as it is now (tile attacks and the Sphinx change letters; the device loop reads this line) */
+        char bd[GRID_N * GRID_N + 1]; eng_battle_board(bd);
+        int full = 1; for (int i = 0; i < GRID_N * GRID_N; i++) if (bd[i] < 'A' || bd[i] > 'Z') full = 0;
+        if (full) eng_log("board now: %s", bd);
+    }
 }
 void eng_battle_reset_clock(void) { ticksched_reset(&g_ts); }
 EngBattleStats eng_battle_stats(int reset) { EngBattleStats s = g_bst; if (reset) memset(&g_bst, 0, sizeof g_bst); return s; }

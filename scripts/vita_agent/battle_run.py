@@ -131,7 +131,7 @@ def main():
         clear_dialog()
         txt = clear_levelup(prev_mark)
         if dialog_open(txt): txt = clear_dialog()
-        latest = re.findall(r"(?:the 4x4 board|refilled:) ([A-Z]{16})", txt)   # the board as it is now: an attack made while we waited (a stage change) refills it
+        latest = re.findall(r"(?:the 4x4 board|refilled:|board now:) ([A-Z]{16})", txt)   # the board as it is now: an attack made while we waited (a stage change) refills it
         if latest and latest[-1] != board: say("turn %d: the board changed while waiting: %s -> %s" % (turn, board, latest[-1])); board = latest[-1]
         mark = len(txt)
         if QUICK:
@@ -147,7 +147,7 @@ def main():
             while time.time() - t0 < 40 and len(re.findall(r"battle state: SWAP -> IDLE", txt[m.end() + prev_mark:])) < 1:
                 time.sleep(2); txt = log_text()
             prev_mark = len(txt); time.sleep(3)
-            latest = re.findall(r"(?:the 4x4 board|refilled:) ([A-Z]{16})", txt)
+            latest = re.findall(r"(?:the 4x4 board|refilled:|board now:) ([A-Z]{16})", txt)
             if latest: board = latest[-1]
             continue
         prev_mark = mark
