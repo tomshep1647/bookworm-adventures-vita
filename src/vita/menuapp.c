@@ -9,6 +9,7 @@
 #include "fs.h"
 #include "gfx.h"
 #include "painter.h"
+#include "font.h"
 #include "swfb.h"
 #include "mainmenu.h"
 #include <stdio.h>
@@ -248,6 +249,48 @@ static void loading_frame(double progress) {
     if (g_llab) gfx_draw_screen(g_llab, 4, 4);
     gfx_present();
 }
+/* ---- T31: the intro loading screen (the owner's frame: reference/native/IntroScreen.png) ----
+ * The closed curtain; the game's logo (IMAGE_MM_LOGO) with "Deluxe" (IMAGE_TS_DELUXE) under it at the top; the letters L O A D I N G on title tiles
+ * (IMAGE_TS_TILE) along the bottom on a slight squiggle; Lex (lex.pam, "eat") chomping through them from the left, each with the CHOMP sound (the owner).
+ * Our load is one blocking step (eng_boot, ~2.4 s on the Vita), so the screen is drawn before it and Lex eats the word after it; then the curtain opens
+ * onto the menu (T27). Positions from the frame (D at x 378, I 426, N 478, G 540; tops 470-482), the rest of the row and Lex's anchor by extension.
+ * TODO(verify) the timing and Lex's place against the original's motion. */
+#include "pam.h"
+#define INTRO_N 7
+static const char INTRO_WORD[INTRO_N + 1] = "LOADING";
+static const int INTRO_X[INTRO_N] = {218, 272, 325, 378, 426, 478, 540}, INTRO_Y[INTRO_N] = {478, 470, 476, 478, 480, 470, 474};
+static PamAnim *g_intro_lex;
+typedef struct { Painter *p; const Font *f; const char *fid; } MText;
+static void mtext_blit(void *ctx, const Image *img, int sx, int sy, int sw, int sh, int dx, int dy) {
+    MText *t = (MText *)ctx; char key[64] = "font"; static const Rgba black = {0, 0, 0, 255};
+    for (int i = 0; i < t->f->nlayers; i++) if (&t->f->layer[i].img == img) { snprintf(key, sizeof key, "font:%s:%d", t->fid, i); break; }
+    t->p->blit(t->p, key, img, sx, sy, sw, sh, dx, dy, &black);
+}
+static void menuapp_text(Painter *pt, const Font *f, const char *fid, const char *s, int x, int y) {   /* black text, y = the baseline */
+    MText t = {pt, f, fid}; font_draw(f, s, x, y, mtext_blit, &t);
+}
+static void intro_draw(Painter *pt, double eaten) {       /* eaten: tiles gone so far (fractional: Lex moves between tiles) */
+    curtain_set_closed(); curtain_loading(0, 0); curtain_draw(pt);
+    int cols = 1;
+    const Image *logo = eng_image("IMAGE_MM_LOGO", NULL, NULL), *dlx = eng_image("IMAGE_TS_DELUXE", NULL, NULL), *tile = eng_image("IMAGE_TS_TILE", &cols, NULL);
+    if (logo) pt->blit(pt, "IMAGE_MM_LOGO", logo, 0, 0, logo->w, logo->h, 400 - logo->w / 2, 72, NULL);
+    if (dlx) pt->blit(pt, "IMAGE_TS_DELUXE", dlx, 0, 0, dlx->w, dlx->h, 398 - dlx->w / 2, 72 + (logo ? logo->h : 140) - 30, NULL);
+    const Font *f = eng_font("FONT_TILE");
+    for (int i = (int)eaten; i < INTRO_N; i++) {
+        if (tile) pt->blit(pt, "IMAGE_TS_TILE", tile, 0, 0, tile->w / (cols < 1 ? 1 : cols), tile->h, INTRO_X[i], INTRO_Y[i], NULL);
+        if (f) {
+            char ch[2] = {INTRO_WORD[i], 0};
+            int tw = tile ? tile->w / (cols < 1 ? 1 : cols) : 48, th = tile ? tile->h : 48;
+            (void)th;    /* the image is 67 px with its shadow; the tile face is the top ~48: centre the capital (~28 of FONT_TILE's ascent 36) there */
+            int x = INTRO_X[i] + (tw - font_string_width(f, ch)) / 2, y = INTRO_Y[i] + 38;
+            menuapp_text(pt, f, "FONT_TILE", ch, x, y);
+        }
+    }
+    if (g_intro_lex) {
+        double fx = eaten < INTRO_N ? INTRO_X[0] + (INTRO_X[INTRO_N - 1] - INTRO_X[0]) * eaten / (INTRO_N - 1) : INTRO_X[INTRO_N - 1] + 60;
+        pam_anim_draw(g_intro_lex, pt, (float)(fx - 311), 215.f, NULL);     /* his body ends ~13 px left of the next tile (the frame: Lex at 280-365, D at 378) */
+    }
+}
 int menuapp_run(const MenuAppCfg *cfg) {
     g_cfg = cfg;
     g_quit = 0;
@@ -264,15 +307,40 @@ int menuapp_run(const MenuAppCfg *cfg) {
     else log_line("no main.pak: loose files from %s", fs_root());
     if (fs_overlay_path()) log_line("overlay: %s, %d files (served before the pak)", fs_overlay_path(), fs_overlay_files());
     else log_line("overlay: none (the JPEG 2000 images, e.g. the menu background, will not load)");
-    int failed = eng_boot();
-    log_line("boot: %d failed step(s), %d missing native(s), %.2f s", failed, eng_missing_count(), cfg->now() - t0);
+    /* T31: the screen, the sound and the curtain before the blocking boot, so the intro shows while it loads */
+    if (gfx_init("Bookworm Adventures (rebuild)", W, H, 960, 544) != 0) { log_line("gfx_init failed"); return -1; }
+    log_line("gfx: %s", gfx_describe());
+    static GfxPainter gp;
+    gfx_painter_init(&gp, cfg->now);
+    gfx_painter_scene(&gp, "intro", TEX_BUDGET);
     if (cfg->audio_open) {      /* T30: the game's sound (the mixer: src/audio/) */
         char ai[200]; int ar = cfg->audio_open(ai, sizeof ai);
         eng_audio_on = ar == 0;
         log_line("%s", ai[0] ? ai : ar == 0 ? "audio: on" : "audio: FAILED");
     } else log_line("audio: off (no device in this host)");
-    log_gc_mem("after boot");
     log_line("curtain: %s", curtain_load() == 0 ? "images copied (11 cels, banner, wait bar)" : "images MISSING (no curtain)");
+    {   char pe[200]; g_intro_lex = pam_anim_load("images/pam/lex.pam", NULL, NULL, pe, sizeof pe);
+        if (g_intro_lex) pam_anim_play(g_intro_lex, "eat"); else log_line("intro: lex.pam not loaded: %s", pe); }
+    gfx_painter_frame(&gp); gfx_clear(0, 0, 0); intro_draw(&gp.base, 0); gfx_end_canvas(); gfx_present();
+    int failed = eng_boot();
+    log_line("boot: %d failed step(s), %d missing native(s), %.2f s", failed, eng_missing_count(), cfg->now() - t0);
+    log_gc_mem("after boot");
+    {   /* Lex eats LOADING, a tile every INTRO_TILE_S, CHOMP on each */
+        const double INTRO_TILE_S = 0.22;
+        double ts = cfg->now(), last = ts; int chomped = 0;
+        while (!g_quit) {
+            double now = cfg->now(), eaten = (now - ts) / INTRO_TILE_S;
+            if (g_intro_lex) { pam_anim_run(g_intro_lex, now - last); if (g_intro_lex->stopped) pam_anim_play(g_intro_lex, "eat"); }
+            last = now;
+            while (chomped < INTRO_N && eaten >= chomped + 1) { eng_play_sound("SOUND_CHOMP"); chomped++; }
+            gfx_painter_frame(&gp); gfx_clear(0, 0, 0); intro_draw(&gp.base, eaten); gfx_end_canvas(); gfx_present();
+            eng_audio_tick(1.0 / 60);
+            if (eaten >= INTRO_N + 1.5) break;
+            GfxEvent ev; while (gfx_poll(&ev) != GFX_EV_NONE) if (ev.type == GFX_EV_QUIT) g_quit = 1;
+        }
+        if (g_intro_lex) { pam_anim_free(g_intro_lex); g_intro_lex = NULL; }
+        log_line("intro: Lex ate LOADING in %.2f s", cfg->now() - ts);
+    }
 
     MainMenu m;
     mm_init(&m, "Lex");                /* TODO: the real profile (users/NAME.dat) and its name */
@@ -281,10 +349,6 @@ int menuapp_run(const MenuAppCfg *cfg) {
     m.focus = mm_default_focus(&m);    /* D-pad starts on Adventure; the first touch or mouse move clears it */
     m.voiced = m.focus;                /* T30: the starting highlight is not announced (only a highlight the player moves to) */
     log_line("first focus: %s", mm_name(m.focus));
-    if (gfx_init("Bookworm Adventures (rebuild)", W, H, 960, 544) != 0) { log_line("gfx_init failed"); return -1; }
-    log_line("gfx: %s", gfx_describe());
-    static GfxPainter gp;
-    gfx_painter_init(&gp, cfg->now);
     gfx_painter_scene(&gp, "mainmenu", TEX_BUDGET);
     int lh1, lh2;
     char id1[16], id2[16];

@@ -231,10 +231,14 @@ static int c_AllowTooltips(VM *Lx, Value *a, int n) { (void)Lx; g_allow_tooltips
  * strings: DoZoom, SetZoomCoords, GetZoomValue, DoingZoomEffect, and the callbacks gBattleEngine:ZoomInComplete (the overkill banner starts to float up) and
  * ZoomEffectComplete. The scripts widen their arena clip by GetZoomValue (0..1) toward the full screen height, so the whole frame is scaled here around the
  * anchor. TODO(verify) all numbers (no clip of the original's zoom yet): ZOOM_MAX, the in/hold/out times. */
+/* The owner (2026-11-22): "the camera slowly zooms in and stops zooming as Lex attacks and slows down the attack, once the attack is completed it zooms out
+ * quickly". So: in over ZOOM_IN_S, held while the attack (and the enemy's death) plays, the game at ZOOM_SLOW speed from the start of the zoom until the
+ * attack is over, then out over ZOOM_OUT_S at normal speed. TODO(verify) the numbers against a clip. */
 #define ZOOM_MAX 1.35
-#define ZOOM_IN_S 0.30
-#define ZOOM_HOLD_S 1.40
-#define ZOOM_OUT_S 0.40
+#define ZOOM_IN_S 1.20
+#define ZOOM_HOLD_MAX_S 6.0
+#define ZOOM_OUT_S 0.25
+#define ZOOM_SLOW 0.5
 static double g_zoom_ax = 800, g_zoom_ay = 0, g_zoom_t; static int g_zoom_phase;    /* 0 off, 1 in, 2 hold, 3 out */
 static double zoom_value(void) {
     if (g_zoom_phase == 1) { double u = g_zoom_t / ZOOM_IN_S; return u > 1 ? 1 : u; }
@@ -242,11 +246,13 @@ static double zoom_value(void) {
     if (g_zoom_phase == 3) { double u = 1 - g_zoom_t / ZOOM_OUT_S; return u < 0 ? 0 : u; }
     return 0;
 }
+static int zoom_attack_over(void) { return g_be_state != 4 && g_be_state != 8; }   /* not ATTACK, not DYING */
+double eng_zoom_time_scale(void) { return g_zoom_phase == 1 || g_zoom_phase == 2 ? ZOOM_SLOW : 1.0; }
 static void zoom_tick(double dt) {
     if (!g_zoom_phase) return;
     g_zoom_t += dt;
     if (g_zoom_phase == 1 && g_zoom_t >= ZOOM_IN_S) { g_zoom_phase = 2; g_zoom_t = 0; call_global_m("gBattleEngine", "ZoomInComplete", NULL, 0, NULL); }
-    else if (g_zoom_phase == 2 && g_zoom_t >= ZOOM_HOLD_S) { g_zoom_phase = 3; g_zoom_t = 0; }
+    else if (g_zoom_phase == 2 && (zoom_attack_over() || g_zoom_t >= ZOOM_HOLD_MAX_S)) { g_zoom_phase = 3; g_zoom_t = 0; }
     else if (g_zoom_phase == 3 && g_zoom_t >= ZOOM_OUT_S) { g_zoom_phase = 0; g_zoom_t = 0; eng_log("board: zoom done"); call_global_m("gBattleEngine", "ZoomEffectComplete", NULL, 0, NULL); }
 }
 static int c_SetZoomCoords(VM *Lx, Value *a, int n) { (void)Lx; g_zoom_ax = num_arg(a, n, 1, 800); g_zoom_ay = num_arg(a, n, 2, 0); return 0; }
@@ -912,16 +918,20 @@ static int c_Scramble(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; boa
  * Quit: the profile is saved, the curtain closes and the host goes back to the main menu (eng_battle_quit_wanted); Adventure then starts a fresh engine. */
 enum { BM_CLOSED, BM_MENU, BM_CONFIRM };
 static int g_bmenu_sel, g_bmenu_down = -1;
-#define BM_BOX_X 250
-#define BM_BOX_Y 150
 static const char *const bm_items[2][3] = {{"Options", "Quit To Main Menu", "Return To Game"}, {"YES", "NO", NULL}};
 static int bm_count(void) { return g_bmenu == BM_CONFIRM ? 2 : 3; }
 static int bm_enabled(int i) { return !(g_bmenu == BM_MENU && i == 0); }
+/* Placement from the owner's frame of the original (reference/native/InGameMenu.png), measured: the dialog box drawn as a nine-slice box (SexyApp's
+ * dialogs: corners kept, the middles stretched) over (190,173)-(605,448) (the art has margins: the frame shows at y 183-410), ribbon included; the title on the ribbon, centred at x 398; three buttons
+ * 248x40 at x 279, y 253/293/333, the button art (210x40 cels) stretched between its gold end caps; black labels. No dimming behind it.
+ * "Are you sure?": the same box, its question under the ribbon, YES/NO lower (no frame of it yet, TODO(verify)). */
+#define BM_X 190
+#define BM_Y 173
+#define BM_W 415
+#define BM_H 275
 static void bm_button_rect(int i, int *x, int *y, int *w, int *h) {
-    int cols = 1, rows = 1; const Image *im = eng_image("IMAGE_DIALOG_BUTTON", &cols, &rows);
-    int bw = im && cols > 0 ? im->w / cols : 200, bh = im && rows > 0 ? im->h / rows : 40;
-    *w = bw; *h = bh; *x = 400 - bw / 2;
-    *y = BM_BOX_Y + (g_bmenu == BM_CONFIRM ? 135 : 95) + i * (bh + 14);
+    *w = 248; *h = 40; *x = 279;
+    *y = (g_bmenu == BM_CONFIRM ? 273 : 253) + i * 40;
 }
 static int bm_hit(int x, int y) {
     for (int i = 0; i < bm_count(); i++) { int bx, by, bw, bh; bm_button_rect(i, &bx, &by, &bw, &bh); if (x >= bx && x < bx + bw && y >= by && y < by + bh) return i; }
@@ -972,20 +982,44 @@ static void bm_text(Painter *pt, const char *font, const char *s, int cx, int cy
     PTextCtx t = {pt, col, g_man.res[f->res].id, &f->font};
     font_draw(&f->font, s, cx - font_string_width(&f->font, s) / 2, cy + font_ascent(&f->font) / 2 - 1, ptext_blit, &t);
 }
+static void piece(Painter *pt, const char *key, const Image *im, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh) {
+    if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+    if (sw == dw && sh == dh) { pt->blit(pt, key, im, sx, sy, sw, sh, dx, dy, NULL); return; }
+    GfxQuad q; memset(&q, 0, sizeof q);
+    q.sx = sx; q.sy = sy; q.sw = sw; q.sh = sh; q.dx = (float)dx; q.dy = (float)dy; q.dw = (float)dw; q.dh = (float)dh;
+    q.r = q.g = q.b = q.a = 255; q.blend = GFX_BLEND_ALPHA;
+    pt->draw_quad(pt, key, im, &q);
+}
+static void draw_nine(Painter *pt, const char *id, int x, int y, int w, int h) {     /* a third of the image per corner, the middles stretched */
+    const Image *im = eng_image(id, NULL, NULL);
+    if (!im) return;
+    int cw = im->w / 3, ch = im->h / 3, mw = im->w - 2 * cw, mh = im->h - 2 * ch;
+    int top = ch < h / 2 ? ch : h / 2, bot = top, left = cw < w / 2 ? cw : w / 2, right = left;
+    int sxs[3] = {0, cw, cw + mw}, sws[3] = {cw, mw, cw}, sys[3] = {0, ch, ch + mh}, shs[3] = {ch, mh, ch};
+    int dxs[3] = {x, x + left, x + w - right}, dws[3] = {left, w - left - right, right}, dys[3] = {y, y + top, y + h - bot}, dhs[3] = {top, h - top - bot, bot};
+    for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++)
+        piece(pt, id, im, sxs[c] + (c == 2 ? cw - dws[2] : 0), sys[r] + (r == 2 ? ch - dhs[2] : 0), c == 1 ? sws[1] : dws[c], r == 1 ? shs[1] : dhs[r], dxs[c], dys[r], dws[c], dhs[r]);
+}
+static void draw_button3(Painter *pt, const char *id, int cel, int x, int y, int w) {    /* one cel, its 24-px end caps kept, the middle stretched */
+    int cols = 1, rows = 1; const Image *im = eng_image(id, &cols, &rows);
+    if (!im || cols < 1) return;
+    int cw = im->w / cols, chh = im->h / (rows < 1 ? 1 : rows), sx = (cel % cols) * cw, cap = 24;
+    piece(pt, id, im, sx, 0, cap, chh, x, y, cap, chh);
+    piece(pt, id, im, sx + cap, 0, cw - 2 * cap, chh, x + cap, y, w - 2 * cap, chh);
+    piece(pt, id, im, sx + cw - cap, 0, cap, chh, x + w - cap, y, cap, chh);
+}
 static void bm_draw(Painter *pt) {
     if (!g_bmenu) return;
-    pt->fill(pt, 0, 0, 800, 600, (Rgba){0, 0, 0, 128});
-    const Image *box = eng_image("IMAGE_DIALOG", NULL, NULL);
-    if (box) pt->blit(pt, "IMAGE_DIALOG", box, 0, 0, box->w, box->h, BM_BOX_X, BM_BOX_Y, NULL);
+    draw_nine(pt, "IMAGE_DIALOG", BM_X, BM_Y, BM_W, BM_H);
     const char *tid = g_bmenu == BM_CONFIRM ? "IMAGE_DIALOG_BANNER_RUSURE" : "IMAGE_DIALOG_BANNER_MENU";
     const Image *ti = eng_image(tid, NULL, NULL);
-    if (ti) pt->blit(pt, tid, ti, 0, 0, ti->w, ti->h, 400 - ti->w / 2, BM_BOX_Y + 33 - ti->h / 2, NULL);
-    if (g_bmenu == BM_CONFIRM) bm_text(pt, "FONT_MEDIUM_BOLD", "Quit to the main menu?", 400, BM_BOX_Y + 105, (Rgba){70, 45, 10, 255});
+    if (ti) pt->blit(pt, tid, ti, 0, 0, ti->w, ti->h, 398 - ti->w / 2, 211 - ti->h / 2, NULL);
+    if (g_bmenu == BM_CONFIRM) bm_text(pt, "FONT_LARGE", "Quit to the main menu?", 403, 250, (Rgba){70, 45, 10, 255});
     for (int i = 0; i < bm_count(); i++) {
         int bx, by, bw, bh; bm_button_rect(i, &bx, &by, &bw, &bh);
         int en = bm_enabled(i), over = i == g_bmenu_sel || (g_mx >= bx && g_mx < bx + bw && g_my >= by && g_my < by + bh);
-        draw_cel(pt, "IMAGE_DIALOG_BUTTON", !en ? 3 : g_bmenu_down == i ? 2 : over ? 1 : 0, bx, by);
-        bm_text(pt, "FONT_LARGE", bm_items[g_bmenu == BM_CONFIRM][i], 400, by + bh / 2, en ? (Rgba){40, 30, 0, 255} : (Rgba){80, 80, 60, 255});
+        draw_button3(pt, "IMAGE_DIALOG_BUTTON", !en ? 3 : g_bmenu_down == i ? 2 : over ? 1 : 0, bx, by, bw);
+        bm_text(pt, "FONT_LARGE", bm_items[g_bmenu == BM_CONFIRM][i], bx + bw / 2, by + bh / 2, en ? (Rgba){0, 0, 0, 255} : (Rgba){60, 60, 40, 255});
     }
 }
 static int menu_button_hit(int x, int y) {
@@ -2104,39 +2138,46 @@ static void cp_tick(void) {
     for (int i = 0; i < 3; i++) if (cb[i][0]) { eng_log("dialog: callback %s", cb[i]); call_named(cb[i], NULL, 0); }
 }
 static void cp_frame(double dt) { if (g_cp_active) g_cp_t += dt; }
+/* The layout of the owner's frame of the original (reference/native/TextBox.png, chapter 1's first dialog), measured: the screen dimmed to about half; a
+ * black band across the whole width from y 210 to 390 with the speaker's inner colour from 230 to 370; the 200x200 portrait at (20, 190) on the left
+ * (dir 1; on the right for -1, TODO(verify) against a frame); the text white with a black outline (FONT_HUGE), left-aligned from x 238, centred in the
+ * colour band; "(Click anywhere to continue.)" in the continue colour, centred under the text area, baseline ~388. OffsetPanelY moves the band. */
+static void cp_text_outlined(WWCtx *c, const char *s, int x, int y, int w, int sp) {
+    static const int ox[8] = {-1, 0, 1, -1, 1, -1, 0, 1}, oy[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
+    for (int k = 0; k < 8; k++) { c->col = (Rgba){0, 0, 0, 255}; ww_layout(c, s, x + ox[k], y + oy[k], w, sp, -1, 1); }
+    c->col = (Rgba){255, 255, 255, 255}; ww_layout(c, s, x, y, w, sp, -1, 1);
+}
 static void cp_draw(Painter *pt, Value g) {
     if (!g_cp_active || g_cp_cur >= g_ncp) return;
     const CPanel *p = &g_cpp[g_cp_cur];
-    if (g_cp_has_screen) pt->fill(pt, 0, 0, 800, 600, g_cp_screen);
-    int bx = 30, bw = 740, bh = 220, by = (600 - bh) / 2 + g_cp_yoff;        /* centred; OffsetPanelY moves it (the chapter 2 tutorial: -100, to uncover the treasures) */
-    pt->fill(pt, bx - 4, by - 4, bw + 8, bh + 8, (Rgba){20, 12, 4, 255});
-    pt->fill(pt, bx - 2, by - 2, bw + 4, bh + 4, (Rgba){p->cont.r, p->cont.g, p->cont.b, 255});
-    pt->fill(pt, bx, by, bw, bh, (Rgba){p->inner.r, p->inner.g, p->inner.b, 255});
-    int tx = bx + 20, tw = bw - 40;
+    pt->fill(pt, 0, 0, 800, 600, g_cp_has_screen ? g_cp_screen : (Rgba){0, 0, 0, 128});
+    int dy = g_cp_yoff;
+    pt->fill(pt, 0, 210 + dy, 800, 180, (Rgba){0, 0, 0, 255});
+    pt->fill(pt, 0, 230 + dy, 800, 140, (Rgba){p->inner.r, p->inner.g, p->inner.b, 255});
+    int tx = 238, tw = 800 - 238 - 20;
     Value img = table_get(cp_imgs(), vnum(g_cp_cur));
     EImg *e = img.t == T_TABLE ? img_get(hidden_id(img, "__img")) : NULL;
     if (p->has_img && e && e->state == 1) {
         int iw = img_w(e), ih = img_h(e);
-        double slide = g_cp_t < 0.3 && g_cp_page == 0 ? 1 - g_cp_t / 0.3 : 0;           /* the portrait slides in from its side (SlidePortrait) */
-        int ix = p->dir > 0 ? bx + 20 - (int)(slide * (iw + 40)) : bx + bw - 20 - iw + (int)(slide * (iw + 40)), iy = by + (bh - ih) / 2;
-        draw_img(SCREEN_GX_PTR(), e, 0, 0, iw, ih, ix, iy);
-        if (p->dir > 0) tx = bx + 20 + iw + 20;
-        tw = bw - 40 - iw - 20;
-    }
+        double slide = g_cp_t < 0.3 && g_cp_page == 0 ? 1 - g_cp_t / 0.3 : 0;           /* the portrait slides in from its side (SlidePortrait). TODO(verify) */
+        int ix = p->dir > 0 ? 20 - (int)(slide * (iw + 40)) : 800 - 20 - iw + (int)(slide * (iw + 40));
+        draw_img(SCREEN_GX_PTR(), e, 0, 0, iw, ih, ix, 190 + dy);
+        if (p->dir < 0) { tx = 20; tw = 800 - 20 - iw - 40; }
+    } else { tx = 40; tw = 720; }
     Value fv = global_v("FONT_HUGE"); EFont *f = fv.t == T_TABLE ? font_get(hidden_id(fv, "__font")) : NULL;
     if (f && g_cp_page < p->npage) {
         EGfx *gx = SCREEN_GX_PTR();
         WWCtx c; memset(&c, 0, sizeof c);
-        c.gx = gx; c.st = &gx->st[gx->depth]; c.f = &f->font; c.fid = g_man.res[f->res].id; c.col = (Rgba){255, 255, 255, 255};
-        int lines = ww_count(&f->font, p->page[g_cp_page], tw), sp = font_line_spacing(&f->font);
-        int th = lines * sp, ty = by + (bh - 30 - th) / 2;
-        ww_layout(&c, p->page[g_cp_page], tx, ty < by + 10 ? by + 10 : ty, tw, sp, 0, 1);
+        c.gx = gx; c.st = &gx->st[gx->depth]; c.f = &f->font; c.fid = g_man.res[f->res].id;
+        int sp = font_line_spacing(&f->font), lines = ww_count(&f->font, p->page[g_cp_page], tw);
+        int th = ww_height(&f->font, lines, sp), ty = 230 + dy + (140 - th) / 2;
+        cp_text_outlined(&c, p->page[g_cp_page], tx, ty, tw, sp);
     }
-    Value fm = global_v("FONT_LARGE"); EFont *f2 = fm.t == T_TABLE ? font_get(hidden_id(fm, "__font")) : NULL;
+    Value fm = global_v("FONT_MEDIUM"); EFont *f2 = fm.t == T_TABLE ? font_get(hidden_id(fm, "__font")) : NULL;
     if (f2) {
-        const char *msg = "(Click to continue.)";
+        const char *msg = "(Click anywhere to continue.)";
         PTextCtx t = {pt, (Rgba){p->cont.r, p->cont.g, p->cont.b, 255}, g_man.res[f2->res].id, &f2->font};
-        font_draw(&f2->font, msg, tx + (tw - font_string_width(&f2->font, msg)) / 2, by + bh - 14, ptext_blit, &t);
+        font_draw(&f2->font, msg, tx + (tw - font_string_width(&f2->font, msg)) / 2, 386 + dy, ptext_blit, &t);     /* the baseline */
     }
     if (g_cp_drw[0]) { char cb[96]; snprintf(cb, sizeof cb, "%s", g_cp_drw); call_named(cb, &g, 1); }
 }
@@ -2238,7 +2279,7 @@ int eng_battle_update(double dt) {
     cp_tick();             /* the original left the battle screen here (ReturnToChapterSelect) */
     double t0 = vm_gc_clock ? vm_gc_clock() : 0;
     unsigned long dropped0 = g_ts.dropped, snapped0 = g_ts.snapped;
-    int run = ticksched_advance(&g_ts, dt, BATTLE_MAX_TICKS);              /* whole 1/300 s units, 60 Hz frames snapped: 1,2,2 updates per frame (src/engine/ticksched.c) */
+    int run = ticksched_advance(&g_ts, dt * eng_zoom_time_scale(), BATTLE_MAX_TICKS);   /* T23: slow motion during the overkill zoom */              /* whole 1/300 s units, 60 Hz frames snapped: 1,2,2 updates per frame (src/engine/ticksched.c) */
     g_bst.dropped += g_ts.dropped - dropped0;
     g_bst.snapped += g_ts.snapped - snapped0;
     for (int n = 0; n < run; n++) {

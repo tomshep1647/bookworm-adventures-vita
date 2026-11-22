@@ -105,6 +105,7 @@ void gfx_fill_rect(int x, int y, int w, int h, unsigned char r, unsigned char g,
     if (!g_on_canvas) begin_canvas();
     SDL_Rect rc = {x, y, w, h};
     SDL_SetRenderDrawColor(g_ren, r, g, b, a);
+    SDL_SetRenderDrawBlendMode(g_ren, a < 255 ? SDL_BLENDMODE_BLEND : SDL_BLENDMODE_NONE);   /* a translucent fill blends (the dialog's dimming, T26), as the canvas painter does */
     SDL_RenderFillRect(g_ren, &rc);
 }
 void gfx_draw(GfxTexture *t, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh) {

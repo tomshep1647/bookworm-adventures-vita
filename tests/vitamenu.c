@@ -161,8 +161,22 @@ static void poll(void) {
     if (g_frame == 41) gfxsw_key(GFX_KEY_ENTER);
     if (g_frame == 330) gfxsw_quit();
 }
+static int g_presents;
 static void present(void *u, const uint32_t *px) {
     (void)u;
+    g_presents++;
+    {   /* VITAMENU_SHOT="N[,M...]": save those presents to build/vitamenu_shot_N.png (the intro's frames come first, T31) */
+        const char *e = getenv("VITAMENU_SHOT");
+        for (const char *q = e; q && *q; ) {
+            int n = atoi(q);
+            if (n == g_presents) {
+                char path[64]; snprintf(path, sizeof path, "build/vitamenu_shot_%d.png", n);
+                Canvas c; memset(&c, 0, sizeof c); c.px = (unsigned char *)(uintptr_t)px; c.w = SW; c.h = SH; c.cx1 = SW; c.cy1 = SH;
+                canvas_write_png(&c, path);
+            }
+            q = strchr(q, ','); if (q) q++;
+        }
+    }
     if (g_frame == 28 && !g_saved) {
         Canvas c; memset(&c, 0, sizeof c); c.px = (unsigned char *)(uintptr_t)px; c.w = SW; c.h = SH; c.cx1 = SW; c.cy1 = SH;
         canvas_write_png(&c, "build/vita-menu.png");

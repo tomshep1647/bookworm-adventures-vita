@@ -289,9 +289,10 @@ check(re.search(r"MISSING native|^FAIL", outl, re.M) is None, "T22: no missing n
 # 2q. (T23) an overkill (chapter 6, gems on): the 11-letter word on a quarter-heart enemy zooms the view (gBoard:DoZoom), the scripts get ZoomInComplete and
 #     ZoomEffectComplete, and the overkill gem goes onto a board tile.
 cl11 = ";".join("click %d %d" % (301 + (i % 4) * 50 + 25, 309 + (i // 4) * 50 + 25) for i in range(11))
-outo = run("DESCRIPTIONAMLKU", "wait 3;eval gBattleEngine.mEnemyPtr:SetHealth(0.25, 0.25);" + cl11 + ";wait 0.5;key enter;wait 3.2;eval return gBoard:DoingZoomEffect();eval return gBattleEngine.mOverkillDY;wait 6;eval return gBoard:DoingZoomEffect()", ["--start", "6:1"])
+probe = ";".join(["wait 0.5;eval return gBoard:DoingZoomEffect();eval return gBattleEngine.mOverkillDY"] * 10)
+outo = run("DESCRIPTIONAMLKU", "wait 3;eval gBattleEngine.mEnemyPtr:SetHealth(0.25, 0.25);" + cl11 + ";wait 0.5;key enter;" + probe + ";wait 6;eval return gBoard:DoingZoomEffect()", ["--start", "6:1"])
 zz = re.findall(r"DoingZoomEffect\(\) => (\w+)", outo)
-check("board: zoom toward 800,0 (an overkill)" in outo and "board: zoom done" in outo and zz == ["true", "false"], "T23: the overkill zooms in and back (%s)" % zz)
+check("board: zoom toward 800,0 (an overkill)" in outo and "board: zoom done" in outo and "true" in zz and zz[-1] == "false", "T23: the overkill zooms in and back (%s)" % zz)
 check(re.search(r"mOverkillDY => 1", outo) is not None, "T23: ZoomInComplete starts the overkill banner's float (mOverkillDY = 1)")
 check(re.search(r"MISSING native|^FAIL", outo, re.M) is None, "T23: no missing native or script error through the overkill")
 
