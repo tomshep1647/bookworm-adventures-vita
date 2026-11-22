@@ -1770,6 +1770,9 @@ static void map_enter(void) {
     mb_init();
     g_map = 1;
     ticksched_reset(&g_ts);
+    /* T29: the C++ Board widget was gone once the map was up: TreasureScreen:ContinueButtonPressed takes its timed-mode branch (BattleEngine:
+     * ContinueFromTimedModeCheckpoint) while gBoard exists. The C object stays rooted in the registry (eng_board_c); the next chapter starts a fresh engine. */
+    table_sets(L, L->globals, "gBoard", NILV);
     Value out = NILV;
     if (call_global_m("gBookManager", "ReturnToChapterSelect", args, n, &out) < 0) eng_log("map: gBookManager:ReturnToChapterSelect FAILED");
     eng_log("map: up (gBookManager:ReturnToChapterSelect: %g chapter(s) open), the curtain opens", out.t == T_NUM ? out.v.n : -1.0);

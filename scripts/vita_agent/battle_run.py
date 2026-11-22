@@ -215,11 +215,17 @@ def main():
                     txt = log_text()
                     m6 = re.search(r"^.*(?:restart: the chapter restarted|battle: chapter \d+ restarted|chapter restarted in).*$", txt[mark:], re.M)
                     if m6: break
+                    if re.search(r"hall: the hall of treasure", txt[mark:]) and not re.search(r"hall: Continue", txt[mark:]):   # T29: pick 3, Square
+                        time.sleep(3); captures("hall", 1, 0.1)
+                        for _ in range(3):
+                            press("RIGHT"); time.sleep(0.6); press("CROSS"); time.sleep(0.8)
+                        captures("hall_picked", 1, 0.1)
+                        press("SQUARE"); time.sleep(5); continue
                     if re.search(r"book \d+ is complete", txt[mark:]) and not re.search(r"book \d+'s map", txt[mark:]):
                         time.sleep(3); captures("book_end", 2, 0.5)
-                    if not re.search(r"DoCSToGameTransition", txt[mark:]): press("CROSS")
+                    if not re.search(r"DoCSToGameTransition|hall: the hall of treasure", txt[mark:]): press("CROSS")
                     time.sleep(5)
-                for l in re.findall(r"^.*(?:book \d+ is complete|book \d+'s map|DoCSToGameTransition).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
+                for l in re.findall(r"^.*(?:book \d+ is complete|book \d+'s map|DoCSToGameTransition|hall: ).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
                 captures("map_warp", 3, 0.4)
                 m6, txt = wait_for(r"battle: chapter \d+$", mark, 60)
                 say("next chapter: %s" % (m6.group(0).split("] ", 1)[-1] + " started" if m6 else "no 'battle: chapter N' line"))
