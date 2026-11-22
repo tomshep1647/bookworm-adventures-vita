@@ -460,6 +460,13 @@ static int c_GetCol(VM *Lx, Value *a, int n) { (void)Lx; int c = n > 0 ? tile_ce
 static int c_IsFalling(VM *Lx, Value *a, int n) { (void)Lx; int c = n > 0 ? tile_cell(a[0]) : -1; return vm_ret(L, vbool(c >= 0 && g_tm[c].moving && g_tm[c].falling)); }
 /* tile:Hilite(on): the hover glow on or off (the tile effects turn it off on a smashed, locked or poisoned tile; the tutorial turns it on). Sets the flag IsHilited
  * reads; the glow itself is the Lua tile's (Hilited, called by our hover code). */
+/* tile:GetFallTarget(): the y the falling tile will rest at (Attribute.lua:128 puts the first gem's arrow hint there while the tile still falls; found on the
+ * Vita, where the gem is made before the refill has landed). The target cell's top (cell_xy), where the tile will rest. TODO(verify) top vs centre. */
+static int c_GetFallTarget(VM *Lx, Value *a, int n) {
+    (void)Lx; int c = n > 0 ? tile_cell(a[0]) : -1;
+    double x = 0, y = 0; if (c >= 0) { if (g_tm[c].moving) y = g_tm[c].ty; else cell_xy(c, &x, &y); }
+    return vm_ret(L, vnum(y));
+}
 static int c_Hilite(VM *Lx, Value *a, int n) { (void)Lx; if (n > 0 && a[0].t == T_TABLE) table_sets(L, a[0].v.h, "_hil", vbool(n > 1 && a[1].t == T_BOOL && a[1].v.b)); return 0; }
 static int c_IsHilited(VM *Lx, Value *a, int n) { (void)Lx; Value v = n > 0 && a[0].t == T_TABLE ? table_gets(a[0].v.h, "_hil") : NILV; return vm_ret(L, vbool(v.t == T_BOOL && v.v.b)); }
 static int hit_grid(int x, int y) {
@@ -1676,7 +1683,7 @@ static void battle_register(void) {
         vm_setmeta(ct, cmt);
         table_sets(L, L->globals, "convpanel", vtab(ct));
     }
-    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"ScrambleUseNormalForDisabled", c_ScrambleUseNormalForDisabled}, {"DoLevelUp", c_DoLevelUp}, {"AllowTooltips", c_AllowTooltips}, {"MaxAlpha", c_MaxAlpha}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_HasOverlays}, {"IsHilited", c_IsHilited}, {"Hilite", c_Hilite}, {"LuaSetScale", c_noop}, {"IsSelected", c_false}, {"ValidateWord", c_ValidateWord}, {"DeselectAllTiles", c_DeselectAllTiles}, {"RehupMouse", c_RehupMouse}, {"AddOverlayCallback", c_AddOverlayCallback}, {"RemoveOverlayCallback", c_RemoveOverlayCallback}, {"CursorIsOverGrid", c_false}, {"GetRow", c_GetRow}, {"GetCol", c_GetCol}, {"IsFalling", c_IsFalling},
+    static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"ScrambleUseNormalForDisabled", c_ScrambleUseNormalForDisabled}, {"DoLevelUp", c_DoLevelUp}, {"AllowTooltips", c_AllowTooltips}, {"MaxAlpha", c_MaxAlpha}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_false}, {"IsPaused", c_false}, {"HasOverlays", c_HasOverlays}, {"IsHilited", c_IsHilited}, {"Hilite", c_Hilite}, {"LuaSetScale", c_noop}, {"IsSelected", c_false}, {"ValidateWord", c_ValidateWord}, {"DeselectAllTiles", c_DeselectAllTiles}, {"RehupMouse", c_RehupMouse}, {"AddOverlayCallback", c_AddOverlayCallback}, {"RemoveOverlayCallback", c_RemoveOverlayCallback}, {"CursorIsOverGrid", c_false}, {"GetRow", c_GetRow}, {"GetCol", c_GetCol}, {"IsFalling", c_IsFalling}, {"GetFallTarget", c_GetFallTarget},
                                 {"CreateTile", c_CreateTile}, {"DeleteTile", c_DeleteTile}, {"Scramble", c_Scramble}, {"GetRandomizedTiles", c_GetRandomizedTiles},
                                 /* the BookManager widget (the map, T10) */
                                 {"SetButtonState", c_SetButtonState}, {"GetButtonX", c_GetButtonX}, {"GetButtonY", c_GetButtonY}, {"GetButtonW", c_GetButtonW}, {"GetButtonH", c_GetButtonH},
