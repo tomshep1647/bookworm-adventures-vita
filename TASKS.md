@@ -185,6 +185,13 @@ by the agent): chapter 6's Hephaestus dialog (4 pages), read through, the free g
 Also found on the way: the Vita's profile had finished Book 1, so a start found no open chapter (now: the first book with one), and a debug start reopens its
 chapter.
 
+## T28. The Sphinx's riddles (the owner, 2026-11-22) [done]
+The owner: answering just needs the answer on the 4x4. The exe calls gBattleEngine:GetCreaturePuzzleWord, so the C++ board used it: after the battle start,
+each refill and scramble, the answer's missing letters go onto tiles whose letters it can spare (puzzle_ensure; "riddle: the answer is now X" is logged).
+The board is logged at each of Lex's turns ("board now:"). attack_test T28 (all answers spellable, the fight is won). Ran on the Vita (driven by the agent),
+--start 2:4:1: the riddle dialog, SKY, WALL, FIST, TRUTH, WATER (1-3 letters placed each time), the Sphinx died, Sinbad's dialog. Device loop: spells the
+answer; retries a turn whose taps came during an intro.
+
 ## T27. The curtain at startup (the owner, 2026-11-22)
 The original plays the curtain animation when the game starts, before the main menu appears. Ours shows the menu at once. Add the curtain opening onto the
 menu at startup (curtain.c already does the battle's).
