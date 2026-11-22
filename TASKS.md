@@ -70,11 +70,16 @@ Check: X on Menu opens it, resume and quit work; device screenshots.
 The panel right of the grid shows the enemy's attack symbols without their descriptions; the original writes each attack's name/description next to its
 symbol (reference/16 shows the layout). Find what draws that text (scripts or C++) and draw it.
 Check: PC frame and device screenshot of the panel next to reference/16.
+Status: done. Cause: our WriteWordWrapped read its last argument (true) as "measure only" and drew nothing; it now means "centre vertically in the
+height" (TODO(verify)). The enemy's summary box: measuring (GetWordWrappedHeight) and drawing now share one wrap, and any text taller than its box is
+logged ("text overruns its box"); no overrun in any Book 1 enemy on PC. Ran on the Vita (driven by the agent): the boss's panel with both attacks named.
 
 ## T13. Status-effect turn counters on Lex (the owner, 2026-11-22)
 An affliction on Lex (e.g. the boss's burn in chapter 1) shows a small number next to its symbol: the turns left. Different enemies give different numbers
 of turns/stacks. Find where the scripts keep the count (status effect objects) and draw it the way the original does.
 Check: headless run with a burn on Lex: the number shows and counts down per turn; device screenshot.
+Status: done. The scripts draw it (EffectAnimDraw); ours lacked DrawString with a number and GetColorizedAlpha. Ran on the Vita (driven by the agent):
+the burn icon with its 2.
 
 ## T14. The boss battle animation glitch (the owner, 2026-11-22)
 On one device run the boss battle's animation was wrong: the owner says the intro's revolving text was flipped. That text is drawn with DrawImageRotated(F)
@@ -86,6 +91,11 @@ The agent plays poorly (stale board reads, long words it cannot finish in time; 
 installing). Add debug-mode shortcuts so a device run can jump to a given enemy or the chapter's end instead of playing every turn.
 Status: done (--start C:E, --quick; docs/vita_agent.md). PC: attack_test T15. Ran on the Vita (driven by the agent), 2026-11-22: --start 1:5 --quick:
 enemy 5, the boss, the chapter's end, the map, Continue, chapter 2 started (restart 6.2 s), no missing natives.
+
+## T16. Later chapters: errors found by the --start sweep (2026-11-22)
+Chapter 4 enemy 1: missing CObj:ScrambleUseNormalForDisabled. Chapter 6 enemy 1: missing CObj:MaxAlpha. Chapter 7 enemies 2-6: one enemy class is not
+loaded (script errors every frame); check whether this is only a --start artifact (the chapter's earlier enemies load it) or real.
+Check: the sweep (build/battle --start C:E for Book 1) shows no MISSING and no FAIL.
 
 ## Needs the owner (do not attempt, write NEEDS_HUMAN.md and stop)
 Reference clips from the original game, Vita config or plugin changes, any decision

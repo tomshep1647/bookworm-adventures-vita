@@ -202,6 +202,13 @@ check(re.search(r"^eval: return gBattleEngine\.mEnemyPtr\.mName => Polydamas \(B
       re.search(r"^eval: return gBattleEngine\.mStageNum => 6$", out15, re.M) is not None and re.search(r"MISSING native|^FAIL", out15, re.M) is None,
       "T15: --start 1:6 starts at the boss (stage 6), no errors")
 
+# 2l. (T12, T13) the boss's panel and his burn: the attacks' lore and the summary are drawn without overrunning their boxes; after his reply Lex carries a
+#     status effect whose icon draws its turns left (DrawString with a number, GetColorizedAlpha), with no missing native
+out13 = run("DESCRIPTIONAMLKU", "eval gBattleEngine.mEnemyPtr:SetHealth(500, 500);autoword;wait 0.6;key enter;wait 9;eval return gBattleEngine.mPlayerPtr.mStatusEffects[0];wait 1", ["--start", "1:6"])
+check(re.search(r"^eval: return gBattleEngine\.mPlayerPtr\.mStatusEffects\[0\] => table", out13, re.M) is not None, "T13: the boss's reply leaves a status effect on Lex")
+check(re.search(r"MISSING native|^FAIL", out13, re.M) is None, "T13: the status icon with its turns left draws without a missing native or script error")
+check("text overruns its box" not in out13 and "text overruns its box" not in out15, "T12: the boss's attack lore and summary fit their boxes")
+
 # 3. (M6) the used cells are refilled: the board line printed after the attack has 16 letters and no gap
 m = re.search(r"^board: ([A-Z.]{16})$", out11, re.M)
 if "--no-refill" not in sys.argv:

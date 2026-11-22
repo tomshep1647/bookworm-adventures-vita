@@ -1009,21 +1009,7 @@ static int text_width(const Font *f, const char *s, int len) {     /* the width 
     b[k] = 0;
     return font_string_width(f, b);
 }
-static int wrap_lines(const Font *f, const char *s, int width) {
-    int lines = 1, x = 0, sp = font_string_width(f, " ");
-    const char *p = s;
-    while (*p) {
-        if (*p == '\n') { lines++; x = 0; p++; continue; }
-        if (*p == ' ') { x += sp; p++; continue; }
-        const char *e = p; char w[256]; size_t k = 0;
-        while (*e && *e != ' ' && *e != '\n') { if (k < sizeof w - 1) w[k++] = *e; e++; }
-        w[k] = 0;
-        int ww = text_width(f, w, (int)k);
-        if (x > 0 && x + ww > width) { lines++; x = 0; }
-        x += ww; p = e;
-    }
-    return lines;
-}
+static int ww_count(const Font *f, const char *s, int width);     /* lines of the shared wrap (ww_layout, below) */
 static int a_GetWordWrappedHeight(VM *Lx, Value *a, int n) {   /* (self, text, width, spacing, font) */
     (void)Lx;
     const char *s = str_arg(a, n, 1);
@@ -1031,7 +1017,7 @@ static int a_GetWordWrappedHeight(VM *Lx, Value *a, int n) {   /* (self, text, w
     if (!s || !f) return vm_ret(L, vnum(0));
     int sp = (int)num_arg(a, n, 3, -1);
     if (sp < 0) sp = font_line_spacing(&f->font);
-    return vm_ret(L, vnum(wrap_lines(&f->font, s, (int)num_arg(a, n, 2, 0)) * sp));
+    return vm_ret(L, vnum(ww_count(&f->font, s, (int)num_arg(a, n, 2, 0)) * sp));
 }
 /* ---- more graphics calls the battle uses ---- */
 /* SetScale(sx, sy, pivotX, pivotY): the following draws are scaled about the pivot (tiles pop up when hovered). Part of the state stack. */
@@ -1107,6 +1093,34 @@ static void ww_line(WWCtx *c, const char *s, int len, int x, int y, int width, i
         i++;
     }
 }
+/* the wrap shared by drawing and measuring (a_GetWordWrappedHeight, via ww_layout with draw = 0): greedy at `width`, '\n' breaks, colour codes have no
+ * width. Returns the number of lines. One implementation, so a box sized by GetWordWrappedHeight holds what WriteWordWrapped draws (T12: the enemy's
+ * summary box). */
+static int ww_layout(WWCtx *c, const char *s, int x, int y0, int width, int sp, int just, int draw) {
+    const Font *f = c->f;
+    int base = y0 + font_ascent(f), lines = 0, spw = font_string_width(f, " ");
+    const char *p = s, *ls = s; int lw = 0, ll = 0;                /* current line: start, width so far, length */
+    while (1) {
+        const char *e = p; int ww;
+        while (*e && *e != ' ' && *e != '\n') e++;
+        ww = text_width(f, p, (int)(e - p));
+        if (ll > 0 && lw + spw + ww > width) { if (draw) ww_line(c, ls, ll, x, base + lines * sp, width, just); lines++; ls = p; lw = ww; ll = (int)(e - p); }
+        else { lw += (ll > 0 ? spw : 0) + ww; ll = (int)(e - ls); }
+        p = e;
+        if (*p == '\n') { if (draw) ww_line(c, ls, ll, x, base + lines * sp, width, just); lines++; p++; ls = p; lw = 0; ll = 0; if (!*p) break; continue; }
+        if (!*p) { if (draw) ww_line(c, ls, ll, x, base + lines * sp, width, just); lines++; break; }
+        p++;                                                   /* the space */
+        if (ll == 0) ls = p;
+    }
+    return lines;
+}
+static int ww_count(const Font *f, const char *s, int width) { WWCtx c; memset(&c, 0, sizeof c); c.f = f; return ww_layout(&c, s, 0, 0, width, 1, -1, 0); }
+/* g:WriteWordWrapped(text, x, y, width, height, lineSpacing, justification [, centred]) -> the height used. justification -1 left, 0 centred, 1 right.
+ * The last argument (20 call sites pass true, 31 false, 26 nothing): true where the text is meant to sit inside a box of the given height whose top is y
+ * (an attack's lore plate, a banner), false where it is top-aligned (often with a "no limit" height such as 2332): read as "centre vertically in the
+ * height". TODO(verify) against a native screenshot of a lore plate. (Before T12 it was read as "measure only, do not draw", which hid the attacks'
+ * descriptions.) */
+int eng_ww_overrun;        /* texts drawn taller than their box (logged once per text) */
 static int g_WriteWordWrapped(VM *Lx, Value *a, int n) {
     (void)Lx; EGfx *gx = self_gfx(a, n);
     char nb[64];
@@ -1115,23 +1129,21 @@ static int g_WriteWordWrapped(VM *Lx, Value *a, int n) {
     GState *st = &gx->st[gx->depth];
     EFont *f = font_get(st->font);
     if (!f) return 0;
-    int x = (int)num_arg(a, n, 2, 0), y = (int)num_arg(a, n, 3, 0), width = (int)num_arg(a, n, 4, 0), sp = (int)num_arg(a, n, 6, -1), just = (int)num_arg(a, n, 7, -1);
-    int measure = n > 8 && a[8].t == T_BOOL && a[8].v.b;
+    int x = (int)num_arg(a, n, 2, 0), y = (int)num_arg(a, n, 3, 0), width = (int)num_arg(a, n, 4, 0), height = (int)num_arg(a, n, 5, 0);
+    int sp = (int)num_arg(a, n, 6, -1), just = (int)num_arg(a, n, 7, -1);
+    int centre = n > 8 && a[8].t == T_BOOL && a[8].v.b;
     if (sp < 0) sp = font_line_spacing(&f->font);
     WWCtx c = {gx, st, &f->font, g_man.res[f->res].id, st->color};
-    int base = y + font_ascent(&f->font), lines = 0, spw = font_string_width(&f->font, " ");
-    const char *p = s, *ls = s; int lw = 0, ll = 0;                /* current line: start, width so far, length */
-    while (1) {
-        const char *e = p; int ww;
-        while (*e && *e != ' ' && *e != '\n') e++;
-        ww = text_width(&f->font, p, (int)(e - p));
-        if (ll > 0 && lw + spw + ww > width) { if (!measure) ww_line(&c, ls, ll, x, base + lines * sp, width, just); lines++; ls = p; lw = ww; ll = (int)(e - p); }
-        else { lw += (ll > 0 ? spw : 0) + ww; ll = (int)(e - ls); }
-        p = e;
-        if (*p == '\n') { if (!measure) ww_line(&c, ls, ll, x, base + lines * sp, width, just); lines++; p++; ls = p; lw = 0; ll = 0; if (!*p) break; continue; }
-        if (!*p) { if (!measure) ww_line(&c, ls, ll, x, base + lines * sp, width, just); lines++; break; }
-        p++;                                                   /* the space */
-        if (ll == 0) ls = p;
+    int lines = ww_layout(&c, s, x, y, width, sp, just, 0);
+    if (centre) y += (height - lines * sp) / 2;
+    c.col = st->color;
+    ww_layout(&c, s, x, y, width, sp, just, 1);
+    if (!centre && height > 0 && lines * sp > height + 2) {
+        static unsigned long seen[64]; static int ns;
+        unsigned long hsh = 5381; for (const char *q = s; *q; q++) hsh = hsh * 33 + (unsigned char)*q;
+        int known = 0; for (int i = 0; i < ns; i++) if (seen[i] == hsh) known = 1;
+        if (!known) { if (ns < 64) seen[ns++] = hsh; eng_ww_overrun++;
+            eng_log("text overruns its box: %d lines x %d px = %d px in a box of %d px (width %d, at %d,%d)", lines, sp, lines * sp, height, width, x, y); }
     }
     return vm_ret(L, vnum(lines * sp));
 }

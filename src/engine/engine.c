@@ -376,6 +376,13 @@ static int g_PolyFillAA(VM *Lx, Value *a, int n) {
     }
     return 0;
 }
+/* g:GetColorizedAlpha() -> the alpha images are drawn with: the colour's alpha while colorizing (EffectAnimDraw fades the turns-left number with its icon;
+ * it calls this only when GetColorizeImages() is true). TODO(verify) the value when not colorizing (255 here). */
+static int g_GetColorizedAlpha(VM *Lx, Value *a, int n) {
+    (void)Lx; EGfx *gx = self_gfx(a, n);
+    GState *s = gx ? &gx->st[gx->depth] : NULL;
+    return vm_ret(L, vnum(s && s->colorize ? s->color.a : 255));
+}
 static int g_SetColorizeImages(VM *Lx, Value *a, int n) {
     (void)Lx; EGfx *gx = self_gfx(a, n);
     if (gx) gx->st[gx->depth].colorize = n > 1 && a[1].t == T_BOOL ? a[1].v.b : 0;
@@ -622,6 +629,8 @@ static void ptext_blit(void *ctx, const Image *img, int sx, int sy, int sw, int 
 static int g_DrawString(VM *Lx, Value *a, int n) {
     (void)Lx; EGfx *gx = self_gfx(a, n);
     const char *s = str_arg(a, n, 1);
+    char nb[40];
+    if (!s && n > 1 && a[1].t == T_NUM) s = vm_tostr(L, a[1], nb, sizeof nb);   /* a number (T13: EffectAnimDraw writes int(turns_left), the turns left on a status icon) */
     if (gx && gx_screen(gx) && s && g_pt) {
         GState *st = &gx->st[gx->depth];
         EFont *f = font_get(st->font);
@@ -1012,7 +1021,7 @@ static void register_all(void) {
         {"SetFont", g_SetFont}, {"DrawImage", g_DrawImage}, {"DrawImageCel", g_DrawImageCel},
         {"DrawString", g_DrawString}, {"SetScale", g_SetScale}, {"DrawImageTiled", g_DrawImageTiled}, {"DrawImageBox", g_DrawImageBox},
         {"WriteWordWrapped", g_WriteWordWrapped}, {"DrawImageRotated", g_DrawImageRotated}, {"DrawImageRotatedF", g_DrawImageRotated},
-        {"DrawImageMirror", g_DrawImageMirror}, {NULL, NULL}};
+        {"DrawImageMirror", g_DrawImageMirror}, {"GetColorizedAlpha", g_GetColorizedAlpha}, {NULL, NULL}};
     static const Reg cobj_m[] = {{"SetState", c_SetState}, {"GetState", c_GetState}, {"GetWidget", c_GetWidget}, {"RegisterObject", c_noop}, {NULL, NULL}};
     static const Reg app_m[] = {{"GetImage", a_GetImage}, {"MakeGrayscale", a_MakeGrayscale}, {"MakeSepia", a_MakeSepia}, {"StartLoadChapterResources", a_StartLoadChapterResources}, {NULL, NULL}};
     /* audio: silent until there is a sound layer (logged once each) */
