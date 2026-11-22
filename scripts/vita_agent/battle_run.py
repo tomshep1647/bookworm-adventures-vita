@@ -19,7 +19,7 @@ QUICK = "--quick" in sys.argv                                                   
 START = sys.argv[sys.argv.index("--start") + 1] if "--start" in sys.argv else ""                 # T15: the run began at CHAPTER:ENEMY (vita_agent_test.sh uploaded the start file)
 if CHAPTER and START:                                                                 # started at enemy E: the enemies left (chapters of 6; Book 1 ch. 10 has 6)
     _p = START.split(":"); _e = int(_p[2] if len(_p) >= 3 else _p[1])
-    ENEMIES = 6 - (_e - 1)
+    ENEMIES = max(1, 6 - (_e - 1))
 MENU = "--menu" in sys.argv                                                               # T9: the battle menu: open, Circle, Quit -> are you sure -> YES, the main menu, Adventure again
 DEFEAT = "--defeat" in sys.argv                                                           # debug mode + Triangle: Lex at a quarter heart; the enemy's reply is a defeat and the chapter restarts
 SHORT = "--short" in sys.argv or DEFEAT                                                                  # the best 3-letter word each turn, so the enemy lives and attacks (T4)
@@ -199,8 +199,13 @@ def main():
                 txt = log_text()
                 if not re.search(r"battle over: ", txt[mark:]): press("CROSS")
                 captures("chapter_curtain", 8, 0.3)
-                m4, txt = wait_for(r"battle over: .*", mark, 30)
-                say("chapter: %s" % (m4.group(0).split("] ", 1)[-1] if m4 else "no 'battle over' line within 30 s"))
+                m4, t0 = None, time.time()               # the chapter's end can run a cutscene with dialogs first (chapter 5: Hephaestus): read them
+                while time.time() - t0 < 180 and not m4:
+                    txt = log_text()
+                    if dialog_open(txt[mark:]): txt = clear_dialog()
+                    m4 = re.search(r"^.*battle over: .*$", txt[mark:], re.M)
+                    if not m4: time.sleep(3)
+                say("chapter: %s" % (m4.group(0).split("] ", 1)[-1] if m4 else "no 'battle over' line within 3 minutes"))
                 if not m4: return 1
                 # T10: the map comes up behind the curtain, Cross = Continue, Lex warps, the curtain closes and chapter 2 starts behind it
                 m5, txt = wait_for(r"map: up .*", mark, 30)
