@@ -66,6 +66,23 @@ Check: headless chapter run ends with XP > 0 (or a level-up); device screenshot 
 The Menu button only logs. Build the pause menu the scripts expect (resume, quit to the main menu); reference/14 and 15 show it.
 Check: X on Menu opens it, resume and quit work; device screenshots.
 
+## T12. Enemy attack descriptions (the owner, 2026-11-22)
+The panel right of the grid shows the enemy's attack symbols without their descriptions; the original writes each attack's name/description next to its
+symbol (reference/16 shows the layout). Find what draws that text (scripts or C++) and draw it.
+Check: PC frame and device screenshot of the panel next to reference/16.
+
+## T13. Status-effect turn counters on Lex (the owner, 2026-11-22)
+An affliction on Lex (e.g. the boss's burn in chapter 1) shows a small number next to its symbol: the turns left. Different enemies give different numbers
+of turns/stacks. Find where the scripts keep the count (status effect objects) and draw it the way the original does.
+Check: headless run with a burn on Lex: the number shows and counts down per turn; device screenshot.
+
+## T14. The boss battle animation glitch (the owner, 2026-11-22)
+On one device run the boss battle's animation was wrong. NEEDS_HUMAN asks which part (intro, attack, death) and what it looked like.
+
+## T15. A better device loop
+The agent plays poorly (stale board reads, long words it cannot finish in time; fixed: the board is re-read each turn, the old app is closed before
+installing). Add debug-mode shortcuts so a device run can jump to a given enemy or the chapter's end instead of playing every turn.
+
 ## Needs the owner (do not attempt, write NEEDS_HUMAN.md and stop)
 Reference clips from the original game, Vita config or plugin changes, any decision
 between two designs.

@@ -107,6 +107,9 @@ def main():
     dead = 0
     if DEFEAT: return defeat(board, words, txt)
     for turn in range(1, TURNS + 1):
+        txt = log_text()
+        latest = re.findall(r"(?:the 4x4 board|refilled:) ([A-Z]{16})", txt)   # the board as it is now: an attack made while we waited (a stage change) refills it
+        if latest and latest[-1] != board: say("turn %d: the board changed while waiting: %s -> %s" % (turn, board, latest[-1])); board = latest[-1]
         mark = len(txt)
         b = best_word(board, words)
         if not b: say("turn %d: no word on %s" % (turn, board)); return 1

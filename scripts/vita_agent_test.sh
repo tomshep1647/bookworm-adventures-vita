@@ -17,6 +17,8 @@ make vita
 # runs need the persistent server (crash dumps, log watches and runs live there); it prints already_running if one is up
 "$VA" serve > "$OUT/serve.log" 2>&1 &
 sleep 3
+# 0. close the game if a previous run left it running: installing over a running app fails (native_result 0x80010013, 2026-11-22)
+"$VA" app close BKWM00001 > /dev/null 2>&1 || true
 # 1. install the VPK, launch it and wait until the menu loop is up (the run leaves the app running)
 "$VA" run start scripts/vita_agent/run_boot.json --yes > "$OUT/run_start.json"
 phase() { "$VA" run status > "$OUT/run_status.json"; python3 -c "import json,sys; d=json.load(open(sys.argv[1])); r=d.get('result', d); print((r or {}).get('phase', 'none'))" "$OUT/run_status.json"; }
