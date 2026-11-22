@@ -1842,7 +1842,7 @@ static void map_draw(Painter *pt, Value g) {
         pt->blit(pt, g_mb_img[id], im, cel * w, 0, w, im->h, (int)g_mb[id].x, (int)g_mb[id].y, NULL);
     }
     overlays_draw(g);        /* T25: the widget's overlay callbacks over the map (the end-of-book scene: gBookManager:DrawEndBookScene) */
-    if (g_map == 3) call_global_m("gTreasureScreen", "DrawOverlay", &g, 1, NULL);
+    /* not gTreasureScreen:DrawOverlay: it is a black fill at alpha 160 over everything, the dimming under a dialog over the hall (the Vita frames were dark) */
 }
 static int map_continue(void) {
     Value bm = global_v("gBookManager"), ok = NILV;

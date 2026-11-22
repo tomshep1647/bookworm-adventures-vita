@@ -185,13 +185,15 @@ by the agent): chapter 6's Hephaestus dialog (4 pages), read through, the free g
 Also found on the way: the Vita's profile had finished Book 1, so a start found no open chapter (now: the first book with one), and a debug start reopens its
 chapter.
 
-## T29. The hall of treasure (T10 step 3, 2026-11-22) [works on PC]
+## T29. The hall of treasure (T10 step 3, 2026-11-22) [done]
 TreasureScreen widget (DoTreasureTransition -> Setup/SlideIn; Update/Draw/DrawOverlay; clicks -> MouseDown with SexyApp's button numbers 0 left / 1 right;
 Continue -> ContinueButtonPressed + SlideOut; DoChapterTransition starts the chapter). Fixed: profile.GetTableSize returns (size, ok): SetupChapter tests both,
 so the hall was never chosen. Pad: D-pad steps through the treasures, Cross picks/drops, Square = Continue. PC: the Vita's profile (4 treasures after
 chapter 5) -> the Treasure Room, three picks, Continue -> chapter 6. Owed: (1) ContinueButtonPressed takes its timed-mode branch because our gBoard
-outlives the battle (FAIL at BattleEngine.lua:5600, missing App:EnableBoardForTMCheckpointContinuation; the chapter still starts): clear gBoard when the
-battle ends, or report it absent; (2) a test in attack_test; (3) the Vita run; (4) Back to the map.
+outlives the battle: fixed, gBoard is cleared when the map comes up; (2) a test in attack_test (needs a profile with 4+ treasures; the tests cannot make
+one yet); (3) done: ran on the Vita (driven by the agent), --chapter --start 1:5:7 --quick: Cerberus, Hephaestus's dialog, the map, the Treasure Room
+(5 treasures), three picked with the pad, Enter, chapter 6; (4) Back to the map. The hall was dark at first: we drew gTreasureScreen:DrawOverlay every
+frame, a black fill at alpha 160 meant for under a dialog; no longer drawn.
 
 ## T28. The Sphinx's riddles (the owner, 2026-11-22) [done]
 The owner: answering just needs the answer on the 4x4. The exe calls gBattleEngine:GetCreaturePuzzleWord, so the C++ board used it: after the battle start,
@@ -204,7 +206,8 @@ answer; retries a turn whose taps came during an intro.
 The original plays the curtain animation when the game starts, before the main menu appears. Ours shows the menu at once. Add the curtain opening onto the
 menu at startup (curtain.c already does the battle's).
 Status: built (Vita app: the curtain starts closed and opens as the menu loop starts). The agent cannot catch it (the boot is detected through the log, after
-the opening). Owed: the owner's look; whether the original showed the loading banner/bar on the closed curtain first.
+the opening). Owed: the owner's look; whether the original showed the loading banner/bar on the closed curtain first. reference/11 (labelled the treasure
+room) is in fact the curtain opening over the main menu: the menu shows through between the halves.
 
 ## T21. The sea's animation in chapter 3 is broken (the owner, 2026-11-22) [done]
 Chapter 3's arena (The Wandering Rocks, the ship's deck): the sea's animation is wrong. Find the arena script and what draws/moves the sea (layers, offsets,
