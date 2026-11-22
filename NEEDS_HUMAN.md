@@ -24,3 +24,8 @@ When a word does far more damage than the enemy has left ("Whomped!", "Vanquishe
 how far, how fast and for how long are guesses. A short clip (phone video is fine) of one overkill from chapter 6 on would let me match it.
 
 ## 7. Done: chapter 3's sail (the owner: looks good)
+
+## 8. When convenient: a story dialog in the original (T26)
+The story dialogs now show (Cassandra, Hephaestus, ...: portrait, text, "(Click to continue.)"), but their box is my design: the original drew it in code, not
+from an image. A screenshot of any dialog in the original (e.g. the start of chapter 2 or 6) would let me match the box, the portrait's place and the fonts.
+Mine: build/device/dialog_1.jpg (the continue line is hard to read in Hephaestus's colours).

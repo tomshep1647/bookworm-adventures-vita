@@ -176,6 +176,15 @@ Debug: --prior-done (PC) / BOOK:CHAPTER:ENEMY:1 (Vita) marks the book's earlier 
 (Port of Alexandria, the Cutthroat; the Medusa Bust treasure carried over), no errors. Owed: the book intro cutscenes (Book2Intro.swf is not in the pak:
 the scripts fall back to the curtain), Book 2/3's ends; the conversation panel (every story dialog is skipped so far).
 
+## T26. The conversation panel (2026-11-22) [done, layout to match]
+convpanel.* built (was: every dialog skipped): panels and pages with the speaker's inner/continue colours and portrait (IMAGE_TUT_PIC_*), paged by a click or
+Cross, the callbacks (finished, generic completion, inactive; update, draw, started, disappearing) as the scripts set them; New() drops the old panel's callbacks;
+Activate() on a showing panel keeps the page (the chapter 2 tutorial re-activates it every update). Drawn over the battle and the map; the board waits.
+build/battle skips dialogs unless --dialogs (the older tests assume it); attack_test T26. The device loop reads them through (Cross). Ran on the Vita (driven
+by the agent): chapter 6's Hephaestus dialog (4 pages), read through, the free gem and the fight followed. Layout, fonts and colours are guesses: NEEDS_HUMAN 8.
+Also found on the way: the Vita's profile had finished Book 1, so a start found no open chapter (now: the first book with one), and a debug start reopens its
+chapter.
+
 ## T27. The curtain at startup (the owner, 2026-11-22)
 The original plays the curtain animation when the game starts, before the main menu appears. Ours shows the menu at once. Add the curtain opening onto the
 menu at startup (curtain.c already does the battle's).
