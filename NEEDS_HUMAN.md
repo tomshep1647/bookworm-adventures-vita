@@ -13,3 +13,8 @@ it after chapter 1 with 1 treasure. If you can, check in the original: after cha
 
 ## 4. When convenient
 A screenshot of the closed curtain with the loading bar in the original: the banner and bar placement is a guess (the curtain itself matches your frames).
+
+## 5. When convenient: the in-game menu (T9)
+The battle's Menu button now opens a menu (Options / Quit To Main Menu / Return To Game, then "Are you sure?" YES / NO) built from the game's own dialog art,
+but where things sit is my guess: reference/14 and 15 turned out to be battle frames from Volume 2. A screenshot of the original's menu over a battle, and of
+"Are you sure?", would let me match it. Device screenshots of mine: build/device/menu_open.jpg, build/device/menu_confirm.jpg.

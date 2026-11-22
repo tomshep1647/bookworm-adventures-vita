@@ -55,7 +55,8 @@ Status: steps 1, 2 and 4 done on PC (attack_test T10; docs/battle_plan.md 16). O
 ## T8. Save and load the profile
 The profile lives in memory only (profile:Save is a stub). Write it to ux0:data/bookworm (PC: build/), load it at start.
 Check: a test saves, restarts the engine and reads the same values; on the Vita XP/level survive closing the app.
-Status: done on PC (attack_test T8; docs/battle_plan.md 17). Owed: the Vita check (close the app from the home screen, start again).
+Status: done on PC (attack_test T8; docs/battle_plan.md 17). Ran on the Vita (driven by the agent), 2026-11-22: a new launch loaded
+ux0:data/bookworm/profile.dat and Adventure opened chapter 3 (chapters 1 and 2 done in earlier runs). Owed: XP/level surviving a close from the home screen.
 
 ## T11. XP through chapter 1
 In our runs Lex's XP stays 0 through the whole chapter (XPLevel 1). AllowXPBar is unset because the tutorial is skipped; find what awards XP in the scripts
@@ -67,6 +68,10 @@ type 1) and its callback sets AllowXPBar; our skipped dialog fires it, and the n
 ## T9. The battle menu
 The Menu button only logs. Build the pause menu the scripts expect (resume, quit to the main menu); reference/14 and 15 show it.
 Check: X on Menu opens it, resume and quit work; device screenshots.
+Status: done. Built from the pak's dialog parts (box, "Menu" / "Are you sure?" titles, dialog buttons); the game pauses under it; Options is grey (not built);
+Quit saves the profile, closes the curtain and returns to the main menu, and Adventure starts a fresh engine. attack_test T9. Ran on the Vita (driven by the
+agent, --menu): open, Circle, Quit -> are you sure -> YES, the main menu, Adventure: chapter 3 again in 5.6 s, no errors. Placement and fonts are guesses
+(reference/14 and 15 are battle frames from Volume 2, not the menu): NEEDS_HUMAN asks for a frame. Owed: the Options screen.
 
 ## T12. Enemy attack descriptions (the owner, 2026-11-22)
 The panel right of the grid shows the enemy's attack symbols without their descriptions; the original writes each attack's name/description next to its
