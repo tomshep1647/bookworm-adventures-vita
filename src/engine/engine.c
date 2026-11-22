@@ -1173,7 +1173,13 @@ static Value lookup(const char *path) {
     Value cur = vtab(L->globals);
     for (char *tok = strtok(buf, "."); tok; tok = strtok(NULL, ".")) {
         if (cur.t != T_TABLE) return NILV;
-        cur = table_gets(cur.v.h, tok);
+        Value v = table_gets(cur.v.h, tok);
+        if (v.t == T_NIL) {      /* a miss ignores case: Book1 hands its cutscenes the callback "Book1.CutscenePAMListener" and defines CutScenePAMListener
+                                  * (the chapter 4/5/10 cutscenes ran in the original, so its engine found it). TODO(verify) the exact rule. */
+            Value k = NILV, ok, ov;
+            while (table_next(cur.v.h, k, &ok, &ov)) { k = ok; if (ok.t == T_STR && strcasecmp(ok.v.s->s, tok) == 0) { v = ov; break; } }
+        }
+        cur = v;
     }
     return cur;
 }

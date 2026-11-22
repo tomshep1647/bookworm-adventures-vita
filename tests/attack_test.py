@@ -301,5 +301,15 @@ outy = run("DESCRIPTIONAMLKU", "wait 1;eval return gBattleEngine.mPlayerPtr.mY;e
 yy = re.findall(r"mPlayerPtr\.m[Yy] => (\S+)", outy)
 check(len(yy) == 2 and yy[0] == yy[1] and yy[0] != "nil", "T24: `my` reads mY (%s)" % yy)
 
+# 2s. (T25) Book 1's end: Medusa (10:6, chapters 1-9 done) dies, the Cassandra cutscene runs through (its listener is Book1.CutScenePAMListener, named
+#     "CutscenePAMListener": callbacks resolve ignoring case; its dialogs call "gBookManager.mSelectedBook:Cue..."), the map comes up, the book is complete
+#     (DoEndOfBookSequence: the stats scene), Cross continues to Book 2's map, Cross again starts Book 2's first fight.
+cl11b = ";".join("click %d %d" % (301 + (i % 4) * 50 + 25, 309 + (i // 4) * 50 + 25) for i in range(11))
+outb = run("DESCRIPTIONAMLKU", "wait 3;eval gBattleEngine.mPlayerPtr:SetHealth(40, 40);eval gBattleEngine.mEnemyPtr:SetHealth(0.25, 0.25);" + cl11b + ";wait 0.5;key enter" + ";wait 5;key cross" * 9 + ";wait 12;eval return gBattleEngine.mEnemyPtr.mName", ["--start", "10:6", "--prior-done"])
+for want, what in (("CueCassCutscenePart3", "the cutscene reaches its third part"), ("map: book 1 is complete (CurrentBook 2): gBookManager:DoEndOfBookSequence", "the book-complete scene"),
+                   ("map: book 2's map", "Book 2's map after the scene"), ("mEnemyPtr.mName => Cutthroat", "Book 2's first enemy")):
+    check(want in outb, "T25: %s (%s)" % (what, want))
+check(re.search(r"MISSING native|^FAIL|not a function", outb, re.M) is None, "T25: no missing native, script error or unresolved callback through Book 1's end")
+
 print("attack_test: %d failed" % fails)
 sys.exit(fails)

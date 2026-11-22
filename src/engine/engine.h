@@ -67,6 +67,7 @@ int eng_battle_restart_wanted(void);                /* the curtain is closed and
 int eng_restart(const char *data, void (*progress)(double), char *err, int errsz);   /* a fresh engine behind the curtain; the whole profile is carried over */
 extern int eng_debug_chapter, eng_debug_stage;     /* T15: the next battle start plays this chapter from this enemy (1-based), once; 0 = off */
 extern int eng_debug_book;                          /* with eng_debug_chapter: the book (1-3); 0 = book 1 */
+extern int eng_debug_prior_done;                    /* with eng_debug_chapter: mark the book's earlier chapters done in the profile */
 int eng_battle_chapter(void);                       /* the chapter eng_battle_start plays (1 at first; the map's choice after a win) */
 char *eng_profile_dump(size_t *len);                /* the profile as bytes (malloc'd; our own format, engine.c) */
 int eng_profile_load(const char *data, size_t len); /* merges a dump into the profile; 0 = ok */

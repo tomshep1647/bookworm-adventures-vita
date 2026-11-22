@@ -77,7 +77,7 @@ static void draw_cel(Painter *pt, const char *id, int cel, int x, int y);
 static int player_stunned(void);
 static void stun_dismiss(const char *how);
 static int in_grid_rect(int x, int y);
-extern int eng_debug_chapter, eng_debug_stage, eng_debug_book;
+extern int eng_debug_chapter, eng_debug_stage, eng_debug_book, eng_debug_prior_done;
 static int g_book = 1;                 /* the book being played (1 unless a debug start chose another) */
 static int g_board_made;               /* the board was made with the battle screen in this start */
 static int board_make(void);
@@ -1235,7 +1235,7 @@ int eng_battle_start(void) {
         if (table_gets(store(), "AllowHealthBar").t == T_NIL) table_sets(L, store(), "AllowHealthBar", vbool(1));
         eng_log("profile default: SeenStageDialog = chapter 1 stage 0 of book 1, NeedsIntroTileHelp = false, AllowHealthBar = true (the tutorial is skipped)");
     }
-    eng_log("battle 1/4: gBookManager (BookManager.NewCObject), LoadBookScripts, select book 1 and the chapter (eng_battle_chapter)");
+    eng_log("battle 1/4: gBookManager (BookManager.NewCObject), LoadBookScripts, select book %d and the chapter (eng_battle_chapter)", g_book);
     g_bm_c = new_cobj("BookManager");
     table_sets(L, L->registry, "eng_bm_c", g_bm_c);
     if (create_linked("BookManager", g_bm_c) < 0) return -1;
@@ -1250,11 +1250,26 @@ int eng_battle_start(void) {
         for (int i = 0; t && bms[i]; i++) table_sets(L, t, bms[i], vnum(i));
         mb_init();
     }
+    if (eng_debug_chapter > 0 && eng_debug_book >= 1 && eng_debug_book <= 3) { g_book = eng_debug_book; eng_log("battle: DEBUG start: book %d", g_book); }
+    eng_debug_book = 0;
+    if (eng_debug_chapter > 1 && eng_debug_prior_done) {      /* the book's earlier chapters done, as after a real playthrough: profile CompletedChapters[book] = {1..C-1}
+                                                                * (Book.lua reads it when the book is selected; a list, 0-based like every script list) */
+        Value get = idx_get(global_v("profile"), "Get"), set = idx_get(global_v("profile"), "Set"), key = vstr(vm_cstr("CompletedChapters")), all = NILV;
+        if (get.t == T_LFUNC || get.t == T_CFUNC) call_fn("profile.Get", get, &key, 1, &all);
+        if (all.t != T_TABLE) all = vtab(vm_newtable());
+        table_sets(L, L->registry, "eng_dbg_done", all);                  /* rooted while we build it */
+        Table *lst = vm_newtable();
+        table_set(L, all.v.h, vnum(g_book), vtab(lst));
+        for (int c = 1; c < eng_debug_chapter; c++) table_set(L, lst, vnum(c - 1), vnum(c));
+        Value av[2] = {key, all};
+        if (set.t == T_LFUNC || set.t == T_CFUNC) call_fn("profile.Set", set, av, 2, NULL);
+        table_sets(L, L->registry, "eng_dbg_done", NILV);
+        eng_log("battle: DEBUG start: chapters 1..%d of book %d marked done", eng_debug_chapter - 1, g_book);
+    }
+    eng_debug_prior_done = 0;
     /* BookManager:Setup = LoadBookScripts + the map's component coordinates (the slides, the buttons' rest positions: GetButtonY). The C++ called it when it
      * made the widget (no script does); without it the map's Draw finds no coordinates (T10). */
     if (call_global_m("gBookManager", "Setup", NULL, 0, NULL) < 0) return -1;
-    if (eng_debug_chapter > 0 && eng_debug_book >= 1 && eng_debug_book <= 3) { g_book = eng_debug_book; eng_log("battle: DEBUG start: book %d", g_book); }
-    eng_debug_book = 0;
     args[0] = vnum(g_book); args[1] = vbool(1); args[2] = vbool(0);       /* load_res: Book:LoadChapterSelScreenResources sets the chapters' mini-map images the battle reads */
     if (call_global_m("gBookManager", "SelectBookNumber", args, 3, NULL) < 0) return -1;
     {   /* a saved profile (T8) whose chapter is done (the app was closed on the map, or this is the first start after a restart of the app): the first open
@@ -1490,12 +1505,28 @@ static int c_RemoveOverlayCallback(VM *Lx, Value *a, int n) {
     return 0;
 }
 /* calls "obj:Method" (method on a global) or "obj.Function" (a function in a global table) with the given arguments */
+/* "a.b.c" (a function) or "a.b:m" (a method on a.b, called with it as self): the callback names the scripts hand the C++. The path is walked with idx_get
+ * (metatables apply). Before 2026-11-22 only "a:m" and "a.f" worked: Book1's "gBookManager.mSelectedBook:CueCassCutscenePart2" (the Book 1 ending) called
+ * nothing. A name that resolves to no function is logged once per name. */
 static void call_named(const char *name, Value *args, int nargs) {
-    char obj[64], *m; snprintf(obj, sizeof obj, "%s", name);
-    if ((m = strpbrk(obj, ":.")) == NULL) return;
-    int colon = *m == ':'; *m++ = 0;
-    if (colon) call_global_m(obj, m, args, nargs, NULL);
-    else { Value f = idx_get(global_v(obj), m); if (f.t == T_LFUNC || f.t == T_CFUNC) call_fn(name, f, args, nargs, NULL); }
+    char buf[128]; snprintf(buf, sizeof buf, "%s", name);
+    char *colon = strrchr(buf, ':'), *method = NULL;
+    if (colon) { *colon = 0; method = colon + 1; }
+    Value cur = NILV; int first = 1;
+    for (char *tok = strtok(buf, "."); tok; tok = strtok(NULL, ".")) { cur = first ? global_v(tok) : idx_get(cur, tok); first = 0; }
+    if (method) {
+        Value f = idx_get(cur, method);
+        if (cur.t == T_TABLE && (f.t == T_LFUNC || f.t == T_CFUNC)) {
+            Value av[9]; int k = nargs > 8 ? 8 : nargs;
+            av[0] = cur; for (int i = 0; i < k; i++) av[1 + i] = args[i];
+            call_fn(name, f, av, k + 1, NULL);
+            return;
+        }
+    } else if (cur.t == T_LFUNC || cur.t == T_CFUNC) { call_fn(name, cur, args, nargs, NULL); return; }
+    static char warned[8][64]; static int nw;
+    for (int i = 0; i < nw; i++) if (!strcmp(warned[i], name)) return;
+    if (nw < 8) snprintf(warned[nw++], sizeof warned[0], "%s", name);
+    eng_log("callback %s: not a function, nothing called", name);
 }
 static void overlays_draw(Value g) {
     char copy[OVL_MAX][64]; int k = g_novl;      /* a callback may add or remove callbacks */
@@ -1523,9 +1554,14 @@ static int a_DoingCurtainTransition(VM *Lx, Value *a, int n) { (void)Lx; (void)a
  * host sees eng_battle_restart_wanted, restarts the engine and opens the curtain on the chapter's first enemy). A win goes to the map (the owner,
  * 2026-11-21: the map, the hall of treasure, the next chapter; TASKS.md T10): map_enter, once the curtain is closed. */
 static int g_rtcs_n;
+static void map_reenter(Value *args, int nargs);
 static int a_ReturnToChapterSelect(VM *Lx, Value *a, int n) {
     (void)Lx;
     int won = n > 1 && a[1].t != T_NIL && !(a[1].t == T_BOOL && !a[1].v.b);
+    if (g_map) {         /* T25: already on the map (BookManager:NextBookCutsceneDone after a book's end: the new book's map behind the closed curtain) */
+        map_reenter(n > 1 ? a + 1 : NULL, n > 1 ? (n - 1 > 4 ? 4 : n - 1) : 0);
+        return 0;
+    }
     g_battle_over = won ? 2 : 1;
     g_rtcs_n = 0;
     Table *keep = vm_newtable(); table_sets(L, L->registry, "eng_rtcs", vtab(keep));     /* the arguments, rooted until map_enter */
@@ -1547,7 +1583,7 @@ int eng_battle_chapter(void) { return g_chapter; }
 /* T15: debug start (the PC driver's --start, the Vita's debug_start.txt): the next eng_battle_start plays this chapter from this enemy (1-based), once.
  * It uses the scripts' own resume: the profile's CurrentStage with InGame = true (Book:LoadChapterResources skips the enemies before it, as for the
  * original's saved game). 0 = off. */
-int eng_debug_chapter, eng_debug_stage, eng_debug_book;
+int eng_debug_chapter, eng_debug_stage, eng_debug_book, eng_debug_prior_done;
 int eng_battle_map(void) { return g_map; }
 static const char *const g_mb_img[MB_N] = {"IMAGE_UI_BOOK_BACK_BUTTON", "IMAGE_UI_BOOK_ENTER_BUTTON", "IMAGE_UI_BOOK_OPTIONS_BUTTON"};
 static const Image *mb_image(int id, int *cols) { int c = 1; const Image *im = eng_image(g_mb_img[id], &c, NULL); if (cols) *cols = c < 1 ? 1 : c; return im; }
@@ -1605,7 +1641,28 @@ static void map_enter(void) {
     Value out = NILV;
     if (call_global_m("gBookManager", "ReturnToChapterSelect", args, n, &out) < 0) eng_log("map: gBookManager:ReturnToChapterSelect FAILED");
     eng_log("map: up (gBookManager:ReturnToChapterSelect: %g chapter(s) open), the curtain opens", out.t == T_NUM ? out.v.n : -1.0);
+    {   /* T25: the book's final chapter won: BookManager:ChapterCompleted moved the profile's CurrentBook on, and the C++ ran gBookManager:DoEndOfBookSequence
+         * (an exe string; no script calls it): the stats scene over the map (DrawEndBookScene), then on a click the next book (NextBookCutsceneDone).
+         * TODO(verify) the exact moment (here: as the map comes up). */
+        Value get = idx_get(global_v("profile"), "Get"), key = vstr(vm_cstr("CurrentBook")), cb = NILV;
+        if (get.t == T_LFUNC || get.t == T_CFUNC) call_fn("profile.Get", get, &key, 1, &cb);
+        Value bn = idx_get(idx_get(global_v("gBookManager"), "mSelectedBook"), "mBookNum");
+        if (cb.t == T_NUM && bn.t == T_NUM && cb.v.n > bn.v.n) {
+            eng_log("map: book %g is complete (CurrentBook %g): gBookManager:DoEndOfBookSequence", bn.v.n, cb.v.n);
+            call_global_m("gBookManager", "DoEndOfBookSequence", NULL, 0, NULL);
+        }
+    }
     eng_profile_write();         /* T8: the chapter's result */
+    curtain_open();
+}
+static void map_reenter(Value *args, int nargs) {
+    mb_init();
+    Value out = NILV;
+    if (call_global_m("gBookManager", "ReturnToChapterSelect", args, nargs, &out) < 0) eng_log("map: gBookManager:ReturnToChapterSelect FAILED");
+    Value bn = idx_get(idx_get(global_v("gBookManager"), "mSelectedBook"), "mBookNum");
+    eng_log("map: book %g's map (%g chapter(s) open), the curtain opens", bn.t == T_NUM ? bn.v.n : -1.0, out.t == T_NUM ? out.v.n : -1.0);
+    if (bn.t == T_NUM) g_book = (int)bn.v.n;
+    eng_profile_write();
     curtain_open();
 }
 /* the chapters a click could choose (Book:MouseUp's test): not completed, not a mini-game, and chapter 1 or all its previous chapters completed */
@@ -1647,6 +1704,7 @@ static void map_draw(Painter *pt, Value g) {
         int w = im->w / cols, cel = g_mb[id].en ? 0 : cols - 1;    /* the last cel is the disabled look, TODO(verify) */
         pt->blit(pt, g_mb_img[id], im, cel * w, 0, w, im->h, (int)g_mb[id].x, (int)g_mb[id].y, NULL);
     }
+    overlays_draw(g);        /* T25: the widget's overlay callbacks over the map (the end-of-book scene: gBookManager:DrawEndBookScene) */
 }
 static int map_continue(void) {
     Value bm = global_v("gBookManager"), ok = NILV;
@@ -1681,7 +1739,15 @@ static void map_key(int key) {
         Value args[3] = {vnum(nums[at]), vbool(0), vbool(1)};
         call_global_m("gBookManager", "SelectChapter", args, 3, NULL);
         eng_log("map: chapter %d selected", nums[at]);
-    } else if (key == GFX_KEY_CROSS || key == GFX_KEY_ENTER || key == GFX_KEY_SPACE) map_continue();
+    } else if (key == GFX_KEY_CROSS || key == GFX_KEY_ENTER || key == GFX_KEY_SPACE) {
+        Value eb = idx_get(global_v("gBookManager"), "mDoingEndBookScene");
+        if (eb.t == T_BOOL && eb.v.b) {      /* T25: the end-of-book scene waits for a click anywhere (BookManager:MouseUp); the pad has none */
+            Value args[4] = {vnum(400), vnum(300), vnum(1), vnum(1)};
+            call_global_m("gBookManager", "MouseUp", args, 4, NULL);
+            return;
+        }
+        map_continue();
+    }
 }
 static void battle_curtain_tick(double dt) {
     curtain_tick(dt);

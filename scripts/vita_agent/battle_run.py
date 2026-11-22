@@ -17,7 +17,9 @@ CHAPTER = "--chapter" in sys.argv                                               
 ENEMIES = 6 if CHAPTER else int(sys.argv[sys.argv.index("--enemies") + 1]) if "--enemies" in sys.argv else 1   # keep playing until this many enemies died (T5: 2, Spearman then Warrior)
 QUICK = "--quick" in sys.argv                                                                  # T15: before each word, debug mode + Circle: the enemy to a quarter heart (one word kills it)
 START = sys.argv[sys.argv.index("--start") + 1] if "--start" in sys.argv else ""                 # T15: the run began at CHAPTER:ENEMY (vita_agent_test.sh uploaded the start file)
-if CHAPTER and START: ENEMIES = 6 - (int(START.split(":")[1]) - 1)                            # started at enemy E of chapter 1: the enemies left
+if CHAPTER and START:                                                                 # started at enemy E: the enemies left (chapters of 6; Book 1 ch. 10 has 6)
+    _p = START.split(":"); _e = int(_p[2] if len(_p) >= 3 else _p[1])
+    ENEMIES = 6 - (_e - 1)
 MENU = "--menu" in sys.argv                                                               # T9: the battle menu: open, Circle, Quit -> are you sure -> YES, the main menu, Adventure again
 DEFEAT = "--defeat" in sys.argv                                                           # debug mode + Triangle: Lex at a quarter heart; the enemy's reply is a defeat and the chapter restarts
 SHORT = "--short" in sys.argv or DEFEAT                                                                  # the best 3-letter word each turn, so the enemy lives and attacks (T4)
@@ -110,7 +112,8 @@ def main():
     m = list(re.finditer(r"the 4x4 board ([A-Z]{16})", txt))
     if not m: say("no board in the log: is the battle up?"); return 1
     board = m[-1].group(1)
-    if START and not re.search(r"debug start: .* says chapter %s, enemy %s" % tuple(START.split(":")[-2:]), txt):     # CHAPTER:ENEMY or BOOK:CHAPTER:ENEMY
+    se = START.split(":"); se = se[1:3] if len(se) == 4 else se[-2:]       # CHAPTER:ENEMY, BOOK:CHAPTER:ENEMY or BOOK:CHAPTER:ENEMY:1
+    if START and not re.search(r"debug start: .* says chapter %s, enemy %s" % tuple(se), txt):
         say("the game did not use the debug start %s (no 'debug start' line in the log): stopping" % START); return 1
     dead = 0
     prev_mark = 0
@@ -185,11 +188,21 @@ def main():
                 if not m5: return 1
                 time.sleep(3); captures("map", 3, 0.5)
                 txt = log_text()
-                if not re.search(r"map: Continue", txt[mark:]): press("CROSS")
-                captures("map_warp", 6, 0.4)
-                # the map's Continue goes to the first open chapter: chapter 2 on a fresh profile, a later one when the saved profile has it done (2026-11-22)
-                m6, txt = wait_for(r"battle: chapter ([2-9]|10)$", mark, 90)
-                say("next chapter: %s" % (m6.group(0).split("] ", 1)[-1] + " started" if m6 else "no 'battle: chapter N' line within 90 s"))
+                # Cross until a battle starts: Continue on the map; after a book's last chapter first the book-complete scene (a click), then the next book's
+                # map (T25). The map's Continue goes to the first open chapter (chapter 2 on a fresh profile, later when the saved profile has it done).
+                m6, t0 = None, time.time()
+                while time.time() - t0 < 120:
+                    txt = log_text()
+                    m6 = re.search(r"^.*(?:restart: the chapter restarted|battle: chapter \d+ restarted|chapter restarted in).*$", txt[mark:], re.M)
+                    if m6: break
+                    if re.search(r"book \d+ is complete", txt[mark:]) and not re.search(r"book \d+'s map", txt[mark:]):
+                        time.sleep(3); captures("book_end", 2, 0.5)
+                    if not re.search(r"DoCSToGameTransition", txt[mark:]): press("CROSS")
+                    time.sleep(5)
+                for l in re.findall(r"^.*(?:book \d+ is complete|book \d+'s map|DoCSToGameTransition).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
+                captures("map_warp", 3, 0.4)
+                m6, txt = wait_for(r"battle: chapter \d+$", mark, 60)
+                say("next chapter: %s" % (m6.group(0).split("] ", 1)[-1] + " started" if m6 else "no 'battle: chapter N' line"))
                 if m6: time.sleep(4); captures("chapter2", 3, 0.5)
                 for l in re.findall(r"^.*(?:MISSING native|FAIL).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
                 return 0 if m6 else 1
