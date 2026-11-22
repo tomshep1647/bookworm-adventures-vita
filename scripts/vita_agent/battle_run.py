@@ -159,10 +159,16 @@ def main():
         if not b: say("turn %d: no word on %s" % (turn, board)); return 1
         val, word, cells = b
         say("turn %d: board %s -> %s (value %.2f) at cells %s" % (turn, board, word, val, cells))
-        tap_cells(cells)
-        time.sleep(1.5)
-        agent("screen", "capture", "--output", "%s/word_%d.jpg" % (OUT, turn), check=False)
-        press("SQUARE")
+        for attempt in range(4):
+            tap_cells(cells)
+            time.sleep(1.5)
+            agent("screen", "capture", "--output", "%s/word_%d.jpg" % (OUT, turn), check=False)
+            press("SQUARE")
+            ms, txt = wait_for(r"^.*attack: \S+ \(\d+ tiles\) submitted.*$", mark, 9)
+            if ms: break
+            if not re.search(r"CanSelect said no", txt[mark:]): break      # not the "not Lex's turn yet" case: let the checks below report it
+            say("turn %d: the board is not taking tiles yet (an intro still running): again in 5 s" % turn)
+            time.sleep(5); mark = len(log_text())
         shots = captures("attack_%d" % turn, 8 if not SHORT else 20, 0.25)   # --short: long enough to cover the enemy's reply too (it starts ~3 s after Square)
         say("turn %d: %d attack screenshots (%s .. %s)" % (turn, len(shots), shots[0] if shots else "-", shots[-1] if shots else "-"))
         m, txt = wait_for(r"^.*attack over: .*$", mark, 40)
