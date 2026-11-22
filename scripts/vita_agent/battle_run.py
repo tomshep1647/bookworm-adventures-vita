@@ -184,8 +184,9 @@ def main():
                 txt = log_text()
                 if not re.search(r"map: Continue", txt[mark:]): press("CROSS")
                 captures("map_warp", 6, 0.4)
-                m6, txt = wait_for(r"battle: chapter 2", mark, 90)
-                say("next chapter: %s" % ("chapter 2 started" if m6 else "no 'battle: chapter 2' line within 90 s"))
+                # the map's Continue goes to the first open chapter: chapter 2 on a fresh profile, a later one when the saved profile has it done (2026-11-22)
+                m6, txt = wait_for(r"battle: chapter ([2-9]|10)$", mark, 90)
+                say("next chapter: %s" % (m6.group(0).split("] ", 1)[-1] + " started" if m6 else "no 'battle: chapter N' line within 90 s"))
                 if m6: time.sleep(4); captures("chapter2", 3, 0.5)
                 for l in re.findall(r"^.*(?:MISSING native|FAIL).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
                 return 0 if m6 else 1

@@ -436,7 +436,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
             }
             if (eng_battle_restart_wanted()) {      /* Lex lost: the chapter restarts behind the closed curtain (the owner, 2026-11-20) */
                 double rs = cfg->now();
-                log_line("battle: Lex lost, restarting the chapter");
+                log_line("battle: a fresh engine for the next battle (Lex lost: the same chapter; a map Continue: the chosen chapter)");
                 log_flush("restart");
                 gfx_painter_scene(&gp, "restart", TEX_BUDGET);     /* drops every battle texture: a new VM reuses created-image keys */
                 char rerr[400];
