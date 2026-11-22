@@ -154,6 +154,13 @@ anchor; in 0.3 s, hold 1.4 s, out 0.4 s, x1.35: all TODO(verify)), DoingZoomEffe
 attack_test T23. Ran on the Vita (driven by the agent): two overkill zooms in chapter 6, no errors (no frame caught mid-zoom).
 Owed: a clip of the original's overkill (NEEDS_HUMAN) to match the zoom.
 
+## T24. Books 2 and 3 (2026-11-22) [done on PC]
+A debug start can pick the book (PC: --book N with --start; Vita: debug_start.txt "BOOK:CHAPTER:ENEMY"). tools/sweep.py --book N: book 1 60 fights, book 2 48,
+book 3 45, all start and fight without errors. Fixed: Book 3's enemies name their .pam without the extension (LoadPAMFile now tries .pam, then .txt); the
+board is made with the battle screen (StartLoadChapterResources), before the first enemy, as the Sphinx (book 2 ch. 4) reads all 16 tiles when created.
+Note: the Sphinx places the riddle's letters on random cells checked against a snapshot of the old letters, so a later letter can overwrite an earlier one
+(seen: SKY without the S). That is the script's own logic, kept. TODO(verify) in the original. Owed: the Vita; the books' maps and book-to-book flow.
+
 ## T21. The sea's animation in chapter 3 is broken (the owner, 2026-11-22) [done]
 Chapter 3's arena (The Wandering Rocks, the ship's deck): the sea's animation is wrong. Find the arena script and what draws/moves the sea (layers, offsets,
 tiled or scrolled images), compare with the original's behaviour, fix. Ask the owner what exactly looks wrong if it is not obvious from frames.

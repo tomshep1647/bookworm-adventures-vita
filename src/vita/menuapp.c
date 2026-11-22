@@ -378,7 +378,9 @@ int menuapp_run(const MenuAppCfg *cfg) {
                 FILE *df = fopen(dp, "r");
                 if (df) {
                     int c = 0, e = 0;
-                    if (fscanf(df, "%d:%d", &c, &e) == 2) { eng_debug_chapter = c; eng_debug_stage = e; log_line("debug start: %s says chapter %d, enemy %d", dp, c, e); }
+                    int b = 0, nr = fscanf(df, "%d:%d:%d", &c, &e, &b);       /* CHAPTER:ENEMY or BOOK:CHAPTER:ENEMY */
+                    if (nr == 3) { int bk = c; c = e; e = b; b = bk; } else b = 1;
+                    if (nr >= 2) { eng_debug_chapter = c; eng_debug_stage = e; eng_debug_book = b; log_line("debug start: %s says chapter %d, enemy %d (book %d)", dp, c, e, b); }
                     else log_line("debug start: %s not understood (want CHAPTER:ENEMY)", dp);
                     fclose(df);
                 }

@@ -46,6 +46,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--cursor")) eng_cursor_overlay = 1;      /* the Vita's D-pad cursor frame */
         else if (!strcmp(argv[i], "--board") && i + 1 < argc) eng_battle_fix_board(argv[++i]);
         else if (!strcmp(argv[i], "--start") && i + 1 < argc) sscanf(argv[++i], "%d:%d", &eng_debug_chapter, &eng_debug_stage);   /* T15: CHAPTER:ENEMY, e.g. 1:6 = the boss */
+        else if (!strcmp(argv[i], "--book") && i + 1 < argc) eng_debug_book = atoi(argv[++i]);   /* with --start: the book (1-3) */
         else if (!strcmp(argv[i], "--profile") && i + 1 < argc) eng_profile_file = argv[++i];     /* T8: read at boot, written on profile.Save and at exit */
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) script = argv[++i];
         else if (!strcmp(argv[i], "--dump-data") && i + 1 < argc) { dump = 1; dump_path = argv[++i]; }

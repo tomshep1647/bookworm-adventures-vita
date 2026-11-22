@@ -77,7 +77,10 @@ static void draw_cel(Painter *pt, const char *id, int cel, int x, int y);
 static int player_stunned(void);
 static void stun_dismiss(const char *how);
 static int in_grid_rect(int x, int y);
-extern int eng_debug_chapter, eng_debug_stage;
+extern int eng_debug_chapter, eng_debug_stage, eng_debug_book;
+static int g_book = 1;                 /* the book being played (1 unless a debug start chose another) */
+static int g_board_made;               /* the board was made with the battle screen in this start */
+static int board_make(void);
 static TickSched g_ts;                 /* the 100 Hz schedule (eng_battle_update) */
 static Value g_screen_g = {0};
 static void set_global_from_linked(const char *glob, Value cobj) {
@@ -168,6 +171,9 @@ static int a_StartLoadChapterResources(VM *Lx, Value *a, int n) {
             table_sets(L, L->globals, be_states[i], vnum(i));
         }
         eng_log("battle: BE_UNDEFINED..BE_MISC = 0..10 on the BattleEngine class (C++ constants, values TODO(verify))");
+        /* the board's tiles as soon as the board and tile engine exist, before the first enemy is made: the C++ battle screen had them (the Sphinx's
+         * HasBeenCreated reads all 16 when it is created, Book 2 ch. 4) */
+        board_make();
     }
     if (global_v("gArrowHintManager").t == T_NIL) {
         Value ahm = new_object(reg("ArrowHintManager"), "__ahm", ++g_cobj_n);
@@ -1033,6 +1039,14 @@ static int board_setup(const char *letters) {
     g_nword = 0; g_valid = 0; g_submitted = 0; g_hover = -1; g_cursor = -1; g_cur_dir = GC_NONE; g_cur_hidden = 0; g_cur_last = 0; g_cur_pad = 0; g_focus = 0; g_focus_col = 0;
     return 0;
 }
+static int board_make(void) {
+    char letters[GRID_N * GRID_N + 1];
+    if (g_fixed_board) snprintf(letters, sizeof letters, "%s", g_fixed_board); else make_board(letters);
+    eng_log("battle 3/4: the 4x4 board %s (%s)", letters, g_fixed_board ? "fixed by the caller" : "PLACEHOLDER letter draw, docs/battle_questions.md 9");
+    if (board_setup(letters) < 0) return -1;
+    g_board_made = 1;
+    return 0;
+}
 /* Button positions: findpos on reference/native/battle.png, FINDPOS_SHOT=1 (docs/battle_plan.md). Cels: 0 normal, 1 hover, 2 pressed, 3 disabled
  * (read off the strips; Attack also has 4 = "Immune"). Attack at 279,541, Scramble 64,564, Menu 571,564. In frames 04 and 06 (chapters 1 and 2) Scramble is the
  * grey cel: BattleEngine calls gBoard:SetScrambleVisible(false) there, which we draw as the disabled cel. The Attack button is cel 0 when the word is valid
@@ -1185,7 +1199,7 @@ static char g_curtain_cb[64];      /* DoCurtainTransition's callback, called whe
 /* ReturnToChapterSelect was called: the battle screen is gone in the original (the map screen is not built) */
 int eng_battle_start(void) {
     Value args[4], out;
-    g_pool_n = 0;                                                         /* the pool lives in this VM's registry */
+    g_pool_n = 0; g_board_made = 0;                                                        /* the pool lives in this VM's registry */
     g_battle_over = 0; g_novl = 0; g_curtain_cb[0] = 0;
     {   char m[256]; fast_install(L, m, sizeof m); eng_log("%s", m); fast_set_cel_natives(i_GetCelWidth, i_GetCelHeight);
         fast_install_fai(L, m, sizeof m); eng_log("%s", m); }
@@ -1239,7 +1253,9 @@ int eng_battle_start(void) {
     /* BookManager:Setup = LoadBookScripts + the map's component coordinates (the slides, the buttons' rest positions: GetButtonY). The C++ called it when it
      * made the widget (no script does); without it the map's Draw finds no coordinates (T10). */
     if (call_global_m("gBookManager", "Setup", NULL, 0, NULL) < 0) return -1;
-    args[0] = vnum(1); args[1] = vbool(1); args[2] = vbool(0);       /* load_res: Book:LoadChapterSelScreenResources sets the chapters' mini-map images the battle reads */
+    if (eng_debug_chapter > 0 && eng_debug_book >= 1 && eng_debug_book <= 3) { g_book = eng_debug_book; eng_log("battle: DEBUG start: book %d", g_book); }
+    eng_debug_book = 0;
+    args[0] = vnum(g_book); args[1] = vbool(1); args[2] = vbool(0);       /* load_res: Book:LoadChapterSelScreenResources sets the chapters' mini-map images the battle reads */
     if (call_global_m("gBookManager", "SelectBookNumber", args, 3, NULL) < 0) return -1;
     {   /* a saved profile (T8) whose chapter is done (the app was closed on the map, or this is the first start after a restart of the app): the first open
          * chapter instead. TODO: the original started at the map; the main menu's Adventure starts the battle directly here. */
@@ -1262,12 +1278,7 @@ int eng_battle_start(void) {
     eng_debug_stage = 0;
     eng_log("battle 2/4: gBookManager:StartGame()");
     if (call_global_m("gBookManager", "StartGame", NULL, 0, &out) < 0) return -1;
-    {
-        char letters[GRID_N * GRID_N + 1];
-        if (g_fixed_board) snprintf(letters, sizeof letters, "%s", g_fixed_board); else make_board(letters);
-        eng_log("battle 3/4: the 4x4 board %s (%s)", letters, g_fixed_board ? "fixed by the caller" : "PLACEHOLDER letter draw, docs/battle_questions.md 9");
-        if (board_setup(letters) < 0) return -1;
-    }
+    if (!g_board_made && board_make() < 0) return -1;           /* normally made with the battle screen (StartLoadChapterResources) */
     eng_log("battle 4/4: ready (gBoard %s, gBattleEngine %s)", vm_typename(global_v("gBoard").t), vm_typename(global_v("gBattleEngine").t));
     return 0;
 }
@@ -1536,7 +1547,7 @@ int eng_battle_chapter(void) { return g_chapter; }
 /* T15: debug start (the PC driver's --start, the Vita's debug_start.txt): the next eng_battle_start plays this chapter from this enemy (1-based), once.
  * It uses the scripts' own resume: the profile's CurrentStage with InGame = true (Book:LoadChapterResources skips the enemies before it, as for the
  * original's saved game). 0 = off. */
-int eng_debug_chapter, eng_debug_stage;
+int eng_debug_chapter, eng_debug_stage, eng_debug_book;
 int eng_battle_map(void) { return g_map; }
 static const char *const g_mb_img[MB_N] = {"IMAGE_UI_BOOK_BACK_BUTTON", "IMAGE_UI_BOOK_ENTER_BUTTON", "IMAGE_UI_BOOK_OPTIONS_BUTTON"};
 static const Image *mb_image(int id, int *cols) { int c = 1; const Image *im = eng_image(g_mb_img[id], &c, NULL); if (cols) *cols = c < 1 ? 1 : c; return im; }

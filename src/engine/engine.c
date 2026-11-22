@@ -824,6 +824,19 @@ static int s_LoadPAMFile(VM *Lx, Value *a, int n) {
     char err[200];
     double t0 = vm_gc_clock ? vm_gc_clock() : 0;
     PamAnim *an = pam_anim_load(file, pa_event, NULL, err, sizeof err);
+    {   /* Book 3's enemies name their files without the extension ("images/pam/1MaliciousMagistrate"; the files are .pam): the exe's loader must have added
+         * it. Tried after the name as given: .pam, then .txt (the mod files). TODO(verify) the exe's order. */
+        const char *base = strrchr(file, '/'), *b2 = strrchr(file, '\\');
+        if (b2 > base) base = b2;
+        if (!an && !strchr(base ? base : file, '.')) {
+            static const char *const ext[] = {".pam", ".txt"};
+            for (int i = 0; i < 2 && !an; i++) {
+                char alt[300]; snprintf(alt, sizeof alt, "%s%s", file, ext[i]);
+                char e2[200];
+                an = pam_anim_load(alt, pa_event, NULL, e2, sizeof e2);
+            }
+        }
+    }
     double ms = vm_gc_clock ? (vm_gc_clock() - t0) * 1000 : 0.0;
     g_load_n++; g_load_ms += ms;
     if (g_img_log_lazy) eng_log("pam loaded during play: %s in %.1f ms", file, ms);
