@@ -290,6 +290,7 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
 - T49. The VPK for daily use: name, title id, icon, LiveArea. Needs: C13.
 - T50. The scramble animation. Needs: B9.
 - T51. Each gem's effect seen on the Vita. Needs: the Vita.
+- T52. Widescreen battle layout: the owner chose mockup B10 (docs/widescreen.md); parked until the owner returns to it. Do not start.
 Done ones are above; open owner answers: C11 (T29), C12 (T42), C13 (T49).
 
 ## Needs the owner (do not attempt, write NEEDS_HUMAN.md and stop)

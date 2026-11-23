@@ -78,6 +78,7 @@ docs/gc.md        GC trigger policy and measurements
 docs/fastpath.md  valid-word fast path: guards, equivalence test, measurements
 docs/ticks.md     100 Hz updates over 60 Hz frames (whole 1/300 s units, frames snapped)
 docs/vita_agent.md driving the Vita from the PC (vita-agent-use): setup, commands, the device loop
+docs/widescreen.md the owner's chosen widescreen battle layout (mockup B10), parked
 scripts/          run_vmtest.sh; vita_agent_test.sh + vita_agent/ (the device loop through vita-agent-use)
 ```
 Commands: `make extract` (needs `input/main.pak`), `make` (build), `make test`, `make test-gc` (GC stress + sanitizers),
