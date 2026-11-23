@@ -8,8 +8,7 @@
 One question from the scripts: the map skips the hall of treasure unless you own more than 3 treasures (BookManager:SetupChapter). You remember
 it after chapter 1 with 1 treasure. If you can, check in the original: after chapter 1, does the hall come up, or does chapter 2 start at once?
 
-## 4. Done: the closed curtain with its loading box (reference/native/loadingscreen.png: "Loading...", a tip line, the red bar)
-A screenshot of the closed curtain with the loading bar in the original: the banner and bar placement is a guess (the curtain itself matches your frames).
+## 4. Done: the closed curtain with its loading box (built from your loadingscreen.png, T39)
 
 ## 5. When convenient: the in-game menu (T9)
 The battle's Menu button now opens a menu (Options / Quit To Main Menu / Return To Game, then "Are you sure?" YES / NO) built from the game's own dialog art,

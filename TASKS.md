@@ -283,7 +283,10 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
   quits when it ends; Play! or Circle goes back. Ran on the Vita (driven by the agent, menu_check.sh): opened, Play! back, Quit -> the sound and the exit;
   the menu behind measured 45% darker. vitamenu covers it. Also: the Makefile now rebuilds every engine binary when an included .inc changes (ENGINC_FILES).
 - T38. Users: Select a user (User_menu.png), New (name entry: the Vita's on-screen keyboard), Delete; a profile file per user. Needs: A3.
-- T39. The loading curtain's box matched to loadingscreen.png ("Loading...", the tip line, the red bar). Needs: nothing.
+- T39. The loading box [done 2026-11-23]: matched to loadingscreen.png (IMAGE_DIALOG nine-sliced, "Loading...", a tip line, the red bar on white). The
+  27 tip lines are exe strings: tools/exe_loadtips.py writes them into the overlay (properties/loadingtips.txt, uploaded to the Vita); one is picked at random
+  each time the curtain closes and rendered while the engine is alive (eng_restart runs behind the curtain). Ran on the Vita (driven by the agent): the box
+  with "Computing optimal number of enemies..." and the bar filling, before the battle.
 - T40. The map's Back goes to the main menu (the owner, 2026-11-23); the hall's Back likewise. ("Bookshelf" was a misreading: IMAGE_BOOKSHELF_LEFT/RIGHT
   are the map's slide-in side shelves, BookManager's draw.) Needs: nothing.
 - T42. Resuming a chapter left mid-way (the scripts' InGame/CurrentStage). Needs: C12.

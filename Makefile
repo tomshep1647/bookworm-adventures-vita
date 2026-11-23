@@ -145,6 +145,7 @@ overlay: $(B)/restest
 	tools/music_render.sh $(B)/extracted $(B)/overlay
 	mkdir -p $(B)/overlay/properties
 	[ ! -f input/BookwormAdventures.exe ] || python3 tools/exe_letterfreq.py input/BookwormAdventures.exe $(B)/overlay/properties/letterfreq.txt
+	[ ! -f input/BookwormAdventures.exe ] || python3 tools/exe_loadtips.py input/BookwormAdventures.exe $(B)/overlay/properties/loadingtips.txt
 	$(B)/restest $(if $(wildcard input/main.pak),input/main.pak,$(B)/extracted) $(B)/overlay | grep -E '^(overlay|images|timing|FAIL|[0-9]+ passed)'
 
 test: all
