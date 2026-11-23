@@ -51,6 +51,8 @@ src/gfx/          gfx.h drawing/input interface; gfx_sdl.c PC backend
 src/engine/       engine.c - natives the exe gave the scripts (resource globals, profile, sexy, app, image, font, graphics);
                   fastpath.c - Particle/AnimationClass:Update in C with guards (docs/fastpath.md); ticksched.c - 100 Hz schedule (docs/ticks.md);
                   gridcur.c - D-pad cursor movement over the grid's tiles (docs/battle_plan.md)
+                  included into engine.c: battle.inc (the battle, map, hall), options.inc (Options, T36), reallyquit.inc (T37), users.inc (T38);
+                  curtain.c - the curtain and the loading box (T39)
 src/anim/         pam.c/pam.h - .pam player: parse, draw list, quad drawing, PamAnim instances (ticks, commands/STOPPED events, labels, mod files), portable C99
 src/screens/      mainmenu.c - the main menu (C++ in the original), canvas drawing + input, portable
 src/pc/           game.c (SDL2 window), boot.c, menushot.c, findpos.c, fontsheet.c, resview.c (needs libsdl2-dev)
@@ -63,7 +65,8 @@ tests/            vmtest.c (load all scripts + run main chunks against stubs), v
                   with input/main.pak present, make test reruns restest and vmtest from the pak and diffs the results
 tools/            unpak.py (pak extractor), luac50.py (bytecode parser module), dis.py (disassembler),
                   pseudo.py (rough pseudo-Lua; `make pseudo` -> build/pseudo), exe_api.py (`make exe-api`),
-                  jp2overlay.sh (make overlay: .jp2 -> PNG overlay in build/overlay)
+                  jp2overlay.sh (make overlay: .jp2 -> PNG overlay in build/overlay); exe_letterfreq.py / exe_loadtips.py (make overlay: the letter table and
+                  the loading tips from the owner's exe into build/overlay/properties, never into git)
 docs/opcodes.md   bytecode format and full opcode table
 docs/natives.md   library semantics and the evidence for them (0-based dialect)
 docs/resources.md resources.xml, image/mask conventions, what is decoded and what is not

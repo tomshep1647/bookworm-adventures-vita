@@ -42,15 +42,16 @@ Save screenshots into reference/native/ (any name; tell me which is which), clip
 Options screen, the user list, "Really quit?", the loading curtain, a battle, the dialog, the battle menu, the intro.
 
 ## A. Screenshots of the original
-1. **The book shelf** (T40): the screen the map's Back button opens, with the books (chapter select across books).
-2. **Credits** (T36): the screen the Credits button in Options opens (Options itself is built from your options.png).
+1. ~~The book shelf~~ (T40): answered: the map's Back goes to the main menu (built). Nothing needed.
+2. **Credits** (T36): a short **clip** (it is animated: data/credits.xml has creatures attacking each name, which then flies back at them). Options itself is built.
 3. **New user** (T38): the screen after NEW in "Select a user" (name entry), and DELETE's confirmation.
 4. **Mini-games** (T43): the mini-games menu once unlocked (the hut), the screen of each game (Letter Rip, Link 'n Spell, Word Master) mid-play, a
    game's end/prize screen (the cha-ching). Also the map with a mini-game unlocked (the arrow/icon on it).
 5. **Arena** (T44): its menu/intro, a timed battle mid-fight, the checkpoint screen between bosses, the end screen.
 6. **Tome of Knowledge** (T45): its first page and a creature page (and how you page through it).
 7. **Hall of Fame** (T46): each of its pages (adventure, arena, mini-games).
-8. **Book 3's ending** (T47): what plays after the last boss of Book 3 (a cutscene? credits? the clip helps most).
+8. **Book 3's ending** (T47): it plays a Flash movie, images/cutscenes/Book3End.swf, which is not in main.pak (nor Book2Intro.swf). Please look in
+   your PC install's images/cutscenes folder for .swf files and copy any into input/. A clip of the ending still helps.
 
 ## B. Clips (short phone videos are fine)
 9. **Scramble** (T50): pressing Scramble once (how the tiles leave and come back).
