@@ -26,6 +26,7 @@ void gfxsw_canvas_rect(int *x, int *y, int *w, int *h);
 int gfxsw_to_game(int sx, int sy, int *gx, int *gy);
 
 void gfxsw_touch(int down, int panel_x, int panel_y);   /* down: finger on the panel now; one call per frame */
+void gfxsw_text(const char *utf8);                      /* T38: typed text (while gfx_text_input is on) */
 void gfxsw_key(int gfx_key);                            /* a GFX_KEY_* press */
 void gfxsw_quit(void);                                  /* GFX_EV_QUIT */
 

@@ -51,6 +51,6 @@ void eng_reallyquit_draw(struct Painter *pt) {
         int bx, by, bw, bh; rq_button_rect(i, &bx, &by, &bw, &bh);
         int over = i == g_rq_sel || (g_mx >= bx && g_mx < bx + bw && g_my >= by && g_my < by + bh);
         draw_button3(pt, "IMAGE_DIALOG_BUTTON", g_rq_down == i ? 2 : over ? 1 : 0, bx, by, bw);
-        bm_text(pt, "FONT_LARGE_OUTLINE", lab[i], bx + bw / 2, by + bh / 2, (Rgba){0, 0, 0, 255});
+        bm_text(pt, "FONT_LARGE_OUTLINE", lab[i], bx + bw / 2, by + bh / 2, (Rgba){255, 255, 255, 255});   /* white: the glyphs carry their own colours */
     }
 }

@@ -192,4 +192,16 @@ void gfxsw_touch(int down, int px, int py) {
     gfxu_touch(&g_q, &g_touch, down, gx, gy);
 }
 void gfxsw_key(int key) { gfx_post_key(key); }
+static char g_text[256]; static int g_text_len, g_text_on;
+void gfx_text_input(int on) { g_text_len = 0; g_text[0] = 0; g_text_on = on; }
+int gfx_text_take(char *out, int outsz) {
+    int n = g_text_len < outsz - 1 ? g_text_len : outsz - 1;
+    if (n < 0) n = 0;
+    memcpy(out, g_text, (size_t)n); out[n] = 0; g_text_len = 0; g_text[0] = 0;
+    return n;
+}
+void gfxsw_text(const char *utf8) {    /* typed text, as SDL_TEXTINPUT would bring it (only while text input is on) */
+    size_t l = strlen(utf8);
+    if (g_text_on && g_text_len + (int)l < (int)sizeof g_text) { memcpy(g_text + g_text_len, utf8, l); g_text_len += (int)l; g_text[g_text_len] = 0; }
+}
 void gfxsw_quit(void) { gfx_post_quit(); }

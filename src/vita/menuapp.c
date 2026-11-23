@@ -37,8 +37,9 @@ static int g_want_battle;     /* Adventure was activated: the next frame starts 
 static int g_engine_used;     /* T9: a battle ran and was quit to the main menu: the next Adventure starts a fresh engine (eng_restart) */
 static void activate(int b) {
     if (b < 0) return;
-    log_line("activated %s%s", mm_name(b), b == MM_QUIT ? " -> Really Quit?" : b == MM_OPTIONS ? " -> the Options dialog" : b == MM_ADVENTURE && menuapp_battle_enabled ? " -> the first battle (map and loading screen skipped)" : " -> not built yet");
+    log_line("activated %s%s", mm_name(b), b == MM_QUIT ? " -> Really Quit?" : b == MM_OPTIONS ? " -> the Options dialog" : b == MM_CHANGE_USER ? " -> Select a user" : b == MM_ADVENTURE && menuapp_battle_enabled ? " -> the first battle (map and loading screen skipped)" : " -> not built yet");
     if (b == MM_OPTIONS) { eng_options_open("the main menu"); return; }   /* T36 */
+    if (b == MM_CHANGE_USER) { eng_users_open(); return; }               /* T38 */
     if (b == MM_QUIT) { eng_reallyquit_open(); return; }   /* T37: "Really Quit?" first */
     if (b == MM_ADVENTURE && menuapp_battle_enabled && !g_want_battle) { g_want_battle = 1; curtain_close(); }   /* the battle loads once the curtain is closed */
 }
@@ -333,6 +334,8 @@ int menuapp_run(const MenuAppCfg *cfg) {
     {   char pe[200]; g_intro_lex = pam_anim_load("images/pam/lex.pam", NULL, NULL, pe, sizeof pe);
         if (g_intro_lex) pam_anim_play(g_intro_lex, "eat"); else log_line("intro: lex.pam not loaded: %s", pe); }
     gfx_painter_frame(&gp); gfx_clear(0, 0, 0); intro_draw(&gp.base, 0); gfx_end_canvas(); gfx_present();
+    eng_text_input_hook = gfx_text_input; eng_text_take_hook = gfx_text_take;   /* T38: the New User name (the Vita's system keyboard) */
+    if (eng_users_dir) eng_users_load();   /* T38: the current user's profile file, before the boot reads it */
     int failed = eng_boot();
     log_line("boot: %d failed step(s), %d missing native(s), %.2f s", failed, eng_missing_count(), cfg->now() - t0);
     log_gc_mem("after boot");
@@ -354,7 +357,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
     }
 
     MainMenu m;
-    mm_init(&m, "Lex");                /* TODO: the real profile (users/NAME.dat) and its name */
+    mm_init(&m, eng_users_current_name());   /* T38: the current user (users.inc) */
     mm_read_profile(&m);
     log_line("Lex animation (mmlex.pam): %s", mm_load_anim(&m) == 0 ? "loaded" : "NOT loaded, menu has no Lex");
     m.focus = mm_default_focus(&m);    /* D-pad starts on Adventure; the first touch or mouse move clears it */
@@ -455,7 +458,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
                 else if (ev.type == GFX_EV_KEY) eng_battle_key(ev.key);
             }
         }
-        else while (gfx_poll(&ev) != GFX_EV_NONE) { if (ev.type == GFX_EV_QUIT) g_quit = 1; else if (eng_reallyquit_active()) modal_event(&ev, eng_reallyquit_mouse, eng_reallyquit_key); else if (eng_options_active()) modal_event(&ev, eng_options_mouse, eng_options_key); else if (!g_want_battle) activate(handle(&m, &ev)); }   /* no menu input while the curtain closes */
+        else while (gfx_poll(&ev) != GFX_EV_NONE) { if (ev.type == GFX_EV_QUIT) g_quit = 1; else if (eng_users_active()) modal_event(&ev, eng_users_mouse, eng_users_key); else if (eng_reallyquit_active()) modal_event(&ev, eng_reallyquit_mouse, eng_reallyquit_key); else if (eng_options_active()) modal_event(&ev, eng_options_mouse, eng_options_key); else if (!g_want_battle) activate(handle(&m, &ev)); }   /* no menu input while the curtain closes */
         if (g_quit) break;
         if (g_want_battle && !in_battle && curtain_state() == CURTAIN_CLOSED) {
             g_want_battle = 0;
@@ -598,6 +601,13 @@ int menuapp_run(const MenuAppCfg *cfg) {
         mm_paint(&m, &gp.base);
         eng_options_draw(&gp.base);      /* T36 */
         eng_reallyquit_draw(&gp.base);   /* T37 */
+        eng_users_tick(); eng_users_draw(&gp.base);   /* T38 */
+        if (eng_users_take_switched()) {  /* another user: their name and unlocks on the menu; the next game starts a fresh engine with their profile */
+            snprintf(m.name, sizeof m.name, "%s", eng_users_current_name());
+            mm_read_profile(&m);
+            g_engine_used = 1;
+            log_line("user: %s", m.name);
+        }
         if (eng_reallyquit_take_quit() && g_quit_at <= 0) {   /* "Don't leave me!" (the owner: on Quit in "Really Quit?"), then quit when it ends */
             log_line("quit: Don't leave me!");
             if (eng_play_sound("SOUND_MM_DONTLEAVE")) g_quit_at = cfg->now() + 3.0; else g_quit = 1;

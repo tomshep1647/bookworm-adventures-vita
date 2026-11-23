@@ -233,7 +233,7 @@ static int run_menu(void) {
     max_clocks();
     eng_seed_random((unsigned long)sceKernelGetProcessTimeWide() ^ (unsigned long)time(NULL) * 2654435761u);   /* T32: a different board each game */
     eng_options_file = DATA_ROOT "/options.txt";     /* T36: the Options dialog's settings */
-    eng_profile_file = DATA_ROOT "/profile.dat";     /* T8: the saved profile (read at boot, written on profile.Save and at exit) */
+    eng_users_dir = DATA_ROOT;                       /* T38: the users (users.txt) and their profiles; the first keeps profile.dat (T8) */
     MenuAppCfg cfg = {DATA_ROOT, BUILD_ID, now_s, memory_text, poll_input, NULL, 0, open_audio};
     int rc = menuapp_run(&cfg);
     log_line("exit from the menu (rc %d); %s", rc, log_ok() ? "log OK" : log_first_error());

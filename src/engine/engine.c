@@ -1283,6 +1283,7 @@ int eng_call(const char *path, Value *out) {
 #include "battle.inc"
 #include "options.inc"
 #include "reallyquit.inc"
+#include "users.inc"
 
 int eng_boot(void) {
     int failed = 0;

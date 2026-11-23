@@ -168,6 +168,18 @@ static void to_game(float wx, float wy, int *gx, int *gy) {
     gfxu_letterbox(ow, oh, g_lw, g_lh, &x, &y, &w, &h);
     gfxu_to_game((int)wx, (int)wy, x, y, w, h, g_lw, g_lh, gx, gy);
 }
+static char g_text[256]; static int g_text_len, g_text_on;
+void gfx_text_input(int on) {
+    g_text_len = 0; g_text[0] = 0; g_text_on = on;
+    if (on) SDL_StartTextInput(); else SDL_StopTextInput();
+}
+int gfx_text_take(char *out, int outsz) {
+    int n = g_text_len < outsz - 1 ? g_text_len : outsz - 1;
+    if (n < 0) n = 0;
+    memcpy(out, g_text, (size_t)n); out[n] = 0;
+    g_text_len = 0; g_text[0] = 0;
+    return n;
+}
 void gfx_post_key(int key) { gfxu_push(&g_q, GFX_EV_KEY, key, 0, 0, 0); }
 void gfx_post_quit(void) { gfxu_push(&g_q, GFX_EV_QUIT, 0, 0, 0, 0); }
 
@@ -204,6 +216,9 @@ int gfx_poll(GfxEvent *ev) {
             gfxu_touch(&g_q, &g_touch, e.type != SDL_FINGERUP, gx, gy);
             if (e.type == SDL_FINGERUP) have = 0;
             break; }
+        case SDL_TEXTINPUT:
+            if (g_text_on) { size_t l = strlen(e.text.text); if (g_text_len + (int)l < (int)sizeof g_text) { memcpy(g_text + g_text_len, e.text.text, l); g_text_len += (int)l; g_text[g_text_len] = 0; } }
+            break;
         case SDL_KEYDOWN: {
             int k;
             switch (e.key.keysym.sym) {

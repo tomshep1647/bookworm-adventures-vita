@@ -73,6 +73,11 @@ typedef struct { int type, key, x, y, button, touch; } GfxEvent;   /* button: 1 
  * mapping would show up here) */
 typedef struct { float nx, ny; int sx, sy, gx, gy; unsigned long mouse_while_down; int down; } GfxTouchInfo;
 void gfx_touch_info(GfxTouchInfo *out);
+/* T38: text entry. gfx_text_input(1) clears what was typed and starts taking text (SDL: SDL_StartTextInput, which on the Vita opens the system
+ * keyboard (sceImeDialog) and hands back the whole entry at once); gfx_text_input(0) stops. gfx_text_take moves the UTF-8 typed since the last call
+ * into out (NUL-terminated) and returns its length. Keys (Enter, Backspace) still come as GFX_EV_KEY. */
+void gfx_text_input(int on);
+int gfx_text_take(char *out, int outsz);
 int gfx_poll(GfxEvent *ev);
 /* events from outside the backend (the Vita pad is read with sceCtrl by the app) */
 void gfx_post_key(int gfx_key);

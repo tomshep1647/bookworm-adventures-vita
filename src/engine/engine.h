@@ -92,6 +92,18 @@ void eng_reallyquit_draw(struct Painter *pt);
 void eng_reallyquit_mouse(int x, int y, int down);
 void eng_reallyquit_key(int gfx_key);
 int eng_reallyquit_take_quit(void);                  /* 1 once after Quit was chosen: the host says goodbye and quits */
+extern const char *eng_users_dir;                   /* T38: the users' folder (Vita: ux0:data/bookworm); NULL = one profile in memory (the tests) */
+void eng_users_load(void);                           /* the list; sets eng_profile_file to the current user's; before eng_boot */
+const char *eng_users_current_name(void);
+void eng_users_open(void);                           /* "SELECT A USER" (users.inc); drawn and fed like Options */
+int eng_users_active(void);
+void eng_users_draw(struct Painter *pt);
+void eng_users_mouse(int x, int y, int down);
+void eng_users_key(int gfx_key);
+void eng_users_tick(void);                           /* every frame: typed text into New User */
+int eng_users_take_switched(void);                   /* 1 once after the user changed: the host refreshes the menu and starts a fresh engine for the next game */
+extern void (*eng_text_input_hook)(int on);          /* the host's text entry (gfx_text_input / gfx_text_take) */
+extern int (*eng_text_take_hook)(char *out, int outsz);
 extern const char *eng_profile_file;                /* T8: the profile's file (Vita: ux0:data/bookworm/profile.dat); NULL = memory only (the tests) */
 int eng_profile_write(void);                        /* profile.Save: the whole profile to eng_profile_file; 0 = ok */
 int eng_profile_read(void);                         /* eng_boot calls it: the saved profile over the defaults; 0 = ok or no file yet */

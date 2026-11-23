@@ -7,6 +7,7 @@
 #include "applog.h"
 #include "canvas.h"
 #include "engine.h"
+#include <sys/stat.h>
 #include "fs.h"
 #include "gfx.h"
 #include "gfx_sw.h"
@@ -146,7 +147,7 @@ static void part1b(void) {
 
 /* ---- part 2 ---- */
 static int g_frame, g_saved;
-static int g_px_lib[2], g_px_boot[2], g_px_opt[2], g_opt_saved, g_rq_saved;
+static int g_px_lib[2], g_px_boot[2], g_px_opt[2], g_px_link[2], g_opt_saved, g_rq_saved, g_um_saved;
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec * 1e-9; }
 static void memtext(char *b, size_t n) { snprintf(b, n, "memory: (PC test, not measured)"); }
 static void poll(void) {
@@ -164,6 +165,22 @@ static void poll(void) {
     if (g_frame >= 100 && g_frame < 105) gfxsw_touch(1, g_px_opt[0], g_px_opt[1]);
     static const int okeys[] = {GFX_KEY_UP, GFX_KEY_UP, GFX_KEY_CROSS, GFX_KEY_UP, GFX_KEY_UP, GFX_KEY_LEFT, GFX_KEY_CIRCLE};
     if (g_frame >= 140 && g_frame < 140 + 7) gfxsw_key(okeys[g_frame - 140]);
+    /* T38: 150..154 finger on "(Click here to change users)", 155 lifted (Select a user; frame 160 saved); Square (NEW), Enter (blank: the exe's
+     * complaint), "Ann", Enter (added, picked), Cross (OK: now Ann); 180..184 the link again, Triangle (DELETE Ann?), Left (YES), Cross (deleted: Lex
+     * again); Triangle, Left, Cross: Lex deleted too, no user left: Welcome; "Bo", Enter: Bo is the user */
+    if (g_frame >= 150 && g_frame < 155) gfxsw_touch(1, g_px_link[0], g_px_link[1]);
+    if (g_frame >= 180 && g_frame < 185) gfxsw_touch(1, g_px_link[0], g_px_link[1]);
+    if (g_frame == 162) gfxsw_key(GFX_KEY_SQUARE);
+    if (g_frame == 163 || g_frame == 166) gfxsw_key(GFX_KEY_ENTER);
+    if (g_frame == 164) gfxsw_text("Ann");
+    if (g_frame == 170 || g_frame == 191) gfxsw_key(GFX_KEY_CROSS);
+    if (g_frame == 188) gfxsw_key(GFX_KEY_TRIANGLE);
+    if (g_frame == 190) gfxsw_key(GFX_KEY_LEFT);
+    if (g_frame == 193) gfxsw_key(GFX_KEY_TRIANGLE);
+    if (g_frame == 194) gfxsw_key(GFX_KEY_LEFT);
+    if (g_frame == 195) gfxsw_key(GFX_KEY_CROSS);
+    if (g_frame == 196) gfxsw_text("Bo");
+    if (g_frame == 197) gfxsw_key(GFX_KEY_ENTER);
     /* T37: frames 200..204 finger on the boot, 205 lifted (Really Quit?; frame 220 saved); 230 Cross on Play! (closes); 300..304 the boot again (after the 300-frame statistics); 320 Left (Quit),
      * 321 Cross: Quit (no sound device here: the app quits at once) */
     if (g_frame >= 200 && g_frame < 205) gfxsw_touch(1, g_px_boot[0], g_px_boot[1]);
@@ -187,6 +204,10 @@ static void present(void *u, const uint32_t *px) {
             }
             q = strchr(q, ','); if (q) q++;
         }
+    }
+    if ((g_frame == 160 || g_frame == 165) && !(g_um_saved & (g_frame == 160 ? 1 : 2))) {   /* T38: Select a user; New User with the blank-name complaint */
+        Canvas c; memset(&c, 0, sizeof c); c.px = (unsigned char *)(uintptr_t)px; c.w = SW; c.h = SH; c.cx1 = SW; c.cy1 = SH;
+        canvas_write_png(&c, g_frame == 160 ? "build/vita-users.png" : "build/vita-newuser.png"); g_um_saved |= g_frame == 160 ? 1 : 2;
     }
     if (g_frame == 220 && !g_rq_saved) {        /* T37: Really Quit? over the menu */
         Canvas c; memset(&c, 0, sizeof c); c.px = (unsigned char *)(uintptr_t)px; c.w = SW; c.h = SH; c.cx1 = SW; c.cy1 = SH;
@@ -257,6 +278,7 @@ int main(int argc, char **argv) {
     panel_of(230, 300, &g_px_lib[0], &g_px_lib[1]);
     panel_of(700, 530, &g_px_boot[0], &g_px_boot[1]);
     panel_of(90, 525, &g_px_opt[0], &g_px_opt[1]);      /* T36: the Options toolbox */
+    panel_of(401, 206, &g_px_link[0], &g_px_link[1]);   /* T38: (Click here to change users) */
     gfx_shutdown();
     gfxsw_set_output(g_px, SW, SH, SW);
     if (argc > 2 && !strcmp(argv[2], "--battle-debug")) {
@@ -290,6 +312,8 @@ int main(int argc, char **argv) {
     /* menuapp mounts the data itself; the overlay is the PC one unless the data folder has its own */
     menuapp_battle_enabled = 0;     /* this test is about the menu input */
     eng_options_file = "build/vitamenu_options.txt"; remove(eng_options_file);    /* T36 */
+    mkdir("build/vitamenu_users", 0755); remove("build/vitamenu_users/users.txt"); remove("build/vitamenu_users/user_416e6e.dat"); remove("build/vitamenu_users/user_426f.dat"); remove("build/vitamenu_users/profile.dat");
+    eng_users_dir = "build/vitamenu_users";                                          /* T38 */
     int rc = menuapp_run(&cfg);
     check(rc == 0, "menuapp_run returned 0");
     check(g_frame >= 321 && g_frame < 330, "quit came from Quit in Really Quit? at frame 321 (not the Start at 330)");
@@ -300,7 +324,19 @@ int main(int argc, char **argv) {
           "T37: Play! went back to the menu; Quit (after Left) said goodbye and quit");
     check(g_rq_saved, "Really Quit? frame saved (build/vita-reallyquit.png)");
     check(count_lines("build/vitamenu.log", "activated options") == 1, "the tap on the toolbox opened Options (and D-pad Right from nothing did not land on it)");
-    check(count_lines("build/vitamenu.log", "activated ") == 5, "nothing else activated");
+    check(count_lines("build/vitamenu.log", "activated ") == 7, "nothing else activated");
+    /* T38: the users */
+    check(count_lines("build/vitamenu.log", "users: 1 (current Lex") == 1, "a first start makes the user Lex");
+    check(count_lines("build/vitamenu.log", "activated changeuser") == 2 && count_lines("build/vitamenu.log", "users: Select a user") == 2, "the link opened Select a user twice");
+    check(count_lines("build/vitamenu.log", "users: added Ann (user_416e6e.dat)") == 1 && count_lines("build/vitamenu.log", "users: now Ann") == 1
+          && count_lines("build/vitamenu.log", "user: Ann") == 1, "NEW + Ann + Enter added Ann; OK switched to Ann and the menu shows her");
+    check(count_lines("build/vitamenu.log", "users: deleted Ann") == 1 && count_lines("build/vitamenu.log", "users: now Lex") == 1
+          && count_lines("build/vitamenu.log", "user: Lex") == 1, "DELETE, YES removed Ann and went back to Lex");
+    {   FILE *uf = fopen("build/vitamenu_users/users.txt", "r"); char ub[300] = ""; size_t un = uf ? fread(ub, 1, sizeof ub - 1, uf) : 0; if (uf) fclose(uf); ub[un] = 0;
+        check(strstr(ub, "current\tBo") && strstr(ub, "Bo\tuser_426f.dat") && !strstr(ub, "Ann") && !strstr(ub, "Lex"), "users.txt: Bo, the only user"); }
+    check(count_lines("build/vitamenu.log", "users: no user left: Welcome") == 1 && count_lines("build/vitamenu.log", "users: now Bo") == 1
+          && count_lines("build/vitamenu.log", "user: Bo") == 1, "deleting the last user asked for a name (Welcome); Bo became the user");
+    check(g_um_saved == 3, "users frames saved (build/vita-users.png, build/vita-newuser.png)");
     /* T36: the Options dialog */
     check(count_lines("build/vitamenu.log", "options: open (from the main menu)") == 1, "Options opened over the main menu");
     check(count_lines("build/vitamenu.log", "options: letter values hidden") == 1, "Up, Up, Cross turned Show Letter Values off");

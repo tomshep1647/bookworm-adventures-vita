@@ -175,6 +175,6 @@ void eng_options_draw(struct Painter *pt) {
         int bx, by, bw, bh; opt_button_rect(i, &bx, &by, &bw, &bh);
         int en = opt_enabled(i), over = i == g_opt_sel || (g_mx >= bx && g_mx < bx + bw && g_my >= by && g_my < by + bh);
         draw_button3(pt, "IMAGE_DIALOG_BUTTON", !en ? 3 : g_opt_down == i ? 2 : over ? 1 : 0, bx, by, bw);
-        bm_text(pt, "FONT_LARGE", opt_label[i], bx + bw / 2, by + bh / 2, en ? (Rgba){0, 0, 0, 255} : (Rgba){60, 60, 40, 255});
+        bm_text(pt, "FONT_LARGE_OUTLINE", opt_label[i], bx + bw / 2, by + bh / 2, en ? (Rgba){255, 255, 255, 255} : (Rgba){150, 150, 130, 255});   /* Cooper with its own outline, as the frame */
     }
 }
