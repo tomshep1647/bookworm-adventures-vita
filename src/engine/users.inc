@@ -284,3 +284,5 @@ void eng_users_draw(struct Painter *pt) {
         bm_text(pt, "FONT_LARGE_OUTLINE", lab[i], bx[i] + bw[i] / 2, by[i] + 20, en ? (Rgba){255, 255, 255, 255} : (Rgba){150, 150, 130, 255});
     }
 }
+
+int eng_dialog_open(void) { return eng_users_active() || eng_options_active() || eng_reallyquit_active(); }   /* T38: any of the menu dialogs */

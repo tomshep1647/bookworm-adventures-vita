@@ -282,7 +282,13 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
   IMAGE_MM_REALLY_QUIT_BANNER, the exe's line in FONT_MEDIUM (its width matches the frame), Quit / Play! in FONT_LARGE_OUTLINE). Quit says "Don't leave me!" and
   quits when it ends; Play! or Circle goes back. Ran on the Vita (driven by the agent, menu_check.sh): opened, Play! back, Quit -> the sound and the exit;
   the menu behind measured 45% darker. vitamenu covers it. Also: the Makefile now rebuilds every engine binary when an included .inc changes (ENGINC_FILES).
-- T38. Users: Select a user (User_menu.png), New (name entry: the Vita's on-screen keyboard), Delete; a profile file per user. Needs: A3.
+- T38. Users [built 2026-11-23; the Vita keyboard owed]: src/engine/users.inc. Select a user laid out on User_menu.png (FONT_LARGE_OUTLINE title and
+  buttons drawn white: the glyphs carry their own outline), NEW (name through gfx_text_input: SDL text input, on the Vita the system keyboard), DELETE with
+  the exe's question (the last user too: then Welcome asks for a name), OK switches the profile (users.txt + user_<hex>.dat; Lex keeps profile.dat); the
+  next game starts a fresh engine. vitamenu: add Ann, switch, delete her, delete Lex, Welcome -> Bo. Ran on the Vita (driven by the agent): users.txt made
+  with Lex -> profile.dat, Select a user and New User drawn; NEW opened the system keyboard (the app kept running; the agent's capture cannot see it, and
+  Start reached the app and quit it: now Start does not quit while a dialog is up). Owed: typing a name on the Vita (NEEDS_HUMAN D15), frames of New User
+  and the delete question (A3).
 - T39. The loading box [done 2026-11-23]: matched to loadingscreen.png (IMAGE_DIALOG nine-sliced, "Loading...", a tip line, the red bar on white). The
   27 tip lines are exe strings: tools/exe_loadtips.py writes them into the overlay (properties/loadingtips.txt, uploaded to the Vita); one is picked at random
   each time the curtain closes and rendered while the engine is alive (eng_restart runs behind the curtain). Ran on the Vita (driven by the agent): the box

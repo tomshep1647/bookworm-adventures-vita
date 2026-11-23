@@ -181,7 +181,7 @@ static void poll_input(void) {
         log_line("front touch panel (rc 0x%X): active area x %d..%d y %d..%d, display area x %d..%d y %d..%d", (unsigned)r, pi.minAaX, pi.maxAaX,
                  pi.minAaY, pi.maxAaY, pi.minDispX, pi.maxDispX, pi.minDispY, pi.maxDispY);
     }
-    if (pressed & SCE_CTRL_START) gfx_post_quit();
+    if ((pressed & SCE_CTRL_START) && !eng_dialog_open()) gfx_post_quit();   /* T38: not while a dialog (or the system keyboard over it) is up: Start reached the app through the keyboard */
     if (pressed & SCE_CTRL_SELECT) menuapp_toggle_debug();
     double tnow = now_s();
     unsigned dirs = padstick_update(&stick, pad.lx, pad.ly, tnow);

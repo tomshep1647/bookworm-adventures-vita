@@ -63,3 +63,7 @@ Options screen, the user list, "Really quit?", the loading curtain, a battle, th
 
 ## D. On the Vita, when it is charged (your eyes and ears)
 14. The intro (Lex eating LOADING), a story dialog, the battle menu, an overkill, the new letters: anything off?
+15. **New user (T38):** on the main menu tap "(Click here to change users)", press NEW (or Square): does the Vita's keyboard appear, can you type a
+    name and confirm it, and does the name show in the box? Then OK picks the user (the menu's bubble shows the name). The agent cannot see the system
+    keyboard, so this is untested. Please do not delete Lex unless you mean to: it deletes your progress (a copy is in ~/vita-backup/bookworm/).
+16. **Options and Really Quit? (T36, T37):** Options from the toolbox (volumes, Show Letter Values) and the boot's "Really Quit?": anything off?

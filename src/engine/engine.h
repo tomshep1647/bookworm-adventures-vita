@@ -101,7 +101,8 @@ void eng_users_draw(struct Painter *pt);
 void eng_users_mouse(int x, int y, int down);
 void eng_users_key(int gfx_key);
 void eng_users_tick(void);                           /* every frame: typed text into New User */
-int eng_users_take_switched(void);                   /* 1 once after the user changed: the host refreshes the menu and starts a fresh engine for the next game */
+int eng_users_take_switched(void);
+int eng_dialog_open(void);                           /* Options, Really Quit? or the users' dialogs is up (the Vita keeps Start from quitting then) */                   /* 1 once after the user changed: the host refreshes the menu and starts a fresh engine for the next game */
 extern void (*eng_text_input_hook)(int on);          /* the host's text entry (gfx_text_input / gfx_text_take) */
 extern int (*eng_text_take_hook)(char *out, int outsz);
 extern const char *eng_profile_file;                /* T8: the profile's file (Vita: ux0:data/bookworm/profile.dat); NULL = memory only (the tests) */
