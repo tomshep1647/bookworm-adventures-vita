@@ -217,7 +217,12 @@ int main(int argc, char **argv) {
     expect_src(L, "return 1, 'two', nil, true", "1,\"two\",nil,true");
     expect_src(L, "return string.upper('abc')", "\"ABC\"");
     expect_src(L, "return string.upper", "builtin");
-    expect_src(L, "return common.TableSize({})", "ERROR [string]:1: unexpected symbol");
+    expect_src(L, "return (1)", "ERROR [string]:1: unexpected symbol");
+    /* T45: StatsBook:MakeTempEnemy's "X.mPAM = 1" and "X.mResources = {mPAMFiles = {}}" */
+    expect_src(L, "gLsT = gObj gLsT.mPAM = 1 return gObj.mPAM", "1");
+    expect_src(L, "gObj.mResources = {mPAMFiles = {}, n = 2; s = 'x'} return gObj.mResources.n, gObj.mResources.s, gObj.mResources.mPAMFiles == nil", "ERROR [string]:1: `<eof>' expected");
+    expect_src(L, "gObj.mResources = {mPAMFiles = {}, n = 2; s = 'x',} return gObj.mResources.n, gObj.mResources.s", "2,\"x\"");
+    expect_src(L, "gObj['k'] = true; return gObj.k", "true");
     gobj = vm_newtable(); table_sets(L, gobj, "Get", vcf(obj_get)); table_sets(L, L->globals, "gObj", vtab(gobj));
     expect_src(L, "return gObj:Get(5)", "true,5");
     expect_src(L, "return gObj.Get(gObj, 'x')", "true,\"x\"");

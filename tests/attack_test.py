@@ -281,6 +281,14 @@ check(ml[4:8] == ["open (a click on Menu); the game is paused", "Quit To Main Me
 check(any(l.startswith("quit to the main menu") for l in ml) and re.search(r"^quit: back to the main menu", outm, re.M) and re.search(r"mEnemyPtr\.mName => Trojan Spearman", outm), "T9: YES quits; a fresh engine starts the chapter")
 check(re.search(r"MISSING native|^FAIL", outm, re.M) is None, "T9: no missing native or script error through the menu")
 
+# 2o1. (T45) the Tome of Knowledge: the scripts' StatsBook in its bestiary mode fills the list (every creature, ???? until seen), the first row is the
+#      Spearman with his page (DrawBestiary), the pad moves the selection, Circle closes it
+outt = run("DSBTUBRRAOJUUTIA", "wait 1;tome;tomekey up;tomepng build/tome_test.png;tomekey down;tomekey circle")
+mt = re.search(r"^tome: open \((\d+) lines, row (\d+) selected\)", outt, re.M)
+check(mt is not None and int(mt.group(1)) > 100, "T45: the Tome opens with the bestiary's lines (%s)" % (mt.group(1) if mt else None))
+check("tome: layout data/layout_bestiary.xml" in outt and "tome: closed" in outt and "tomekey: circle (open 0)" in outt, "T45: the bestiary layout; Circle closes it")
+check(re.search(r"MISSING native|^FAIL", outt, re.M) is None and os.path.exists("build/tome_test.png"), "T45: no missing native or script error; a frame drawn")
+
 # 2o2. (T40) the map: Triangle opens Options over it (T36), Circle closes that; Circle (the map's Back, the owner: to the main menu) quits to the main menu
 outb = run("DESCRIPTIONAMLKU", "eval gBattleEngine.mEnemyPtr:SetHealth(0.25, 0.25);autoword;wait 0.6;key enter;wait 12;key cross;wait 6;key triangle;wait 0.2;key circle;wait 0.2;key circle;wait 3",
            ["--start", "1:6"])

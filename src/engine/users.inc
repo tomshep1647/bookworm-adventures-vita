@@ -186,7 +186,7 @@ void eng_users_mouse(int x, int y, int down) {
     if (down == 1) { g_um_down = h; if (h >= 100 && h < 200) { g_um_row = h - 100; g_um_focus = -1; } return; }
     if (h >= 0 && h == g_um_down) {
         if (h < 100) um_press(h);
-        else if (h == 200) um_text(1);                       /* the entry box: the keyboard again */
+        else if (h == 200) { g_um_entry[0] = 0; um_text(1); }   /* the entry box: the keyboard again (it hands back the whole name: a new entry) */
     }
     g_um_down = -1;
 }
@@ -197,7 +197,7 @@ void eng_users_key(int key) {
         if (key == GFX_KEY_BACKSPACE) { if (l) g_um_entry[l - 1] = 0; return; }
         if (key == GFX_KEY_ENTER) { um_new_ok(); return; }
         if (key == GFX_KEY_SPACE || key == GFX_KEY_OTHER) return;      /* typing (the text arrives through eng_users_tick) */
-        if (key == GFX_KEY_TRIANGLE) { um_text(1); return; }          /* the keyboard again */
+        if (key == GFX_KEY_TRIANGLE) { g_um_entry[0] = 0; um_text(1); return; }   /* the keyboard again (a new entry) */
     }
     int bx[4], by[4], bw[4]; const char *lab[4]; int n = um_buttons(bx, by, bw, lab);
     switch (key) {
@@ -285,4 +285,5 @@ void eng_users_draw(struct Painter *pt) {
     }
 }
 
-int eng_dialog_open(void) { return eng_users_active() || eng_options_active() || eng_reallyquit_active(); }   /* T38: any of the menu dialogs */
+int eng_tome_active(void);
+int eng_dialog_open(void) { return eng_users_active() || eng_options_active() || eng_reallyquit_active() || eng_tome_active(); }   /* T38: any of the menu dialogs (the Tome too) */

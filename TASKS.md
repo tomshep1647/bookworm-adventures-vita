@@ -301,7 +301,11 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
 - T43. Mini-games: the hut menu, Letter Rip, Link 'n Spell, Word Master (scripts exist; screens, input and the C++ around them do not), the map's mini-game
   arrows, prizes. Needs: A4.
 - T44. Arena (timed mode: TimedMode.lua, checkpoints, its own boards and music). Needs: A5.
-- T45. Tome of Knowledge (bestiary; data/layout_bestiary.xml). Needs: A6.
+- T45. Tome of Knowledge [built 2026-11-23, PC]: src/engine/statsbook.inc hosts the scripts' StatsBook (bestiary mode) from the main menu's tome: the
+  C++ widget's list (ClearList, AddLine, AddSecondaryLine, ListClicked, ...) and frame drawn from data/layout_bestiary.xml; the script draws the page (the
+  creature's pam, name, hearts, skills, lore, the four counts). The loadstring subset compiler gained field assignment and record constructors (MakeTempEnemy;
+  vmcall checks). attack_test T45 (152 lines, the Spearman's page, Circle closes). Ours, TODO(verify) (A6): the list's font and colours, the scroll arrows
+  beside the list, the pad (up/down, left/right a page, Circle/Cross = Main Menu). The main menu opens it when UnlockedBestiary is set. Vita owed.
 - T46. Hall of Fame (data/hof_*.xml). Needs: A7.
 - T47. Book 2 -> 3 and Book 3's ending (DoEndGame, Book3End). Needs: A8.
 - T48. The PC window [done 2026-11-23]: `make game` now runs the Vita app's own loop (menuapp: intro, menu, dialogs, battle, curtain) on the SDL backend

@@ -34,12 +34,14 @@ static double clock_now(void) { return g_cfg->now(); }
 int menuapp_battle_enabled = 1;   /* tests/vitamenu.c turns it off: it taps Adventure twice to check input, not to play */
 static double g_quit_at;      /* T30: quit once "Don't leave me!" has played (or after 3 s) */
 static int g_want_battle;     /* Adventure was activated: the next frame starts the first battle (map and loading screen skipped) */
-static int g_engine_used;     /* T9: a battle ran and was quit to the main menu: the next Adventure starts a fresh engine (eng_restart) */
+static int g_engine_used;
+static char g_debug_gem[32];  /* T51: the debug start's gem for the whole board */     /* T9: a battle ran and was quit to the main menu: the next Adventure starts a fresh engine (eng_restart) */
 static void activate(int b) {
     if (b < 0) return;
-    log_line("activated %s%s", mm_name(b), b == MM_QUIT ? " -> Really Quit?" : b == MM_OPTIONS ? " -> the Options dialog" : b == MM_CHANGE_USER ? " -> Select a user" : b == MM_ADVENTURE && menuapp_battle_enabled ? " -> the first battle (map and loading screen skipped)" : " -> not built yet");
+    log_line("activated %s%s", mm_name(b), b == MM_QUIT ? " -> Really Quit?" : b == MM_OPTIONS ? " -> the Options dialog" : b == MM_CHANGE_USER ? " -> Select a user" : b == MM_TOME ? " -> the Tome of Knowledge" : b == MM_ADVENTURE && menuapp_battle_enabled ? " -> the first battle (map and loading screen skipped)" : " -> not built yet");
     if (b == MM_OPTIONS) { eng_options_open("the main menu"); return; }   /* T36 */
     if (b == MM_CHANGE_USER) { eng_users_open(); return; }               /* T38 */
+    if (b == MM_TOME) { if (eng_tome_open() != 0) log_line("tome: could not open"); return; }   /* T45 */
     if (b == MM_QUIT) { eng_reallyquit_open(); return; }   /* T37: "Really Quit?" first */
     if (b == MM_ADVENTURE && menuapp_battle_enabled && !g_want_battle) { g_want_battle = 1; curtain_close(); }   /* the battle loads once the curtain is closed */
 }
@@ -458,7 +460,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
                 else if (ev.type == GFX_EV_KEY) eng_battle_key(ev.key);
             }
         }
-        else while (gfx_poll(&ev) != GFX_EV_NONE) { if (ev.type == GFX_EV_QUIT) g_quit = 1; else if (eng_users_active()) modal_event(&ev, eng_users_mouse, eng_users_key); else if (eng_reallyquit_active()) modal_event(&ev, eng_reallyquit_mouse, eng_reallyquit_key); else if (eng_options_active()) modal_event(&ev, eng_options_mouse, eng_options_key); else if (!g_want_battle) activate(handle(&m, &ev)); }   /* no menu input while the curtain closes */
+        else while (gfx_poll(&ev) != GFX_EV_NONE) { if (ev.type == GFX_EV_QUIT) g_quit = 1; else if (eng_tome_active()) modal_event(&ev, eng_tome_mouse, eng_tome_key); else if (eng_users_active()) modal_event(&ev, eng_users_mouse, eng_users_key); else if (eng_reallyquit_active()) modal_event(&ev, eng_reallyquit_mouse, eng_reallyquit_key); else if (eng_options_active()) modal_event(&ev, eng_options_mouse, eng_options_key); else if (!g_want_battle) activate(handle(&m, &ev)); }   /* no menu input while the curtain closes */
         if (g_quit) break;
         if (g_want_battle && !in_battle && curtain_state() == CURTAIN_CLOSED) {
             g_want_battle = 0;
@@ -483,6 +485,8 @@ int menuapp_run(const MenuAppCfg *cfg) {
                     if (nr >= 3) { int bk = c; c = e; e = b; b = bk; } else b = 1;
                     if (nr >= 2) { eng_debug_chapter = c; eng_debug_stage = e; eng_debug_book = b; eng_debug_prior_done = nr == 4 && pd; log_line("debug start: %s says chapter %d, enemy %d (book %d%s)", dp, c, e, b, nr == 4 && pd ? ", earlier chapters done" : ""); }
                     else log_line("debug start: %s not understood (want CHAPTER:ENEMY)", dp);
+                    char ln[64];   /* T51: a line "gem=Amethyst" (Amethyst Crystal Diamond Emerald Garnet Ruby Sapphire Topaz): every tile gets that gem once the battle is up */
+                    while (fgets(ln, sizeof ln, df)) if (!strncmp(ln, "gem=", 4)) { sscanf(ln + 4, "%31[A-Za-z]", g_debug_gem); log_line("debug start: every tile a %s gem", g_debug_gem); }
                     fclose(df);
                 }
             }
@@ -498,6 +502,15 @@ int menuapp_run(const MenuAppCfg *cfg) {
             log_line("battle: start %s in %.2f s, %d missing native(s)", rc == 0 ? "ok" : "FAILED", cfg->now() - bs, eng_missing_count());
             log_gc_mem("after battle start");
             if (rc != 0) { g_quit = 1; break; }
+            if (g_debug_gem[0]) {   /* T51: the debug start's gem on all 16 tiles (as attack_test does: Tile:AddAttribute(<Gem>Tile)) */
+                char code[200], o[200]; int fails = 0;   /* one statement per tile: loadstring compiles a subset of Lua (a loop with locals did not compile) */
+                for (int t = 0; t < 16; t++) {
+                    snprintf(code, sizeof code, "gTileTable[gBoard:GridGetTile(%d, %d)]:AddAttribute(%sTile)", t % 4, t / 4, g_debug_gem);
+                    if (eng_eval(code, o, sizeof o) != 0) { if (!fails++) log_line("debug start: gem on tile %d FAILED: %s", t, o); }
+                }
+                log_line("debug start: %s gems on the board (%d of 16 failed)", g_debug_gem, fails);
+                g_debug_gem[0] = 0;
+            }
             {   double ps = cfg->now();
                 eng_battle_preload(&gp.base);
                 log_line("battle: preload took %.2f s", cfg->now() - ps);
@@ -598,7 +611,8 @@ int menuapp_run(const MenuAppCfg *cfg) {
         double t_upd = cfg->now();
         gfx_painter_frame(&gp);
         gfx_clear(0, 0, 0);
-        mm_paint(&m, &gp.base);
+        if (eng_tome_active()) { eng_tome_update(); eng_tome_draw(&gp.base); }   /* T45: the Tome over the whole screen */
+        else mm_paint(&m, &gp.base);
         eng_options_draw(&gp.base);      /* T36 */
         eng_reallyquit_draw(&gp.base);   /* T37 */
         eng_users_tick(); eng_users_draw(&gp.base);   /* T38 */

@@ -6,9 +6,10 @@
  *     unloads the chapter's classes and their _mt tables this way)
  * Supported grammar (anything else is reported as a syntax error, like loadstring does):
  *     chunk    := { stat [';'] }
- *     stat     := 'return' [explist] | callexp | Name '=' exp
+ *     stat     := 'return' [explist] | callexp | Name '=' exp | prefixexp ('.' Name | '[' exp ']') '=' exp
  *     explist  := exp { ',' exp }
- *     exp      := nil | true | false | Number | String | '-' Number | prefixexp
+ *     exp      := nil | true | false | Number | String | '-' Number | prefixexp | '{' [Name '=' exp {(',' | ';') Name '=' exp} [',' | ';']] '}'
+ * T45: the field assignment and the record constructor are for StatsBook:MakeTempEnemy ("X.mPAM = 1", "X.mResources = {mPAMFiles = {}}").
  *     prefixexp:= Name { '.' Name | '[' exp ']' | ':' Name args | args }
  *     args     := '(' [explist] ')' | String
  * The output is ordinary bytecode in the game's dialect, so the result is a normal Lua function. */
@@ -18,7 +19,7 @@
 #include <string.h>
 #include <ctype.h>
 
-enum { OP_LOADK = 1, OP_LOADBOOL = 2, OP_LOADNIL = 3, OP_GETGLOBAL = 5, OP_GETTABLE = 6, OP_SETGLOBAL = 7, OP_SELF = 11,
+enum { OP_LOADK = 1, OP_LOADBOOL = 2, OP_LOADNIL = 3, OP_GETGLOBAL = 5, OP_GETTABLE = 6, OP_SETGLOBAL = 7, OP_SETTABLE = 9, OP_NEWTABLE = 10, OP_SELF = 11,
        OP_UNM = 18, OP_CALL = 27, OP_RETURN = 29 };
 #define MAXK 4096
 #define MAXCODE 4096
@@ -98,7 +99,7 @@ static void next(C *c) {
         if (c->p >= c->end) fail(c, "unfinished string");
         c->p++; c->buf[c->blen] = 0; c->t = TK_STR; return;
     }
-    if (strchr("().:[],;-=", ch)) { c->t = TK_SYM; c->sym = ch; c->p++; return; }
+    if (strchr("().:[],;-={}", ch)) { c->t = TK_SYM; c->sym = ch; c->p++; return; }   /* { } : T45 constructors */
     fail(c, "unexpected symbol");
 }
 static int issym(C *c, char s) { return c->t == TK_SYM && c->sym == s; }
@@ -149,8 +150,11 @@ static int args(C *c, int f, int nfixed) {
     expect(c, ')');
     return open ? 0 : nfixed + n + 1;
 }
-/* compile a prefix expression into register r; returns 1 if it ends in a call left open (C=0) */
-static int prefixexp(C *c, int r, int multret) {
+/* compile a prefix expression into register r; returns 1 if it ends in a call left open (C=0). With *assigned (a statement), an accessor followed
+ * by '=' compiles the assignment instead (*assigned = 1). */
+static int prefixexp_a(C *c, int r, int multret, int *assigned);
+static int prefixexp(C *c, int r, int multret) { return prefixexp_a(c, r, multret, NULL); }
+static int prefixexp_a(C *c, int r, int multret, int *assigned) {
     if (c->t != TK_NAME) fail(c, "unexpected symbol");
     emitbx(c, OP_GETGLOBAL, r, kstr(c)); next(c);
     int open = 0;
@@ -159,10 +163,12 @@ static int prefixexp(C *c, int r, int multret) {
         if (issym(c, '.')) {
             next(c); if (c->t != TK_NAME) fail(c, "<name> expected");
             int key = rk(c, kstr(c), reserve(c)); next(c);
+            if (assigned && issym(c, '=')) { next(c); int vr = reserve(c); exp_(c, 0); emit(c, OP_SETTABLE, r, key, vr); *assigned = 1; c->freereg = r + 1; return 0; }
             emit(c, OP_GETTABLE, r, r, key); open = 0;
         } else if (issym(c, '[')) {
             next(c); int kr = reserve(c);
             exp_(c, 0); expect(c, ']');
+            if (assigned && issym(c, '=')) { next(c); int vr = reserve(c); exp_(c, 0); emit(c, OP_SETTABLE, r, kr, vr); *assigned = 1; c->freereg = r + 1; return 0; }
             emit(c, OP_GETTABLE, r, r, kr); open = 0;
         } else if (issym(c, ':')) {
             next(c); if (c->t != TK_NAME) fail(c, "<name> expected");
@@ -193,6 +199,23 @@ static int exp_(C *c, int multret) {
         if (c->sym == '-') {
             next(c); if (c->t != TK_NUM) fail(c, "unsupported construct for this loadstring subset");
             emitbx(c, OP_LOADK, r, addk(c, vnum(-c->num))); next(c); return 0;
+        }
+        if (c->sym == '{') {                                   /* a record constructor (T45) */
+            next(c);
+            emit(c, OP_NEWTABLE, r, 0, 0);
+            while (!issym(c, '}')) {
+                if (c->t != TK_NAME) fail(c, "unsupported construct for this loadstring subset");
+                c->freereg = r + 1;
+                int key = rk(c, kstr(c), reserve(c)); next(c);
+                expect(c, '=');
+                int vr = reserve(c);
+                exp_(c, 0);
+                emit(c, OP_SETTABLE, r, key, vr);
+                c->freereg = r + 1;
+                if (issym(c, ',') || issym(c, ';')) next(c); else if (!issym(c, '}')) fail(c, "`}' expected");
+            }
+            next(c);
+            return 0;
         }
         fail(c, "unexpected symbol"); return 0;
     case TK_NAME: return prefixexp(c, r, multret);
@@ -237,7 +260,9 @@ Proto *vm_compile(VM *L, const char *src, size_t len, const char *chunkname, cha
         } else {
             int r = reserve(c);
             size_t before = (size_t)c->ncode;
-            prefixexp(c, r, 0);
+            int assigned = 0;
+            prefixexp_a(c, r, 0, &assigned);
+            if (assigned) { if (issym(c, ';')) next(c); continue; }     /* a.b = exp */
             uint32_t last = c->code[c->ncode - 1];
             if ((size_t)c->ncode == before || (last & 63) != OP_CALL) fail(c, "syntax error (statement must be a call)");
             c->code[c->ncode - 1] = (last & ~(0x1ffu << 6)) | (1u << 6);    /* C=1: discard results */

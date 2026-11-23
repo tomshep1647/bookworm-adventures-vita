@@ -1284,6 +1284,7 @@ int eng_call(const char *path, Value *out) {
 #include "options.inc"
 #include "reallyquit.inc"
 #include "users.inc"
+#include "statsbook.inc"
 
 int eng_boot(void) {
     int failed = 0;
