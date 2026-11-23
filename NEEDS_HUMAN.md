@@ -44,8 +44,7 @@ Options screen, the user list, "Really quit?", the loading curtain, a battle, th
 
 ## A. Screenshots of the original
 1. **The book shelf** (T40): the screen the map's Back button opens, with the books (chapter select across books).
-2. **Options sub-screens** (T36): Credits (the button in Options), and the dialog that asks for confirmation if any (e.g. turning off Fullscreen is PC only:
-   tell me which options matter to you on the Vita: I plan Music, Sound, Show Letter Values, Disable tooltips).
+2. **Credits** (T36): the screen the Credits button in Options opens (Options itself is built from your options.png).
 3. **New user** (T38): the screen after NEW in "Select a user" (name entry), and DELETE's confirmation.
 4. **Mini-games** (T43): the mini-games menu once unlocked (the hut), the screen of each game (Letter Rip, Link 'n Spell, Word Master) mid-play, a
    game's end/prize screen (the cha-ching). Also the map with a mini-game unlocked (the arrow/icon on it).

@@ -232,6 +232,7 @@ static int open_audio(char *info, int infosz) {       /* T30: the game's sound; 
 static int run_menu(void) {
     max_clocks();
     eng_seed_random((unsigned long)sceKernelGetProcessTimeWide() ^ (unsigned long)time(NULL) * 2654435761u);   /* T32: a different board each game */
+    eng_options_file = DATA_ROOT "/options.txt";     /* T36: the Options dialog's settings */
     eng_profile_file = DATA_ROOT "/profile.dat";     /* T8: the saved profile (read at boot, written on profile.Save and at exit) */
     MenuAppCfg cfg = {DATA_ROOT, BUILD_ID, now_s, memory_text, poll_input, NULL, 0, open_audio};
     int rc = menuapp_run(&cfg);

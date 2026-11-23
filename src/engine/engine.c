@@ -1281,6 +1281,7 @@ int eng_call(const char *path, Value *out) {
 #include "ticksched.h"
 #include "gridcur.h"
 #include "battle.inc"
+#include "options.inc"
 
 int eng_boot(void) {
     int failed = 0;
@@ -1317,6 +1318,7 @@ int eng_boot(void) {
     else eng_log("  -> %s", vm_tostr(L, v, b, sizeof b));
     eng_log("boot done: %d failed step(s), %d missing native(s) reached", failed, g_missing);
     eng_profile_read();          /* T8: the saved profile over the boot's defaults */
+    if (!g_opt_loaded) opt_load();   /* T36: the options (volumes now; the pips when TileEngine is made) */
     return failed;
 }
 

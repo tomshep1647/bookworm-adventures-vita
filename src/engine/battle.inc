@@ -74,6 +74,8 @@ static int g_cp_active;                /* T26: the conversation panel is up (see
 int eng_cp_autoskip;                   /* tests: dialogs skip themselves (build/battle without --dialogs) */
 static void cp_advance(void);
 static void bm_open(const char *how);
+static int c_CanShowTilePips(VM *Lx, Value *a, int n);   /* T36: options.inc */
+void eng_options_draw(struct Painter *pt); void eng_options_mouse(int x, int y, int down); void eng_options_key(int key); int eng_options_active(void); void eng_options_open(const char *from);
 static void bm_mouse(int x, int y, int down);
 static int menu_button_hit(int x, int y);
 static void draw_cel(Painter *pt, const char *id, int cel, int x, int y);
@@ -794,7 +796,7 @@ static void do_attack(void) {
     Value args[2] = {vnum(g_nword), wv};
     call_global_m("gBattleEngine", "SubmitTiles", args, 2, NULL);
 }
-void eng_battle_mouse_move(int x, int y) { g_mx = x; g_my = y; g_cur_pad = 0; set_hover(hit_grid(x, y)); }
+void eng_battle_mouse_move(int x, int y) { if (eng_options_active()) { eng_options_mouse(x, y, -1); return; } g_mx = x; g_my = y; g_cur_pad = 0; set_hover(hit_grid(x, y)); }
 int eng_battle_cursor(void) { return g_cursor; }
 /* tests: spell some valid 3-letter word from the tiles on the board (the first found in reading order), as clicks would. Returns the tiles added, 0 if none. */
 /* tests: the current riddle's answer ("" when the enemy has none) */
@@ -850,6 +852,7 @@ void eng_battle_mouse(int x, int y, int button, int down) {
     if (global_v("gBattleEngine").t != T_TABLE) return;
     if (g_cp_active) { if (button == 1 && !down) cp_advance(); return; }      /* T26: the conversation panel takes the clicks */
     if (g_map) { map_mouse(x, y, button, down); return; }
+    if (eng_options_active()) { if (button == 1) eng_options_mouse(x, y, down); return; }   /* T36: over the battle menu */
     if (g_bmenu) { if (button == 1) bm_mouse(x, y, down); return; }
     if (g_quitting) return;
     if (button == 1 && down && menu_button_hit(x, y) && !g_battle_over) { bm_open("a click on Menu"); return; }
@@ -962,13 +965,13 @@ static int c_Scramble(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; boa
  * The C++ in-game menu (docs/engine_api.md: 6 in-game menu strings in the exe; reference/INDEX.md: "Menu" with Options / Quit To Main Menu / Return To Game,
  * and "Are you sure?" with YES / NO). Drawn from the pak's dialog parts: IMAGE_DIALOG (the box), IMAGE_DIALOG_BANNER_MENU / _RUSURE (the titles on its
  * ribbon), IMAGE_DIALOG_BUTTON (4 cels). The game is paused while it is open. TODO(verify) all placement, the fonts, the cel meanings (0 normal, 1 hover,
- * 2 pressed, 3 disabled) and the dimming: no frame of the original's menu yet (NEEDS_HUMAN). Options is grey (that screen is not built).
+ * 2 pressed, 3 disabled) and the dimming: no frame of the original's menu yet (NEEDS_HUMAN). Options opens the Options dialog (options.inc, T36).
  * Quit: the profile is saved, the curtain closes and the host goes back to the main menu (eng_battle_quit_wanted); Adventure then starts a fresh engine. */
 enum { BM_CLOSED, BM_MENU, BM_CONFIRM };
 static int g_bmenu_sel, g_bmenu_down = -1;
 static const char *const bm_items[2][3] = {{"Options", "Quit To Main Menu", "Return To Game"}, {"YES", "NO", NULL}};
 static int bm_count(void) { return g_bmenu == BM_CONFIRM ? 2 : 3; }
-static int bm_enabled(int i) { return !(g_bmenu == BM_MENU && i == 0); }
+static int bm_enabled(int i) { (void)i; return 1; }   /* T36: Options is built */
 /* Placement from the owner's frame of the original (reference/native/InGameMenu.png), measured: the dialog box drawn as a nine-slice box (SexyApp's
  * dialogs: corners kept, the middles stretched) over (190,173)-(605,448) (the art has margins: the frame shows at y 183-410), ribbon included; the title on the ribbon, centred at x 398; three buttons
  * 248x40 at x 279, y 253/293/333, the button art (210x40 cels) stretched between its gold end caps; black labels. No dimming behind it.
@@ -992,7 +995,8 @@ static void bm_open(const char *how) {
 }
 static void bm_close(void) { g_bmenu = BM_CLOSED; eng_battle_reset_clock(); eng_log("battle menu: closed, back to the game"); }
 static void bm_activate(int i) {
-    if (i < 0 || i >= bm_count() || !bm_enabled(i)) { if (i == 0) eng_log("battle menu: Options is not built yet"); return; }
+    if (i < 0 || i >= bm_count() || !bm_enabled(i)) return;
+    if (g_bmenu == BM_MENU && i == 0) { eng_options_open("the battle menu"); return; }   /* T36 */
     if (g_bmenu == BM_MENU) {
         if (i == 2) bm_close();
         else { g_bmenu = BM_CONFIRM; g_bmenu_sel = 1; eng_log("battle menu: Quit To Main Menu: are you sure?"); }   /* the pad starts on NO */
@@ -1091,6 +1095,7 @@ void eng_battle_key(int key) {
         return;
     }
     if (g_map) { map_key(key); return; }
+    if (eng_options_active()) { eng_options_key(key); return; }
     if (g_bmenu) { bm_key(key); return; }
     if (g_quitting) return;
     if (g_levelup_mode) {                       /* the pad has no "click anywhere": Cross (or Square, Enter) is a click on the level-up screen */
@@ -2232,7 +2237,7 @@ static void cp_draw(Painter *pt, Value g) {
 static void battle_register(void) {
     static const Reg app_b[] = {
         {"MakeTooltip", a_MakeTooltip}, {"BreakupString", a_BreakupString}, {"GetWordWrappedHeight", a_GetWordWrappedHeight}, {"RemoveTooltip", c_noop}, {"EnableTooltips", c_noop}, {"CloseCutScene", c_noop}, {"ClearUpdateBacklog", c_noop},
-        {"CanShowTilePips", a_true}, {"SmoothScrolling", a_true}, {"Is3DAccelerated", a_true}, {"DoingCurtainTransition", a_DoingCurtainTransition}, {"DoCurtainTransition", a_DoCurtainTransition}, {"ReturnToChapterSelect", a_ReturnToChapterSelect}, {"DoCSToGameTransition", a_DoCSToGameTransition},
+        {"CanShowTilePips", c_CanShowTilePips}, {"SmoothScrolling", a_true}, {"Is3DAccelerated", a_true}, {"DoingCurtainTransition", a_DoingCurtainTransition}, {"DoCurtainTransition", a_DoCurtainTransition}, {"ReturnToChapterSelect", a_ReturnToChapterSelect}, {"DoCSToGameTransition", a_DoCSToGameTransition},
         {"ShowingConversationPanel", a_false}, {"ShowingStatsBook", a_false}, {"RegistryRead", a_RegistryRead}, {"RegistryWrite", c_noop}, {NULL, NULL}};
     add_methods("App", app_b);
     {   /* convpanel.*: the conversation panel (speech boxes with portraits) is C++ in the exe (27 names in its strings, 25 called by the scripts). Not built yet:
@@ -2430,6 +2435,7 @@ void eng_battle_draw(Painter *pt) {
         call_global_m("gBattleEngine", "DrawLevelupOverlay", &g, 1, NULL);     /* the level-up screen over the battle (exe string gBattleEngine:DrawLevelupOverlay) */
     cp_draw(real_pt, g);          /* T26: the conversation panel */
     bm_draw(real_pt);             /* T9: the battle menu over the paused game */
+    eng_options_draw(real_pt);    /* T36: Options over the battle menu */
     curtain_draw(real_pt);        /* the curtain transition, over everything */
     if (g_battle_over == 2 && curtain_state() == CURTAIN_CLOSED && !g_map) {     /* our own placeholder line (not game text): the map did not come up */
         Value fv = global_v("FONT_MEDIUM"); EFont *f = fv.t == T_TABLE ? font_get(hidden_id(fv, "__font")) : NULL;

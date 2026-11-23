@@ -146,7 +146,7 @@ static void part1b(void) {
 
 /* ---- part 2 ---- */
 static int g_frame, g_saved;
-static int g_px_lib[2], g_px_boot[2];
+static int g_px_lib[2], g_px_boot[2], g_px_opt[2], g_opt_saved;
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec * 1e-9; }
 static void memtext(char *b, size_t n) { snprintf(b, n, "memory: (PC test, not measured)"); }
 static void poll(void) {
@@ -159,6 +159,11 @@ static void poll(void) {
     else gfxsw_touch(0, 0, 0);
     if (g_frame == 40) gfxsw_key(GFX_KEY_RIGHT);
     if (g_frame == 41) gfxsw_key(GFX_KEY_ENTER);
+    /* T36: frames 100..104 finger on the Options toolbox, 105 lifted (opens Options; frame 130 saved); then the pad: Up, Up (Show Letter Values), Cross (off),
+     * Up, Up (Music Volume), Left (0.6), Circle (closes and saves) */
+    if (g_frame >= 100 && g_frame < 105) gfxsw_touch(1, g_px_opt[0], g_px_opt[1]);
+    static const int okeys[] = {GFX_KEY_UP, GFX_KEY_UP, GFX_KEY_CROSS, GFX_KEY_UP, GFX_KEY_UP, GFX_KEY_LEFT, GFX_KEY_CIRCLE};
+    if (g_frame >= 140 && g_frame < 140 + 7) gfxsw_key(okeys[g_frame - 140]);
     if (g_frame == 330) gfxsw_quit();
 }
 static int g_presents;
@@ -176,6 +181,10 @@ static void present(void *u, const uint32_t *px) {
             }
             q = strchr(q, ','); if (q) q++;
         }
+    }
+    if (g_frame == 130 && !g_opt_saved) {       /* T36: the Options dialog over the menu */
+        Canvas c; memset(&c, 0, sizeof c); c.px = (unsigned char *)(uintptr_t)px; c.w = SW; c.h = SH; c.cx1 = SW; c.cy1 = SH;
+        canvas_write_png(&c, "build/vita-options.png"); g_opt_saved = 1;
     }
     if (g_frame == 28 && !g_saved) {
         Canvas c; memset(&c, 0, sizeof c); c.px = (unsigned char *)(uintptr_t)px; c.w = SW; c.h = SH; c.cx1 = SW; c.cy1 = SH;
@@ -237,6 +246,7 @@ int main(int argc, char **argv) {
     gfx_init("t", 800, 600, SW, SH);          /* only to compute the touch positions; menuapp inits it again */
     panel_of(230, 300, &g_px_lib[0], &g_px_lib[1]);
     panel_of(700, 530, &g_px_boot[0], &g_px_boot[1]);
+    panel_of(90, 525, &g_px_opt[0], &g_px_opt[1]);      /* T36: the Options toolbox */
     gfx_shutdown();
     gfxsw_set_output(g_px, SW, SH, SW);
     if (argc > 2 && !strcmp(argv[2], "--battle-debug")) {
@@ -269,13 +279,22 @@ int main(int argc, char **argv) {
     MenuAppCfg cfg = {data, "test-build-id-0123456789", now_s, memtext, poll, "build/overlay", 0, NULL};
     /* menuapp mounts the data itself; the overlay is the PC one unless the data folder has its own */
     menuapp_battle_enabled = 0;     /* this test is about the menu input */
+    eng_options_file = "build/vitamenu_options.txt"; remove(eng_options_file);    /* T36 */
     int rc = menuapp_run(&cfg);
     check(rc == 0, "menuapp_run returned 0");
     check(g_frame == 330, "quit came from the Start event at frame 330");
     check(count_lines("build/vitamenu.log", "activated adventure") == 2, "tap on the library activated adventure, and D-pad Right from nothing + Cross activated it again (first press selects the default item)");
     check(count_lines("build/vitamenu.log", "activated quit") == 0, "finger on the boot lifted elsewhere did not quit");
-    check(count_lines("build/vitamenu.log", "activated options") == 0, "D-pad Right from nothing no longer lands on Options (spatial navigation starts on Adventure)");
-    check(count_lines("build/vitamenu.log", "activated ") == 2, "nothing else activated");
+    check(count_lines("build/vitamenu.log", "activated options") == 1, "the tap on the toolbox opened Options (and D-pad Right from nothing did not land on it)");
+    check(count_lines("build/vitamenu.log", "activated ") == 3, "nothing else activated");
+    /* T36: the Options dialog */
+    check(count_lines("build/vitamenu.log", "options: open (from the main menu)") == 1, "Options opened over the main menu");
+    check(count_lines("build/vitamenu.log", "options: letter values hidden") == 1, "Up, Up, Cross turned Show Letter Values off");
+    check(count_lines("build/vitamenu.log", "options: Music Volume 0.6") == 1, "Up, Up, Left took the music from 0.7 to 0.6");
+    check(count_lines("build/vitamenu.log", "options: closed (back to the main menu)") == 1, "Circle closed it");
+    {   FILE *of = fopen("build/vitamenu_options.txt", "r"); char ob[200] = ""; size_t on = of ? fread(ob, 1, sizeof ob - 1, of) : 0; if (of) fclose(of); ob[on] = 0;
+        check(strstr(ob, "music 0.600") && strstr(ob, "pips 0") && strstr(ob, "sfx 1.000"), "the settings were saved on close"); }
+    check(g_opt_saved, "Options frame saved (build/vita-options.png)");
     check(count_lines("build/vitamenu.log", "JPEG 2000 not supported") == 0, "all menu images loaded (overlay)");
     check(count_lines("build/vitamenu.log", "STUBBED") == 0, "no stubbed natives are reached at boot (LoadPAMFile is real now)");
     check(count_lines("build/vitamenu.log", "frames 1..300:") == 1, "frame statistics logged");

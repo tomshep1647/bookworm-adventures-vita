@@ -273,7 +273,11 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
   decode and buffers are trimmed: 159 effects, 11.7 MB, all decoded before the first battle (~11 s); heap ~99 MB of 128 in battle. dict_load survives a
   failed malloc. Result on the Vita: no slow PlaySample left, worst attack tick 36 ms (image loads), no crash through a kill and the stage change.
   Left: the stage change's 40-90 ms frames (image loads/decodes during play, T3) and 'before battle start' memory now logged.
-- T36. Options (main menu, map, battle menu): Music/Sound volume, Show Letter Values, Disable tooltips; Credits. Have options.png. Needs: A2.
+- T36. Options [done 2026-11-23 but Credits]: src/engine/options.inc, from the main menu's toolbox and the battle menu's Options. Laid out on options.png
+  (all five boxes where the frame has them; Fullscreen, Custom Cursors, 3-D Acceleration greyed: PC only). Music / Sound -> the mixer; Show Letter Values ->
+  the tile pips (the exe's CanShowTilePips / SetShowTilePips); Disable tooltips saved (tooltips are not drawn yet); saved in ux0:data/bookworm/options.txt.
+  Ran on the Vita (driven by the agent, scripts/vita_agent/menu_check.sh): opened from the menu, letter values off, music up, closed and saved; the next
+  battle had no pips. Tests: vitamenu (main menu), attack_test T9/T36 (battle menu). Owed: Credits (A2), the map's menu, the original's default volumes.
 - T37. "Really quit?" on the main menu (quit.png: crying Lex, Quit / Play!), "Don't leave me!" on Quit. Needs: nothing.
 - T38. Users: Select a user (User_menu.png), New (name entry: the Vita's on-screen keyboard), Delete; a profile file per user. Needs: A3.
 - T39. The loading curtain's box matched to loadingscreen.png ("Loading...", the tip line, the red bar). Needs: nothing.

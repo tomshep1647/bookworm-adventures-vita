@@ -265,13 +265,18 @@ if "--no-refill" not in sys.argv:
     else:
         check(False, "8 turns: live counts printed (%d)" % len(lives))
 
-# 2o. (T9) the battle menu: a click on Menu opens it and pauses the game; Return To Game (Cross on the pad's start item) and Circle close it; Options is grey;
+# 2o. (T9) the battle menu: a click on Menu opens it and pauses the game; Return To Game (Cross on the pad's start item) and Circle close it; Options (T36) opens
+#     the Options dialog over it (Up, Up, Cross on Show Letter Values: gTileEngine:SetShowTilePips(false)), Circle closes each;
 #     Quit asks "are you sure?", NO goes back, YES closes the curtain and the host starts over (here: a fresh engine, as the next Adventure does).
-outm = run("DESCRIPTIONAMLKU", "wait 2;click 650 582;eval return gBattleEngine.mState;wait 3;eval return gBattleEngine.mState;key cross;wait 0.2;click 650 582;key down;key down;key cross;"
-           "key circle;click 650 582;key up;key cross;key cross;key circle;click 650 582;key up;key cross;key up;wait 0.2;key cross;wait 3;eval return gBattleEngine.mEnemyPtr.mName")
+outm = run("DESCRIPTIONAMLKU", "wait 2;click 650 582;eval return gBattleEngine.mState;wait 3;eval return gBattleEngine.mState;key cross;wait 0.2;"
+           "click 650 582;key up;key up;key cross;key up;key up;key cross;eval return gTileEngine.mShowTilePips;key circle;key circle;"
+           "click 650 582;key up;key cross;key cross;key circle;click 650 582;key up;key cross;key up;wait 0.2;key cross;wait 3;eval return gBattleEngine.mEnemyPtr.mName")
 ml = re.findall(r"^battle menu: (.*)$", outm, re.M)
 check(ml[:2] == ["open (a click on Menu); the game is paused", "closed, back to the game"], "T9: Menu opens the menu; Cross on Return To Game closes it (%s)" % ml[:2])
-check("Options is not built yet" not in outm and ml[2:4] == ["open (a click on Menu); the game is paused", "closed, back to the game"], "T9: the pad skips the grey Options; Circle closes the menu (%s)" % ml[2:4])
+check(ml[2:4] == ["open (a click on Menu); the game is paused", "closed, back to the game"], "T9: Circle closes the menu after Options (%s)" % ml[2:4])
+om = re.findall(r"^options: (.*)$", outm, re.M)
+check(om[:3] == ["open (from the battle menu)", "letter values hidden", "closed (back to the battle menu)"] and "gTileEngine.mShowTilePips => false" in outm,
+      "T36: Options from the battle menu; Show Letter Values off reaches gTileEngine (%s)" % om[:3])
 check(ml[4:8] == ["open (a click on Menu); the game is paused", "Quit To Main Menu: are you sure?", "not quitting", "closed, back to the game"], "T9: Quit asks first; NO goes back to the menu (%s)" % ml[4:8])
 check(any(l.startswith("quit to the main menu") for l in ml) and re.search(r"^quit: back to the main menu", outm, re.M) and re.search(r"mEnemyPtr\.mName => Trojan Spearman", outm), "T9: YES quits; a fresh engine starts the chapter")
 check(re.search(r"MISSING native|^FAIL", outm, re.M) is None, "T9: no missing native or script error through the menu")

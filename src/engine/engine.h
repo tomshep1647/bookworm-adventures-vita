@@ -80,6 +80,12 @@ extern int eng_debug_prior_done;                    /* with eng_debug_chapter: m
 int eng_battle_chapter(void);                       /* the chapter eng_battle_start plays (1 at first; the map's choice after a win) */
 char *eng_profile_dump(size_t *len);                /* the profile as bytes (malloc'd; our own format, engine.c) */
 int eng_profile_load(const char *data, size_t len); /* merges a dump into the profile; 0 = ok */
+extern const char *eng_options_file;                /* T36: the Options dialog's settings (Vita: ux0:data/bookworm/options.txt); NULL = memory only */
+void eng_options_open(const char *from);            /* T36: the Options dialog (options.inc); the host draws it over its screen and routes input to it */
+int eng_options_active(void);
+void eng_options_draw(struct Painter *pt);
+void eng_options_mouse(int x, int y, int down);     /* down 1 press, 0 release, -1 move */
+void eng_options_key(int gfx_key);
 extern const char *eng_profile_file;                /* T8: the profile's file (Vita: ux0:data/bookworm/profile.dat); NULL = memory only (the tests) */
 int eng_profile_write(void);                        /* profile.Save: the whole profile to eng_profile_file; 0 = ok */
 int eng_profile_read(void);                         /* eng_boot calls it: the saved profile over the defaults; 0 = ok or no file yet */
