@@ -260,7 +260,11 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
 
 ## The close-out tasks (2026-11-23). "From the owner": NEEDS_HUMAN close-out list letters/numbers.
 - T33. Vita checks of the 2026-11-22/23 work (intro, dialog, menu, overkill, letters, hall). Needs: the Vita charged; D14.
-- T34. The letter table from the exe (allowed when it saves time). Needs: nothing. [next]
+- T34. The letter table from the exe [done 2026-11-23]: tools/exe_letterfreq.py finds it by shape in the game image behind the CD-protect wrapper (26 u32, fixed
+  point << 8, in rows with a small header holding the float 0.1) and writes build/overlay/properties/letterfreq.txt (make overlay; uploaded to the Vita's
+  overlay); battle.inc reads it, English frequencies if absent. Its Q weight matches Hope of Qua's +600. One row nearby holds a different 2/3/4 value per
+  letter (2 for J K Q X Z): maybe a per-letter cap on the board, TODO(verify), not used. The vowel balance stays ours. Ran on the Vita (driven by the agent):
+  the log says the exe's table was read; a battle to the kill and the stage change passed.
 - T35. Long words on the Vita: the fast path's per-tile animation/sparkle cost (T19 profile). Needs: nothing.
 - T36. Options (main menu, map, battle menu): Music/Sound volume, Show Letter Values, Disable tooltips; Credits. Have options.png. Needs: A2.
 - T37. "Really quit?" on the main menu (quit.png: crying Lex, Quit / Play!), "Don't leave me!" on Quit. Needs: nothing.

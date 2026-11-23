@@ -33,7 +33,7 @@ Mine: build/device/dialog_1.jpg (the continue line is hard to read in Hephaestus
 Lex chomping across "loading" before the main menu. The photo did not arrive (nothing attached, nothing new in reference/): please save it into
 reference/ (e.g. reference/24_intro_loading.png) and tell me.
 
-## 11. Answered (2026-11-23): look into the exe when it saves time (the letter frequencies, T34)
+## 11. Done (T34): the original's letter table is read out of your exe into the overlay
 The board's letters now follow English letter frequencies, which plays naturally, but the original's exact table lives inside the exe (it is not in the game's
 data or scripts). Reading it would mean looking into the exe's data with a tool (the rules say no disassembly without your OK). Is that OK, or keep ours?
 

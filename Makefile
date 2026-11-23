@@ -141,6 +141,8 @@ extract:
 overlay: $(B)/restest
 	tools/jp2overlay.sh $(B)/extracted $(B)/overlay
 	tools/music_render.sh $(B)/extracted $(B)/overlay
+	mkdir -p $(B)/overlay/properties
+	[ ! -f input/BookwormAdventures.exe ] || python3 tools/exe_letterfreq.py input/BookwormAdventures.exe $(B)/overlay/properties/letterfreq.txt
 	$(B)/restest $(if $(wildcard input/main.pak),input/main.pak,$(B)/extracted) $(B)/overlay | grep -E '^(overlay|images|timing|FAIL|[0-9]+ passed)'
 
 test: all

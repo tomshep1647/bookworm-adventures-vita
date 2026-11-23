@@ -347,18 +347,36 @@ int eng_dict_check(const char *word) {
 }
 static int c_ValidateWord(VM *Lx, Value *a, int n) { (void)Lx; const char *w = str_arg(a, n, 1); return vm_ret(L, vbool(w && eng_dict_check(w))); }
 
-/* ---- the letters (T32). The original chose them in C++ (docs/battle_questions.md 8-9): the base frequency table is in the exe (not in any script or data
- * file, and the exe is not disassembled); the exe called gTileEngine:GetExtraLetterFreq(letter) (an exe string), which adds the enabled treasures' bonuses
- * (Hope of Qua: +600 for Q). That scale says the base table sums to about 10,000, so ours is English letter frequency x 100 (Lewand), Q low because its tile
- * is "Qu". TODO(verify) the exe's table. Vowel balance (ours, TODO(verify)): the board aims at ~40% vowels (A E I O U, the scripts' VOWELS without Y): more
- * than 1.5 below that, vowels are drawn 3x as often; more than 1.5 above, a third as often. The scripts' forced boards come first (Book:GetInitialChapterLetterDistro: the chapter 2
- * and chapter 4 tutorials). ---- */
+/* ---- the letters (T32, T34). The original chose them in C++ (docs/battle_questions.md 8-9). T34: the base table is the exe's own, found in the game's data
+ * by tools/exe_letterfreq.py (make overlay; the exe's values are fixed point << 8) and read here from the overlay's properties/letterfreq.txt, so nothing from
+ * the exe is in git. Without that file: English letter frequency x 100 (Lewand; same scale, the exe's table sums to ~97,000). The exe called
+ * gTileEngine:GetExtraLetterFreq(letter) (an exe string), which adds the enabled treasures' bonuses (Hope of Qua: +600 for Q, the exe table's own scale).
+ * Vowel balance (ours, TODO(verify): the exe's board rule is not read): the board aims at ~40% vowels (A E I O U, the scripts' VOWELS without Y): more
+ * than 1.5 below that, vowels are drawn 3x as often; more than 1.5 above, a third as often. The scripts' forced boards come first
+ * (Book:GetInitialChapterLetterDistro: the chapter 2 and chapter 4 tutorials). ---- */
 static const char *g_fixed_board;
 void eng_battle_fix_board(const char *letters16) { g_fixed_board = letters16; }
 static unsigned long rand_next(void) { g_rand = g_rand * 1103515245u + 12345u; return (g_rand >> 1) & 0x7FFFFFFFUL; }   /* the same generator as sexy.NextRand */
-static const int LETTER_FREQ[26] = {817, 149, 278, 425, 1270, 223, 202, 609, 697, 15, 77, 403, 241, 675, 751, 193, 10, 599, 633, 906, 276, 98, 236, 15, 197, 7};
+static int LETTER_FREQ[26] = {817, 149, 278, 425, 1270, 223, 202, 609, 697, 15, 77, 403, 241, 675, 751, 193, 10, 599, 633, 906, 276, 98, 236, 15, 197, 7};
+static int g_freq_state;                              /* 0 not read, 1 the exe's table (overlay), -1 the English fallback */
+static void letter_table(void) {                      /* properties/letterfreq.txt: 26 lines "A 9420" (tools/exe_letterfreq.py) */
+    if (g_freq_state) return;
+    g_freq_state = -1;
+    size_t len = 0; unsigned char *raw = fs_read("properties/letterfreq.txt", &len);
+    int w[26], n = 0, found = raw != NULL;
+    if (raw) {
+        char *t = (char *)malloc(len + 1); memcpy(t, raw, len); t[len] = 0; free(raw);
+        for (char *line = strtok(t, "\r\n"); line && n < 26; line = strtok(NULL, "\r\n")) {
+            char c; int v; if (sscanf(line, " %c %d", &c, &v) == 2 && c == 'A' + n && v > 0) w[n++] = v; else break;
+        }
+        free(t);
+    }
+    if (n == 26) { memcpy(LETTER_FREQ, w, sizeof w); g_freq_state = 1; eng_log("letters: the exe's table (properties/letterfreq.txt)"); }
+    else eng_log("letters: properties/letterfreq.txt %s: English frequencies (make overlay extracts the exe's table)", found ? "malformed" : "not found");
+}
 static int g_extra_freq[26], g_extra_valid;          /* the treasures' bonuses, asked once per board fill (letter_extras) */
 static void letter_extras(void) {
+    letter_table();
     memset(g_extra_freq, 0, sizeof g_extra_freq); g_extra_valid = 1;
     Value te = global_v("gTileEngine");
     if (te.t != T_TABLE || idx_get(te, "GetExtraLetterFreq").t != T_LFUNC) return;
@@ -1182,7 +1200,7 @@ static int board_setup(const char *letters) {
 static int board_make(void) {
     char letters[GRID_N * GRID_N + 1];
     if (g_fixed_board) snprintf(letters, sizeof letters, "%s", g_fixed_board); else make_board(letters);
-    eng_log("battle 3/4: the 4x4 board %s (%s)", letters, g_fixed_board ? "fixed by the caller" : "PLACEHOLDER letter draw, docs/battle_questions.md 9");
+    eng_log("battle 3/4: the 4x4 board %s (%s)", letters, g_fixed_board ? "fixed by the caller" : g_freq_state > 0 ? "drawn from the exe's letter table" : "drawn from English letter frequencies");
     if (board_setup(letters) < 0) return -1;
     g_board_made = 1;
     return 0;
