@@ -277,7 +277,8 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
 - T37. "Really quit?" on the main menu (quit.png: crying Lex, Quit / Play!), "Don't leave me!" on Quit. Needs: nothing.
 - T38. Users: Select a user (User_menu.png), New (name entry: the Vita's on-screen keyboard), Delete; a profile file per user. Needs: A3.
 - T39. The loading curtain's box matched to loadingscreen.png ("Loading...", the tip line, the red bar). Needs: nothing.
-- T40. The book shelf (the map's Back; choosing Book 1/2/3 when unlocked) and the hall's Back. Needs: A1.
+- T40. The map's Back goes to the main menu (the owner, 2026-11-23); the hall's Back likewise. ("Bookshelf" was a misreading: IMAGE_BOOKSHELF_LEFT/RIGHT
+  are the map's slide-in side shelves, BookManager's draw.) Needs: nothing.
 - T42. Resuming a chapter left mid-way (the scripts' InGame/CurrentStage). Needs: C12.
 - T43. Mini-games: the hut menu, Letter Rip, Link 'n Spell, Word Master (scripts exist; screens, input and the C++ around them do not), the map's mini-game
   arrows, prizes. Needs: A4.
