@@ -293,8 +293,10 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
   27 tip lines are exe strings: tools/exe_loadtips.py writes them into the overlay (properties/loadingtips.txt, uploaded to the Vita); one is picked at random
   each time the curtain closes and rendered while the engine is alive (eng_restart runs behind the curtain). Ran on the Vita (driven by the agent): the box
   with "Computing optimal number of enemies..." and the bar filling, before the battle.
-- T40. The map's Back goes to the main menu (the owner, 2026-11-23); the hall's Back likewise. ("Bookshelf" was a misreading: IMAGE_BOOKSHELF_LEFT/RIGHT
-  are the map's slide-in side shelves, BookManager's draw.) Needs: nothing.
+- T40. The map's Back [done 2026-11-23]: to the main menu (the owner), as the battle menu's Quit (quit_to_main_menu: profile saved, curtain, the host's
+  main menu); the map's and the hall's Options open Options (T36); pad (ours): Circle = Back, Triangle = Options. attack_test T40. ("Bookshelf" was a
+  misreading: IMAGE_BOOKSHELF_LEFT/RIGHT are the map's slide-in side shelves.) Ran on the Vita (driven by the agent): boss killed, the map, Triangle ->
+  Options over it, Circle, Circle -> the main menu. Open: the hall's Back (to the map? no evidence yet).
 - T42. Resuming a chapter left mid-way (the scripts' InGame/CurrentStage). Needs: C12.
 - T43. Mini-games: the hut menu, Letter Rip, Link 'n Spell, Word Master (scripts exist; screens, input and the C++ around them do not), the map's mini-game
   arrows, prizes. Needs: A4.

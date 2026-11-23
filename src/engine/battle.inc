@@ -74,6 +74,7 @@ static int g_cp_active;                /* T26: the conversation panel is up (see
 int eng_cp_autoskip;                   /* tests: dialogs skip themselves (build/battle without --dialogs) */
 static void cp_advance(void);
 static void bm_open(const char *how);
+static void quit_to_main_menu(const char *from);
 static int c_CanShowTilePips(VM *Lx, Value *a, int n);   /* T36: options.inc */
 void eng_options_draw(struct Painter *pt); void eng_options_mouse(int x, int y, int down); void eng_options_key(int key); int eng_options_active(void); void eng_options_open(const char *from);
 static void bm_mouse(int x, int y, int down);
@@ -851,8 +852,8 @@ void eng_battle_mouse(int x, int y, int button, int down) {
     g_mx = x; g_my = y;
     if (global_v("gBattleEngine").t != T_TABLE) return;
     if (g_cp_active) { if (button == 1 && !down) cp_advance(); return; }      /* T26: the conversation panel takes the clicks */
+    if (eng_options_active()) { if (button == 1) eng_options_mouse(x, y, down); return; }   /* T36: over the battle menu or the map */
     if (g_map) { map_mouse(x, y, button, down); return; }
-    if (eng_options_active()) { if (button == 1) eng_options_mouse(x, y, down); return; }   /* T36: over the battle menu */
     if (g_bmenu) { if (button == 1) bm_mouse(x, y, down); return; }
     if (g_quitting) return;
     if (button == 1 && down && menu_button_hit(x, y) && !g_battle_over) { bm_open("a click on Menu"); return; }
@@ -1003,9 +1004,13 @@ static void bm_activate(int i) {
         return;
     }
     if (i == 1) { g_bmenu = BM_MENU; g_bmenu_sel = 1; eng_log("battle menu: not quitting"); return; }
-    g_bmenu = BM_CLOSED; g_quitting = 1;
+    g_bmenu = BM_CLOSED;
+    quit_to_main_menu("battle menu");
+}
+static void quit_to_main_menu(const char *from) {      /* T9 / T40: the profile saved, the curtain closes, the host shows the main menu (eng_battle_quit_wanted) */
+    g_quitting = 1;
     int rc = eng_profile_file ? eng_profile_write() : 0;
-    eng_log("battle menu: quit to the main menu (profile %s); the curtain closes", eng_profile_file ? (rc == 0 ? "saved" : "NOT saved") : "in memory only");
+    eng_log("%s: quit to the main menu (profile %s); the curtain closes", from, eng_profile_file ? (rc == 0 ? "saved" : "NOT saved") : "in memory only");
     curtain_close();
 }
 int eng_battle_quit_wanted(void) { return g_quitting && curtain_state() == CURTAIN_CLOSED; }
@@ -1094,8 +1099,8 @@ void eng_battle_key(int key) {
         if (key == GFX_KEY_CROSS || key == GFX_KEY_SPACE || key == GFX_KEY_ENTER || key == GFX_KEY_SQUARE) cp_advance();
         return;
     }
-    if (g_map) { map_key(key); return; }
     if (eng_options_active()) { eng_options_key(key); return; }
+    if (g_map) { map_key(key); return; }
     if (g_bmenu) { bm_key(key); return; }
     if (g_quitting) return;
     if (g_levelup_mode) {                       /* the pad has no "click anywhere": Cross (or Square, Enter) is a click on the level-up screen */
@@ -1960,7 +1965,7 @@ static void hall_mouse(int x, int y, int button, int down) {
     if (button == 1 && !down)
         for (int id = 0; id < MB_N; id++)
             if (g_mb[id].vis && x >= g_mb[id].x && x < g_mb[id].x + mb_w(id) && y >= g_mb[id].y && y < g_mb[id].y + mb_h(id)) {
-                if (id == MB_CONTINUE) map_continue(); else eng_log("hall: %s is not built yet", id == MB_BACK ? "Back (to the map)" : "Options");
+                if (id == MB_CONTINUE) map_continue(); else if (id == MB_OPTIONS) eng_options_open("the hall"); else eng_log("hall: Back is not built yet");
                 return;
             }
     /* SexyApp's button numbers: 0 left, 1 right (TreasureScreen:MouseDown drops every pick on button 1); ours: 1 left, 3 right */
@@ -1999,7 +2004,9 @@ static void map_mouse(int x, int y, int button, int down) {
     if (button == 1 && !down) {
         for (int id = 0; id < MB_N; id++)
             if (g_mb[id].vis && x >= g_mb[id].x && x < g_mb[id].x + mb_w(id) && y >= g_mb[id].y && y < g_mb[id].y + mb_h(id)) {
-                if (id == MB_CONTINUE) map_continue(); else eng_log("map: %s is not built yet", id == MB_BACK ? "Back (to the book shelf)" : "Options");
+                if (id == MB_CONTINUE) map_continue();
+                else if (id == MB_BACK) quit_to_main_menu("map: Back");   /* T40: the owner: the map's Back went to the main menu */
+                else eng_options_open("the map");
                 return;
             }
         Value args[4] = {vnum(x), vnum(y), vnum(button), vnum(1)};
@@ -2008,8 +2015,10 @@ static void map_mouse(int x, int y, int button, int down) {
 }
 static void hall_key(int key);
 static void map_key(int key) {
+    if (key == GFX_KEY_TRIANGLE && (g_map == 1 || g_map == 3) && curtain_state() == CURTAIN_OPEN) { eng_options_open(g_map == 3 ? "the hall" : "the map"); return; }   /* ours */
     if (g_map == 3) { if (curtain_state() == CURTAIN_OPEN) hall_key(key); return; }
     if (g_map != 1 || curtain_state() != CURTAIN_OPEN) return;
+    if (key == GFX_KEY_CIRCLE) { quit_to_main_menu("map: Back (Circle)"); return; }   /* T40, ours on the pad */
     if (key == GFX_KEY_LEFT || key == GFX_KEY_RIGHT) {      /* the pad: step through the open chapters */
         int nums[32], k = map_open_chapters(nums, 32);
         if (k == 0) return;
@@ -2399,7 +2408,7 @@ void eng_battle_draw(Painter *pt) {
     gx->depth = 0; memset(&gx->st[0], 0, sizeof gx->st[0]);
     gx->st[0].color = (Rgba){255, 255, 255, 255}; gx->st[0].font = -1;
     Value g = g_screen_g;
-    if (g_map) { map_draw(pt, g); cp_draw(real_pt, g); curtain_draw(real_pt); return; }
+    if (g_map) { map_draw(pt, g); cp_draw(real_pt, g); eng_options_draw(real_pt); curtain_draw(real_pt); return; }
     double ph[12]; int np = 0;                       /* T3: phase times, logged when the draw is slow */
 #define PH() (ph[np < 12 ? np++ : 11] = vm_gc_clock ? vm_gc_clock() : 0)
     PH();

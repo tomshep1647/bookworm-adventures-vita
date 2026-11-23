@@ -281,6 +281,14 @@ check(ml[4:8] == ["open (a click on Menu); the game is paused", "Quit To Main Me
 check(any(l.startswith("quit to the main menu") for l in ml) and re.search(r"^quit: back to the main menu", outm, re.M) and re.search(r"mEnemyPtr\.mName => Trojan Spearman", outm), "T9: YES quits; a fresh engine starts the chapter")
 check(re.search(r"MISSING native|^FAIL", outm, re.M) is None, "T9: no missing native or script error through the menu")
 
+# 2o2. (T40) the map: Triangle opens Options over it (T36), Circle closes that; Circle (the map's Back, the owner: to the main menu) quits to the main menu
+outb = run("DESCRIPTIONAMLKU", "eval gBattleEngine.mEnemyPtr:SetHealth(0.25, 0.25);autoword;wait 0.6;key enter;wait 12;key cross;wait 6;key triangle;wait 0.2;key circle;wait 0.2;key circle;wait 3",
+           ["--start", "1:6"])
+check(re.search(r"^map: up ", outb, re.M) is not None and "options: open (from the map)" in outb and "options: closed (back to the map)" in outb,
+      "T40: Options over the map (Triangle), Circle closes it")
+check(re.search(r"^map: Back \(Circle\): quit to the main menu", outb, re.M) is not None and re.search(r"^quit: back to the main menu", outb, re.M) is not None,
+      "T40: the map's Back goes to the main menu")
+
 # 2p. (T22) a level-up: the scripts' LevelupEffect runs under the board's level-up mode (gBoard:DoLevelUp, then the engine calls UpdateLevelupOverlay and
 #     DrawLevelupOverlay as the C++ did); Cross dismisses it once it can go; Lex's level rises and the next attack works.
 lu = "wait 3;eval profile.Set(\"AllowXPBar\", true);eval gBattleEngine.mPlayerPtr:AddXP(24);eval return gBattleEngine.mPlayerPtr.mLevel;eval gBattleEngine.mEnemyPtr:SetHealth(0.25, 0.25);autoword;wait 0.6;key enter;wait 10;key cross;wait 6;eval return gBattleEngine.mPlayerPtr.mLevel;autoword;wait 0.6;key enter;wait 8"
