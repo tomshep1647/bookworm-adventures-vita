@@ -18,11 +18,12 @@ make vita
 "$VA" serve > "$OUT/serve.log" 2>&1 &
 sleep 3
 # T15: --start CHAPTER:ENEMY (e.g. 1:6 = chapter 1's boss): a debug start file the game reads before its battle; deleted once the battle is up
-START=""; prev=""; for a in "$@"; do [ "$prev" = "--start" ] && START="$a"; prev="$a"; done
+START=""; GEM=""; prev=""; for a in "$@"; do [ "$prev" = "--start" ] && START="$a"; [ "$prev" = "--gem" ] && GEM="$a"; prev="$a"; done   # T51: --gem NAME: every tile that gem
 if [ -n "$START" ]; then
     # a unique second line: vita-agent treats an upload with the same bytes as an earlier finished transfer as done ("recover", nothing written), and every
     # run deletes the file at the end, so a repeated --start silently did nothing (2026-11-22). The game reads only "C:E" from the first line.
     printf '%s\n# %s\n' "$START" "$(date +%s.%N)" > "$OUT/debug_start.txt"
+    [ -n "$GEM" ] && echo "gem=$GEM" >> "$OUT/debug_start.txt"
     ok=""   # retried: right after `serve` starts, the first upload can fail (2026-11-22: a --start 6:1 run silently played chapter 3)
     for t in 1 2 3 4; do
         if "$VA" fs upload "$OUT/debug_start.txt" ux0:data/bookworm/debug_start.txt --overwrite --yes > "$OUT/debug_upload.txt" 2>&1; then ok=1; break; fi
