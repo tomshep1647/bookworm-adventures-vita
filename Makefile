@@ -98,9 +98,9 @@ menushot: $(B)/menushot
 	$(B)/menushot
 
 # the PC game window (SDL2): boot + main menu. make game runs it; --selftest drives it with scripted events
-$(B)/game: $(ENGSRC) $(SCRSRC) src/engine/engine.h src/screens/mainmenu.h src/gfx/gfx.h src/gfx/gfx_util.h src/gfx/gfx_sdl.c src/gfx/painter_gfx.c src/gfx/painter.h src/pc/game.c | $(B)
+$(B)/game: $(ENGSRC) $(SCRSRC) $(ENGINC_FILES) src/engine/engine.h src/screens/mainmenu.h src/gfx/gfx.h src/gfx/gfx_util.h src/gfx/gfx_sdl.c src/gfx/painter_gfx.c src/gfx/painter.h src/vita/menuapp.c src/audio/audio_sdl.c src/pc/game.c | $(B)
 	@command -v sdl2-config >/dev/null || { echo "SDL2 not found: sudo apt install libsdl2-dev"; exit 1; }
-	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(SDL_CFLAGS) $(ENGSRC) $(SCRSRC) src/gfx/gfx_sdl.c src/gfx/painter_gfx.c src/pc/game.c -o $@ $(SDL_LIBS) -lm
+	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) -Isrc/vita -I$(VFONT_DIR) $(SDL_CFLAGS) $(ENGSRC) $(SCRSRC) src/gfx/gfx_sdl.c src/gfx/painter_gfx.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/applog.c src/audio/audio_sdl.c src/pc/game.c -o $@ $(SDL_LIBS) -lm -pthread   # T48: the Vita app's menu loop (menuapp) with sound
 game: $(B)/game
 	$(B)/game
 

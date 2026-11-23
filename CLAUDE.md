@@ -83,7 +83,7 @@ scripts/          run_vmtest.sh; vita_agent_test.sh + vita_agent/ (the device lo
 ```
 Commands: `make extract` (needs `input/main.pak`), `make` (build), `make test`, `make test-gc` (GC stress + sanitizers),
 `make vita` (VPK, VitaSDK in `~/vitasdk`), `make vita-preview` (render the Vita test screen on PC).
-`make game` (SDL2 window: boot + main menu), `make boot` (start-up log), `make menushot` (menu to PNGs),
+`make game` (SDL2 window: the Vita app's loop with sound; data in build/pcdata), `make boot` (start-up log), `make menushot` (menu to PNGs),
 `make fontsheet`, `make findpos` (positions in reference/native/menu.png).
 Disassemble a script: `python3 tools/dis.py build/extracted/scripts/BattleEngine.luc` (`-f NAME` or `-f LINE` for one function).
 

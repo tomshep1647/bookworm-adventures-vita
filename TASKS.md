@@ -304,7 +304,9 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
 - T45. Tome of Knowledge (bestiary; data/layout_bestiary.xml). Needs: A6.
 - T46. Hall of Fame (data/hof_*.xml). Needs: A7.
 - T47. Book 2 -> 3 and Book 3's ending (DoEndGame, Book3End). Needs: A8.
-- T48. Sound in the PC window build (make game). Needs: nothing.
+- T48. The PC window [done 2026-11-23]: `make game` now runs the Vita app's own loop (menuapp: intro, menu, dialogs, battle, curtain) on the SDL backend
+  with sound (audio_sdl + the effect prefetch); user data in build/pcdata. --selftest keeps the old scripted menu check. Smoke-tested headless (SDL dummy
+  video and audio): boot, users, options, sound device, intro, menu loop; not yet played in a real window.
 - T49. The VPK for daily use: name, title id, icon, LiveArea. Needs: C13.
 - T50. The scramble animation. Needs: B9.
 - T51. Each gem's effect seen on the Vita. Needs: the Vita.

@@ -14,6 +14,11 @@
 #include "mainmenu.h"
 #include "painter.h"
 #include <SDL.h>
+#include <sys/stat.h>
+#include "menuapp.h"
+#include "applog.h"
+#include "audio_sdl.h"
+#include "fs.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -183,9 +188,31 @@ static int selftest(MainMenu *m, Canvas *c, GfxTexture *screen) {
     return g_fail ? 1 : 0;
 }
 
+/* T48: the window runs the Vita app's own loop (menuapp: the main menu, its dialogs, the battle, the curtain) on the SDL backend, with sound; the user data
+ * (users, profiles, options, log) in build/pcdata. --selftest keeps the old scripted check of the menu (make test). */
+static double pc_now(void) { return SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency(); }
+static void pc_memtext(char *b, size_t n) { snprintf(b, n, "memory: (PC, not measured)"); }
+static void pc_poll(void) {}
+static int pc_audio(char *info, int infosz) {
+    int r = audio_sdl_open(fs_read, info, infosz);
+    if (r == 0) audio_sdl_prefetch(fs_set_lock);
+    return r;
+}
+static int run_app(const char *data) {
+    mkdir("build/pcdata", 0755);
+    eng_users_dir = "build/pcdata"; eng_options_file = "build/pcdata/options.txt";
+    log_start("build/pcdata/log.txt", "bookworm PC window (menuapp)");
+    printf("the app's menu loop in a window (log: build/pcdata/log.txt); mouse, arrows, Enter = Cross, Esc = Circle; close the window to quit\n");
+    MenuAppCfg cfg = {data, "pc", pc_now, pc_memtext, pc_poll, "build/overlay", 0, pc_audio};
+    int rc = menuapp_run(&cfg);
+    audio_sdl_close();
+    return rc == 0 ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
     int self = argc > 1 && strcmp(argv[1], "--selftest") == 0;
     const char *data = argc > 1 + self ? argv[1 + self] : "input/main.pak";
+    if (!self) return run_app(data);
     char err[400];
     if (eng_init(data, err, sizeof err) != 0) { fprintf(stderr, "%s\n", err); return 1; }
     if (!fs_overlay_path()) fs_set_overlay("build/overlay");
