@@ -23,6 +23,9 @@ void audio_stop(int id);
 void audio_fade_out(int id, double per_second);       /* volume falls by this much per second, then the voice stops */
 void audio_set_sample_volume(int id, double volume);
 int audio_is_playing(int id);
+/* T35: decode every effect ahead of use, from a second thread (audio_sdl_prefetch starts one): returns 1 after decoding one, 0 when none is left.
+ * audio_play on an effect that thread is decoding queues the play (audio_tick starts it once decoded) and returns MAXV-like >= 0. */
+int audio_prefetch_step(void);
 
 /* music: one song at a time, crossfaded; path of an OGG file */
 void audio_music_play(const char *path, double fade_s, int loop);
@@ -31,6 +34,7 @@ void audio_music_stop(double fade_s);
 const char *audio_music_current(void);
 
 void audio_set_volumes(double sfx, double music);
-typedef struct { unsigned long plays, decoded, decode_fail, mixed_frames; double decode_ms; int voices, cache_kb; } AudioStats;
+typedef struct { unsigned long plays, decoded, decode_fail, mixed_frames; double decode_ms; int voices, cache_kb;
+                 unsigned long sync_decodes, deferred, deferred_dropped; } AudioStats;   /* T35: decodes on the game thread; plays that waited for the prefetch */
 AudioStats audio_stats(void);
 #endif

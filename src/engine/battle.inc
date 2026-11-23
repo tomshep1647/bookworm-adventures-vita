@@ -313,6 +313,10 @@ static int dict_load(void) {
     if (!raw) { g_dict_state = -1; eng_log("dictionary: data/compressed.txt not found, no word is valid"); return 0; }
     g_dpool = (char *)malloc(len * 3 + 16);
     g_doff = (unsigned *)malloc(sizeof(unsigned) * (len / 2 + 16));
+    if (!g_dpool || !g_doff) {                         /* T35: seen on the Vita when the heap was full (a crash writing through NULL) */
+        eng_log("dictionary: out of memory (%lu + %lu bytes), no word is valid", (unsigned long)(len * 3 + 16), (unsigned long)(sizeof(unsigned) * (len / 2 + 16)));
+        free(g_dpool); free(g_doff); g_dpool = NULL; g_doff = NULL; free(raw); g_dict_state = -1; return 0;
+    }
     size_t o = 0; unsigned n = 0, unsorted = 0; char cur[96] = ""; unsigned prefix = 0;
     for (size_t i = 0; i < len;) {
         size_t j = i;

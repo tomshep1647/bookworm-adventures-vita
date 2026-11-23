@@ -12,6 +12,7 @@
 #include "font.h"
 #include "swfb.h"
 #include "mainmenu.h"
+#include "audio.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -114,6 +115,11 @@ static void log_gc_mem(const char *when) {
              when, g.collections, g.automatic, g.seconds * 1000.0, g.longest * 1000.0,
              (unsigned long)(vm_gc_bytes() / 1024), (unsigned long)(g.peak / 1024), (unsigned long)(g.threshold / 1024));
     log_line("%s: %s", when, mem);
+    if (eng_audio_on) {          /* T35: effects decoded (by the prefetch thread or on a play), plays that waited for the prefetch, decodes on the game thread */
+        AudioStats a = audio_stats();
+        log_line("%s: audio: %lu effects decoded (%d KB, %.0f ms decoding), %lu on the game thread, %lu plays waited for the prefetch (%lu dropped)",
+                 when, a.decoded, a.cache_kb, a.decode_ms, a.sync_decodes, a.deferred, a.deferred_dropped);
+    }
 }
 
 /* one line per completed collection, with what asked for it (docs/gc.md). Called by the VM at the end of a collection: it only queues a log line. */
@@ -472,6 +478,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
                     fclose(df);
                 }
             }
+            log_gc_mem("before battle start");   /* T35: the heap before the battle's load peak (a crash there: the dictionary's malloc failed) */
             int rc;
             if (g_engine_used) {      /* T9: back from the battle menu's Quit: a fresh engine with the profile carried over (eng_restart starts the battle) */
                 char rerr[400];

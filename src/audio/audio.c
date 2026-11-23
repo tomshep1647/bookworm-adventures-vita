@@ -1,5 +1,5 @@
 /* audio.c - the software mixer (see audio.h). Portable C99; the only dependency is stb_vorbis (third_party/stb, public domain).
- * Sound effects: decoded whole on first use (main thread), kept for the run (the 156 OGG effects are 2.5 MB compressed). Voices are mixed with linear
+ * Sound effects: decoded whole ahead of use by a prefetch thread (T35; on first use if it has not got there), one copy per file, kept for the run (11.7 MB) (the 156 OGG effects are 2.5 MB compressed). Voices are mixed with linear
  * resampling, a pan and a volume; pitch in semitones (SexyApp's AdjustPitch). Music: OGG streamed from memory, two slots so a new song crossfades over
  * the old one. The lock the host gives (SDL_LockAudioDevice) is held by every control call and by audio_mix. */
 #include "audio.h"
@@ -29,12 +29,13 @@
 #pragma GCC diagnostic pop
 #endif
 
-typedef struct { char *path; int state; int ch, rate; long frames; int16_t *pcm; } Sample;   /* state 0 not loaded, 1 ok, -1 failed */
+typedef struct { char *path; int state; int ch, rate; long frames; int16_t *pcm; int owner; } Sample;   /* owner: the id that decodes this path (T35) */   /* state 0 not loaded, 1 ok, -1 failed, 2 being decoded (T35) */
 typedef struct { int active, id, loop; const Sample *s; double pos, step; float vol, fade; float pl, pr; } Voice;   /* fade: volume lost per output frame */
 typedef struct { int active, loop; unsigned char *data; stb_vorbis *v; int ch, rate; char path[160];
                  float vol, target, rate_pf;          /* volume, where it goes, change per output frame */
                  int16_t buf[2 * 2048]; int nbuf; double pos; int eof; } Music;
-typedef struct { int id, then; double t, semis; int waiting_on; } Pending;   /* waiting_on: play `then` after `id` stops (chained) */
+typedef struct { int id, then; double t, semis; int waiting_on; float vol, pan; int loop, decoding; } Pending;   /* waiting_on: play `then` after `id` stops
+                                                       (chained); decoding: wait until the prefetch thread has decoded `id`, then play it (T35) */
 
 #define MAXV 24
 #define MAXP 32
@@ -76,6 +77,15 @@ void audio_sample_path(int id, const char *path) {
     }
     if (g_s[id].path) return;
     size_t l = strlen(path) + 1; g_s[id].path = (char *)malloc(l); if (g_s[id].path) memcpy(g_s[id].path, path, l);
+    /* T35: the game has ~500 SOUND_ ids over ~160 files: ids with the same file share one decoded copy (the first id with it decodes; on the Vita,
+     * decoding per id filled the 128 MB heap). Paths compared without case (the game's paths are Windows paths). */
+    g_s[id].owner = id;
+    for (int i = 0; i < g_ns; i++) {
+        if (i == id || !g_s[i].path || g_s[i].owner != i) continue;
+        const char *a = g_s[i].path, *b = path;
+        while (*a && *b && (*a | 0x20) == (*b | 0x20)) { a++; b++; }
+        if (!*a && !*b) { g_s[id].owner = i; break; }
+    }
 }
 
 /* RIFF WAVE, PCM 8 or 16 bit */
@@ -99,10 +109,12 @@ static int wav_decode(const unsigned char *d, size_t n, int *ch, int *rate, long
     }
     return -1;
 }
-static const Sample *sample_get(int id) {
-    if (id < 0 || id >= g_ns || !g_s[id].path) return NULL;
-    Sample *s = &g_s[id];
-    if (s->state) return s->state > 0 ? s : NULL;
+/* T35: decoding moved off the game thread. A sample is claimed (state 0 -> 2) under the lock by whoever decodes it: the prefetch thread
+ * (audio_prefetch_step, all effects in the background from start-up) or the game thread on a play before the prefetch got there. The decode itself runs
+ * outside the lock (it reads through the host's read function: fs_read takes its own lock, fs_set_lock). The array g_s is never resized after the
+ * prefetch starts (every path is registered at eng_init, before the audio device opens). */
+#define SAMPLE_BUSY ((const Sample *)&g_st)              /* the other thread is decoding it */
+static void sample_decode(Sample *s) {
     double t0 = now_ms();
     static const char *const ext[] = {".ogg", ".wav", ""};
     unsigned char *d = NULL; size_t n = 0;
@@ -110,17 +122,53 @@ static const Sample *sample_get(int id) {
     int ch = 0, rate = 0; long frames = 0; int16_t *pcm = NULL;
     if (d && n >= 4 && !memcmp(d, "OggS", 4)) {
         short *out = NULL; int fr = stb_vorbis_decode_memory(d, (int)n, &ch, &rate, &out);
-        if (fr > 0 && out) { frames = fr; pcm = out; } else free(out);
+        if (fr > 0 && out) {                              /* T35: stb_vorbis grows its buffer by doubling: trim it to the samples (up to half was slack) */
+            frames = fr; pcm = out;
+            int16_t *t = (int16_t *)realloc(out, (size_t)fr * (size_t)ch * sizeof *out); if (t) pcm = t;
+        } else free(out);
     } else if (d) wav_decode(d, n, &ch, &rate, &frames, &pcm);
     free(d);
-    if (!pcm || ch < 1 || ch > 2 || rate <= 0) { free(pcm); s->state = -1; g_st.decode_fail++; return NULL; }
-    s->ch = ch; s->rate = rate; s->frames = frames; s->pcm = pcm; s->state = 1;
-    g_st.decoded++; g_st.decode_ms += now_ms() - t0; g_st.cache_kb += (int)((size_t)frames * (size_t)ch * 2 / 1024);
-    return s;
+    int ok = pcm && ch >= 1 && ch <= 2 && rate > 0;
+    if (!ok) { free(pcm); pcm = NULL; }
+    double ms = now_ms() - t0;
+    lk();
+    if (ok) { s->ch = ch; s->rate = rate; s->frames = frames; s->pcm = pcm; s->state = 1;
+              g_st.decoded++; g_st.decode_ms += ms; g_st.cache_kb += (int)((size_t)frames * (size_t)ch * 2 / 1024); }
+    else { s->state = -1; g_st.decode_fail++; }
+    ulk();
+}
+static const Sample *sample_get(int id) {               /* the game thread: the sample, NULL if it cannot play, SAMPLE_BUSY if the other thread decodes it */
+    if (id < 0 || id >= g_ns || !g_s[id].path) return NULL;
+    Sample *s = &g_s[g_s[id].owner];
+    lk(); int st = s->state; if (st == 0) s->state = 2; ulk();
+    if (st == 1) return s;
+    if (st == 2) return SAMPLE_BUSY;
+    if (st < 0) return NULL;
+    sample_decode(s); g_st.sync_decodes++;
+    return s->state == 1 ? s : NULL;
+}
+int audio_prefetch_step(void) {                          /* the prefetch thread: decode the next effect nobody has claimed; 0 when all are done */
+    static int next;
+    for (; next < g_ns; next++) {
+        Sample *s = &g_s[next];
+        if (!s->path || s->owner != next) continue;
+        lk(); int mine = s->state == 0; if (mine) s->state = 2; ulk();
+        if (!mine) continue;
+        sample_decode(s); next++;
+        return 1;
+    }
+    return 0;
 }
 
 int audio_play(int id, double volume, double pan, double semitones, int loop) {
     const Sample *s = sample_get(id);                     /* decoded outside the lock */
+    if (s == SAMPLE_BUSY) {                               /* the prefetch thread is on it: play it from audio_tick once it is decoded */
+        for (int i = 0; i < g_np; i++) if (g_p[i].decoding && g_p[i].id == id && loop) return MAXV;   /* a loop asked for twice */
+        if (g_np >= MAXP) return -1;
+        g_p[g_np++] = (Pending){id, -1, 0.5, semitones, -1, (float)volume, (float)pan, loop, 1};      /* t: given up after 0.5 s */
+        g_st.deferred++;
+        return MAXV;
+    }
     if (!s) return -1;
     lk();
     int k = -1;
@@ -150,16 +198,24 @@ void audio_set_sample_volume(int id, double volume) {
 int audio_is_playing(int id) { int r = 0; lk(); for (int i = 0; i < MAXV; i++) if (g_v[i].active && g_v[i].id == id) r = 1; ulk(); return r; }
 void audio_play_delayed(int id, double delay_s, double semitones) {
     if (g_np >= MAXP) return;
-    g_p[g_np++] = (Pending){id, -1, delay_s, semitones, -1};
+    g_p[g_np++] = (Pending){id, -1, delay_s, semitones, -1, 1, 0, 0, 0};
 }
 void audio_play_chained(int first, int then, double gap_s, double semitones) {
     audio_play(first, 1, 0, semitones, 0);
     if (g_np >= MAXP) return;
-    g_p[g_np++] = (Pending){then, -1, gap_s, 0, first};
+    g_p[g_np++] = (Pending){then, -1, gap_s, 0, first, 1, 0, 0, 0};
 }
 void audio_tick(double dt) {
     for (int i = 0; i < g_np; ) {
         Pending *p = &g_p[i];
+        if (p->decoding) {                                 /* T35: waits for the prefetch thread's decode */
+            lk(); int st = p->id >= 0 && p->id < g_ns ? g_s[g_s[p->id].owner].state : -1; ulk();
+            p->t -= dt;
+            if (st == 2 && p->t > 0) { i++; continue; }
+            Pending q = *p; g_p[i] = g_p[--g_np];
+            if (st == 1) audio_play(q.id, q.vol, q.pan, q.semis, q.loop); else g_st.deferred_dropped += st == 2;
+            continue;
+        }
         if (p->waiting_on >= 0) { if (audio_is_playing(p->waiting_on)) { i++; continue; } p->waiting_on = -1; }
         p->t -= dt;
         if (p->t <= 0) { audio_play(p->id, 1, 0, p->semis, 0); g_p[i] = g_p[--g_np]; continue; }

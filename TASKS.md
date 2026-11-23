@@ -265,7 +265,14 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
   overlay); battle.inc reads it, English frequencies if absent. Its Q weight matches Hope of Qua's +600. One row nearby holds a different 2/3/4 value per
   letter (2 for J K Q X Z): maybe a per-letter cap on the board, TODO(verify), not used. The vowel balance stays ours. Ran on the Vita (driven by the agent):
   the log says the exe's table was read; a battle to the kill and the stage change passed.
-- T35. Long words on the Vita: the fast path's per-tile animation/sparkle cost (T19 profile). Needs: nothing.
+- T35. Long words on the Vita [done 2026-11-23]. Measured first (ran on the Vita, driven by the agent): with a 10-tile word on screen the update is 5-7 ms a
+  frame (worst 19.6), which fits; the stutter was sound: each effect was decoded on its first play on the game thread (PlaySample 20-86 ms, one 288 ms
+  attack tick). Now a low-priority thread decodes every effect from start-up (audio_prefetch_step, audio_sdl_prefetch; fs_read takes a lock, fs_set_lock;
+  a play during its decode waits in audio_tick). Two Vita crashes on the way (dumps read with psp2_core_parse): the heap (128 MB, newlib) filled because
+  ~500 SOUND_ ids decoded ~160 files once per id (37 MB and counting) and stb_vorbis buffers kept up to 2x slack; now ids with the same file share one
+  decode and buffers are trimmed: 159 effects, 11.7 MB, all decoded before the first battle (~11 s); heap ~99 MB of 128 in battle. dict_load survives a
+  failed malloc. Result on the Vita: no slow PlaySample left, worst attack tick 36 ms (image loads), no crash through a kill and the stage change.
+  Left: the stage change's 40-90 ms frames (image loads/decodes during play, T3) and 'before battle start' memory now logged.
 - T36. Options (main menu, map, battle menu): Music/Sound volume, Show Letter Values, Disable tooltips; Credits. Have options.png. Needs: A2.
 - T37. "Really quit?" on the main menu (quit.png: crying Lex, Quit / Play!), "Don't leave me!" on Quit. Needs: nothing.
 - T38. Users: Select a user (User_menu.png), New (name entry: the Vita's on-screen keyboard), Delete; a profile file per user. Needs: A3.

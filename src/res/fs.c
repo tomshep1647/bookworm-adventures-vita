@@ -233,7 +233,16 @@ static int find_loose(const char *norm, char *full, size_t fsz) {
 }
 
 /* order: overlay, pak, loose files */
+static void (*g_fs_lock)(void), (*g_fs_unlock)(void);   /* T35: the audio prefetch thread reads too; main.pak is one FILE* (seek + read) */
+void fs_set_lock(void (*lock)(void), void (*unlock)(void)) { g_fs_lock = lock; g_fs_unlock = unlock; }
+static unsigned char *fs_read_unlocked(const char *rel, size_t *len);
 unsigned char *fs_read(const char *rel, size_t *len) {
+    if (g_fs_lock) g_fs_lock();
+    unsigned char *b = fs_read_unlocked(rel, len);
+    if (g_fs_unlock) g_fs_unlock();
+    return b;
+}
+static unsigned char *fs_read_unlocked(const char *rel, size_t *len) {
     char norm[1024], full[1700];
     if (!fs_normpath(norm, sizeof norm, rel) || !norm[0]) return NULL;
     if (find_overlay(norm, full, sizeof full)) {

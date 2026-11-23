@@ -30,7 +30,8 @@ int main(int argc, char **argv) {
     audio_init(44100, fs_read, NULL, NULL);
     audio_sample_path(1, "sounds/click1");          /* 0.26 s, 32 kHz mono OGG */
     audio_sample_path(2, "sounds/nope_not_there");
-    audio_sample_path(3, "sounds/xp_stream");
+    audio_sample_path(3, "sounds/Arrow_Shot_01");     /* T35: left for the prefetch */
+    audio_sample_path(4, "SOUNDS/arrow_shot_01");     /* T35: the same file under another id (case differs): shares 3's decode */
     check(audio_play(2, 1, 0, 0, 0) < 0, "a missing file does not play");
     check(audio_play(1, 1, 0, 0, 0) >= 0, "click1 plays");
     check(rms(441) > 100, "click1 is heard");
@@ -51,6 +52,16 @@ int main(int argc, char **argv) {
     audio_stop(1);
     AudioStats st = audio_stats();
     check(st.decoded >= 1 && st.decode_fail >= 1, "stats count decodes and failures");
+    /* T35: the prefetch decodes what nobody has claimed (Arrow_Shot_01 here; click1 and the missing one are settled), then reports nothing left; a play
+     * after it decodes nothing on the game thread */
+    unsigned long sync0 = st.sync_decodes;
+    int steps = 0; while (audio_prefetch_step()) steps++;
+    check(steps == 1 && !audio_prefetch_step(), "the prefetch decodes the one effect left, then stops");
+    check(audio_play(3, 1, 0, 0, 0) >= 0 && audio_stats().sync_decodes == sync0, "a prefetched effect plays without decoding on the game thread");
+    audio_stop(3);
+    unsigned long dec0 = audio_stats().decoded;
+    check(audio_play(4, 1, 0, 0, 0) >= 0 && audio_stats().decoded == dec0 && audio_stats().sync_decodes == sync0, "an id with the same file shares its decode");
+    audio_stop(4);
 
     if (!fs_exists("music/subsong_00.ogg")) { printf("audiotest: music skipped (no overlay music: make overlay)\n"); }
     else {

@@ -224,7 +224,11 @@ static void max_clocks(void) {
 
 #include "audio_sdl.h"
 #include "fs.h"
-static int open_audio(char *info, int infosz) { return audio_sdl_open(fs_read, info, infosz); }   /* T30: the game's sound */
+static int open_audio(char *info, int infosz) {       /* T30: the game's sound; T35: its effects decoded in the background from here on */
+    int r = audio_sdl_open(fs_read, info, infosz);
+    if (r == 0 && audio_sdl_prefetch(fs_set_lock) != 0) { size_t l = strlen(info); snprintf(info + l, (size_t)infosz - l, "; effect prefetch thread NOT started"); }
+    return r;
+}
 static int run_menu(void) {
     max_clocks();
     eng_seed_random((unsigned long)sceKernelGetProcessTimeWide() ^ (unsigned long)time(NULL) * 2654435761u);   /* T32: a different board each game */

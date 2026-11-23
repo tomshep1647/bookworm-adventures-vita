@@ -20,3 +20,8 @@
 - Units, all TODO(verify): fade speeds per 1/100 s update; `PlayDelayedSample` / `PlayChainedSample` delays in 1/100 s; pitch in semitones;
   `PlayCachedSample` (the low-health beep) loops until `ReleaseCachedSample`.
 - Tests: tests/audiotest.c (decode, pitch, loop, fade, delay, stream, crossfade, queue) in `make test`. The headless driver logs `music:` lines.
+
+## T35: effects decoded ahead of use (2026-11-23)
+A low-priority thread (audio_sdl_prefetch) decodes every effect from start-up, one copy per file (the ~500 SOUND_ ids share ~160 files), buffers trimmed:
+11.7 MB, done ~11 s after launch on the Vita. fs_read is locked while it runs (fs_set_lock). Decoding per id filled the Vita's 128 MB newlib heap and crashed
+(a failed malloc in dict_load, then in table_set). The log prints decoded/sync/deferred counts with each memory line.

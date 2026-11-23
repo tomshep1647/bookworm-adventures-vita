@@ -44,6 +44,7 @@ const char *fs_last_source(void);   /* "overlay", "pak" or "loose": where the la
 
 /* Read a whole file: malloc'd, NUL-terminated, length in *len; NULL if missing or unreadable. */
 unsigned char *fs_read(const char *rel, size_t *len);
+void fs_set_lock(void (*lock)(void), void (*unlock)(void));   /* T35: when a second thread calls fs_read (the audio prefetch); NULL = none */
 int fs_exists(const char *rel);
 
 #endif

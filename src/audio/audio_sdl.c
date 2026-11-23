@@ -6,6 +6,23 @@
 #include <string.h>
 
 static SDL_AudioDeviceID g_dev;
+static SDL_Thread *g_pf; static SDL_atomic_t g_pf_stop; static SDL_mutex *g_rd;
+static void rd_lock(void) { SDL_LockMutex(g_rd); }
+static void rd_unlock(void) { SDL_UnlockMutex(g_rd); }
+static int pf_run(void *u) {                       /* T35: every sound effect decoded in the background, a little at a time */
+    (void)u;
+    SDL_SetThreadPriority(SDL_THREAD_PRIORITY_LOW);
+    while (!SDL_AtomicGet(&g_pf_stop) && audio_prefetch_step()) SDL_Delay(1);   /* the game thread logs audio_stats (not thread-safe to log here) */
+    return 0;
+}
+int audio_sdl_prefetch(void (*set_read_lock)(void (*)(void), void (*)(void))) {
+    if (!g_dev || g_pf) return -1;
+    if (!(g_rd = SDL_CreateMutex())) return -1;
+    if (set_read_lock) set_read_lock(rd_lock, rd_unlock);
+    SDL_AtomicSet(&g_pf_stop, 0);
+    g_pf = SDL_CreateThread(pf_run, "audio-prefetch", NULL);
+    return g_pf ? 0 : -1;
+}
 static void cb(void *u, Uint8 *stream, int len) { (void)u; audio_mix((int16_t *)stream, len / 4); }
 static void lock(void) { if (g_dev) SDL_LockAudioDevice(g_dev); }
 static void unlock(void) { if (g_dev) SDL_UnlockAudioDevice(g_dev); }
@@ -30,6 +47,7 @@ int audio_sdl_open(AudioReadFn read, char *info, int infosz) {
 }
 void audio_sdl_close(void) {
     if (!g_dev) return;
+    if (g_pf) { SDL_AtomicSet(&g_pf_stop, 1); SDL_WaitThread(g_pf, NULL); g_pf = NULL; }   /* before the samples are freed */
     SDL_PauseAudioDevice(g_dev, 1);
     audio_shutdown();
     SDL_CloseAudioDevice(g_dev); g_dev = 0;
