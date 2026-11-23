@@ -1,6 +1,6 @@
 #!/bin/sh
 # menu_check.sh - the main menu's screens on the real Vita through vita-agent-use: install and launch the build (as vita_agent_test.sh), then
-# T36: tap the Options toolbox, screenshot, the pad (Up Up Cross: Show Letter Values off; Up Up Right: music up), screenshot, Circle (close, saved).
+# T36: tap the Options toolbox (then T37 below), screenshot, the pad (Up Up Cross: Show Letter Values off; Up Up Right: music up), screenshot, Circle (close, saved).
 # Results in build/device/menu_*.jpg and build/device/log.txt. Needs `serve` (vita_agent_test.sh starts it) and a paired Vita (docs/vita_agent.md).
 set -e
 cd "$(dirname "$0")/../.."
@@ -29,6 +29,13 @@ key UP; key UP; key CROSS; key UP; key UP; key RIGHT; sleep 0.5
 "$VA" screen capture --output "$OUT/menu_3_changed.jpg" > /dev/null
 key CIRCLE; sleep 1
 "$VA" screen capture --output "$OUT/menu_4_closed.jpg" > /dev/null
+# T37: the boot (game 700,530 -> screen 752,480): Really Quit?, screenshot; Circle (Play!); the boot again, Left, Cross: Quit ("Don't leave me!", the app ends)
+tap 752 480; sleep 1.5
+"$VA" screen capture --output "$OUT/menu_5_reallyquit.jpg" > /dev/null
+key CIRCLE; sleep 1
+tap 752 480; sleep 1.5; key LEFT; key CROSS; sleep 1
+"$VA" screen capture --output "$OUT/menu_6_quitting.jpg" > /dev/null || true
+sleep 4
 sleep 5; getlog
-grep -E "activated|options:" "$OUT/log.txt" | tail -12
+grep -E "activated|options:|really quit|quit:|exit" "$OUT/log.txt" | tail -16
 echo "menu check: $OUT/menu_1_main.jpg .. menu_4_closed.jpg, $OUT/log.txt"

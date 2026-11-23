@@ -1282,6 +1282,7 @@ int eng_call(const char *path, Value *out) {
 #include "gridcur.h"
 #include "battle.inc"
 #include "options.inc"
+#include "reallyquit.inc"
 
 int eng_boot(void) {
     int failed = 0;

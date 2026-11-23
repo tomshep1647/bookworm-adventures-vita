@@ -146,7 +146,7 @@ static void part1b(void) {
 
 /* ---- part 2 ---- */
 static int g_frame, g_saved;
-static int g_px_lib[2], g_px_boot[2], g_px_opt[2], g_opt_saved;
+static int g_px_lib[2], g_px_boot[2], g_px_opt[2], g_opt_saved, g_rq_saved;
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec * 1e-9; }
 static void memtext(char *b, size_t n) { snprintf(b, n, "memory: (PC test, not measured)"); }
 static void poll(void) {
@@ -164,6 +164,12 @@ static void poll(void) {
     if (g_frame >= 100 && g_frame < 105) gfxsw_touch(1, g_px_opt[0], g_px_opt[1]);
     static const int okeys[] = {GFX_KEY_UP, GFX_KEY_UP, GFX_KEY_CROSS, GFX_KEY_UP, GFX_KEY_UP, GFX_KEY_LEFT, GFX_KEY_CIRCLE};
     if (g_frame >= 140 && g_frame < 140 + 7) gfxsw_key(okeys[g_frame - 140]);
+    /* T37: frames 200..204 finger on the boot, 205 lifted (Really Quit?; frame 220 saved); 230 Cross on Play! (closes); 300..304 the boot again (after the 300-frame statistics); 320 Left (Quit),
+     * 321 Cross: Quit (no sound device here: the app quits at once) */
+    if (g_frame >= 200 && g_frame < 205) gfxsw_touch(1, g_px_boot[0], g_px_boot[1]);
+    if (g_frame >= 300 && g_frame < 305) gfxsw_touch(1, g_px_boot[0], g_px_boot[1]);
+    if (g_frame == 230 || g_frame == 321) gfxsw_key(GFX_KEY_CROSS);
+    if (g_frame == 320) gfxsw_key(GFX_KEY_LEFT);
     if (g_frame == 330) gfxsw_quit();
 }
 static int g_presents;
@@ -181,6 +187,10 @@ static void present(void *u, const uint32_t *px) {
             }
             q = strchr(q, ','); if (q) q++;
         }
+    }
+    if (g_frame == 220 && !g_rq_saved) {        /* T37: Really Quit? over the menu */
+        Canvas c; memset(&c, 0, sizeof c); c.px = (unsigned char *)(uintptr_t)px; c.w = SW; c.h = SH; c.cx1 = SW; c.cy1 = SH;
+        canvas_write_png(&c, "build/vita-reallyquit.png"); g_rq_saved = 1;
     }
     if (g_frame == 130 && !g_opt_saved) {       /* T36: the Options dialog over the menu */
         Canvas c; memset(&c, 0, sizeof c); c.px = (unsigned char *)(uintptr_t)px; c.w = SW; c.h = SH; c.cx1 = SW; c.cy1 = SH;
@@ -282,11 +292,15 @@ int main(int argc, char **argv) {
     eng_options_file = "build/vitamenu_options.txt"; remove(eng_options_file);    /* T36 */
     int rc = menuapp_run(&cfg);
     check(rc == 0, "menuapp_run returned 0");
-    check(g_frame == 330, "quit came from the Start event at frame 330");
+    check(g_frame >= 321 && g_frame < 330, "quit came from Quit in Really Quit? at frame 321 (not the Start at 330)");
     check(count_lines("build/vitamenu.log", "activated adventure") == 2, "tap on the library activated adventure, and D-pad Right from nothing + Cross activated it again (first press selects the default item)");
-    check(count_lines("build/vitamenu.log", "activated quit") == 0, "finger on the boot lifted elsewhere did not quit");
+    check(count_lines("build/vitamenu.log", "activated quit") == 2, "finger on the boot lifted elsewhere did nothing; two taps on it opened Really Quit? twice");
+    check(count_lines("build/vitamenu.log", "really quit: open") == 2 && count_lines("build/vitamenu.log", "really quit: Play! (back to the menu)") == 1
+          && count_lines("build/vitamenu.log", "really quit: Quit") == 1 && count_lines("build/vitamenu.log", "quit: Don't leave me!") == 1,
+          "T37: Play! went back to the menu; Quit (after Left) said goodbye and quit");
+    check(g_rq_saved, "Really Quit? frame saved (build/vita-reallyquit.png)");
     check(count_lines("build/vitamenu.log", "activated options") == 1, "the tap on the toolbox opened Options (and D-pad Right from nothing did not land on it)");
-    check(count_lines("build/vitamenu.log", "activated ") == 3, "nothing else activated");
+    check(count_lines("build/vitamenu.log", "activated ") == 5, "nothing else activated");
     /* T36: the Options dialog */
     check(count_lines("build/vitamenu.log", "options: open (from the main menu)") == 1, "Options opened over the main menu");
     check(count_lines("build/vitamenu.log", "options: letter values hidden") == 1, "Up, Up, Cross turned Show Letter Values off");

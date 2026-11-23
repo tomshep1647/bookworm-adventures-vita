@@ -10,7 +10,9 @@ ANIMSRC := src/anim/pam.c
 ENGSRC = src/engine/engine.c src/engine/fastpath.c src/engine/ticksched.c src/engine/gridcur.c src/engine/curtain.c src/audio/audio.c $(VMSRC) $(RESSRC) $(GFXSRC) $(ANIMSRC)
 SCRSRC = src/screens/mainmenu.c
 .DEFAULT_GOAL := all
-src/engine/engine.c: src/engine/battle.inc   # included into engine.c: no recipe, only the dependency
+ENGINC_FILES := src/engine/battle.inc src/engine/options.inc src/engine/reallyquit.inc   # included into engine.c
+src/engine/engine.c: $(ENGINC_FILES)   # an included file changed: engine.c counts as changed, so every binary built from it is rebuilt
+	@touch $@
 ENGINC = -Isrc/audio -Isrc/anim -Isrc/engine -Isrc/vm -Isrc/gfx -Isrc/screens $(RESINC)
 RESINC := -Isrc/res -Ithird_party/stb
 
@@ -82,7 +84,7 @@ fontsheet: $(B)/fontsheet
 	$(B)/fontsheet
 
 # the game's start-up without a window (docs/mainmenu.md step 1)
-$(B)/battle: $(ENGSRC) $(SCRSRC) src/engine/battle.inc src/pc/battle.c | $(B)
+$(B)/battle: $(ENGSRC) $(SCRSRC) $(ENGINC_FILES) src/pc/battle.c | $(B)
 	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) src/pc/battle.c -o $@ -lm
 $(B)/boot: $(ENGSRC) src/engine/engine.h src/vm/lvm.h $(RESHDR) src/gfx/canvas.h src/pc/boot.c | $(B)
 	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) src/pc/boot.c -o $@ -lm
@@ -118,9 +120,9 @@ $(B)/vitamenu: $(ENGSRC) $(SCRSRC) src/gfx/painter_gfx.c src/vita/gfx_sw.c src/v
 	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) -Isrc/vita -I$(VFONT_DIR) $(ENGSRC) $(SCRSRC) src/gfx/painter_gfx.c src/vita/gfx_sw.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/applog.c tests/vitamenu.c -o $@ -lm -pthread
 
 # the Vita app's line logger, PC backend
-$(B)/fxtest: $(ENGSRC) $(SCRSRC) src/engine/battle.inc tests/fxtest.c | $(B)
+$(B)/fxtest: $(ENGSRC) $(SCRSRC) $(ENGINC_FILES) tests/fxtest.c | $(B)
 	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) tests/fxtest.c -o $@ -lm
-$(B)/soak: $(ENGSRC) $(SCRSRC) src/engine/battle.inc tests/soak.c | $(B)
+$(B)/soak: $(ENGSRC) $(SCRSRC) $(ENGINC_FILES) tests/soak.c | $(B)
 	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) tests/soak.c -o $@ -lm
 $(B)/logtest: src/vita/applog.c src/vita/applog.h tests/logtest.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -D_DEFAULT_SOURCE -Isrc/vita src/vita/applog.c tests/logtest.c -o $@ -pthread
@@ -221,7 +223,7 @@ $(VB)/slowprof.stamp: FORCE
 $(VB)/obj/src/vita/menuapp.o: $(VB)/slowprof.stamp
 $(VB)/obj/src/vita/menuapp.o: VCFLAGS += -DVITA_SLOW_PROF=$(VITA_SLOW_PROF)
 # engine.c includes battle.inc: without this the Vita object kept an old battle.inc (the PC rules list it themselves)
-$(VB)/obj/src/engine/engine.o: src/engine/battle.inc
+$(VB)/obj/src/engine/engine.o: $(ENGINC_FILES)
 .PHONY: FORCE
 FORCE:
 # vmtest.c becomes a function the Vita app calls (Triangle on the test screen)

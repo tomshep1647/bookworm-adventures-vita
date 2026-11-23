@@ -86,6 +86,12 @@ int eng_options_active(void);
 void eng_options_draw(struct Painter *pt);
 void eng_options_mouse(int x, int y, int down);     /* down 1 press, 0 release, -1 move */
 void eng_options_key(int gfx_key);
+void eng_reallyquit_open(void);                     /* T37: "Really Quit?" over the main menu (reallyquit.inc); drawn and fed like Options */
+int eng_reallyquit_active(void);
+void eng_reallyquit_draw(struct Painter *pt);
+void eng_reallyquit_mouse(int x, int y, int down);
+void eng_reallyquit_key(int gfx_key);
+int eng_reallyquit_take_quit(void);                  /* 1 once after Quit was chosen: the host says goodbye and quits */
 extern const char *eng_profile_file;                /* T8: the profile's file (Vita: ux0:data/bookworm/profile.dat); NULL = memory only (the tests) */
 int eng_profile_write(void);                        /* profile.Save: the whole profile to eng_profile_file; 0 = ok */
 int eng_profile_read(void);                         /* eng_boot calls it: the saved profile over the defaults; 0 = ok or no file yet */

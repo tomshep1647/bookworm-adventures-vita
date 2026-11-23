@@ -37,11 +37,9 @@ static int g_want_battle;     /* Adventure was activated: the next frame starts 
 static int g_engine_used;     /* T9: a battle ran and was quit to the main menu: the next Adventure starts a fresh engine (eng_restart) */
 static void activate(int b) {
     if (b < 0) return;
-    log_line("activated %s%s", mm_name(b), b == MM_QUIT ? " -> quit" : b == MM_OPTIONS ? " -> the Options dialog" : b == MM_ADVENTURE && menuapp_battle_enabled ? " -> the first battle (map and loading screen skipped)" : " -> not built yet");
+    log_line("activated %s%s", mm_name(b), b == MM_QUIT ? " -> Really Quit?" : b == MM_OPTIONS ? " -> the Options dialog" : b == MM_ADVENTURE && menuapp_battle_enabled ? " -> the first battle (map and loading screen skipped)" : " -> not built yet");
     if (b == MM_OPTIONS) { eng_options_open("the main menu"); return; }   /* T36 */
-    if (b == MM_QUIT) {   /* "Don't leave me!" (the owner: on YES to "really quit?"; that dialog is not built, so on Quit), then quit when it ends */
-        if (eng_play_sound("SOUND_MM_DONTLEAVE")) g_quit_at = g_cfg->now() + 3.0; else g_quit = 1;
-    }
+    if (b == MM_QUIT) { eng_reallyquit_open(); return; }   /* T37: "Really Quit?" first */
     if (b == MM_ADVENTURE && menuapp_battle_enabled && !g_want_battle) { g_want_battle = 1; curtain_close(); }   /* the battle loads once the curtain is closed */
 }
 
@@ -79,11 +77,11 @@ static void log_touch(const MainMenu *m, const GfxEvent *ev) {
         log_line("touch: SDL mouse events seen while a finger was down so far: %lu (0 = no second mapping)", ti.mouse_while_down);
 }
 
-static void options_event(const GfxEvent *ev) {     /* T36: the Options dialog over the main menu takes the input */
-    if (ev->type == GFX_EV_MOUSE_MOVE) eng_options_mouse(ev->x, ev->y, -1);
-    else if (ev->type == GFX_EV_MOUSE_DOWN && (ev->touch || ev->button == 1)) eng_options_mouse(ev->x, ev->y, 1);
-    else if (ev->type == GFX_EV_MOUSE_UP && (ev->touch || ev->button == 1)) eng_options_mouse(ev->x, ev->y, 0);
-    else if (ev->type == GFX_EV_KEY) eng_options_key(ev->key);
+static void modal_event(const GfxEvent *ev, void (*mouse)(int, int, int), void (*key)(int)) {   /* T36/T37: a dialog over the main menu takes the input */
+    if (ev->type == GFX_EV_MOUSE_MOVE) mouse(ev->x, ev->y, -1);
+    else if (ev->type == GFX_EV_MOUSE_DOWN && (ev->touch || ev->button == 1)) mouse(ev->x, ev->y, 1);
+    else if (ev->type == GFX_EV_MOUSE_UP && (ev->touch || ev->button == 1)) mouse(ev->x, ev->y, 0);
+    else if (ev->type == GFX_EV_KEY) key(ev->key);
 }
 static int handle(MainMenu *m, const GfxEvent *ev) {
     if (ev->touch) {
@@ -457,7 +455,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
                 else if (ev.type == GFX_EV_KEY) eng_battle_key(ev.key);
             }
         }
-        else while (gfx_poll(&ev) != GFX_EV_NONE) { if (ev.type == GFX_EV_QUIT) g_quit = 1; else if (eng_options_active()) options_event(&ev); else if (!g_want_battle) activate(handle(&m, &ev)); }   /* no menu input while the curtain closes */
+        else while (gfx_poll(&ev) != GFX_EV_NONE) { if (ev.type == GFX_EV_QUIT) g_quit = 1; else if (eng_reallyquit_active()) modal_event(&ev, eng_reallyquit_mouse, eng_reallyquit_key); else if (eng_options_active()) modal_event(&ev, eng_options_mouse, eng_options_key); else if (!g_want_battle) activate(handle(&m, &ev)); }   /* no menu input while the curtain closes */
         if (g_quit) break;
         if (g_want_battle && !in_battle && curtain_state() == CURTAIN_CLOSED) {
             g_want_battle = 0;
@@ -599,6 +597,11 @@ int menuapp_run(const MenuAppCfg *cfg) {
         gfx_clear(0, 0, 0);
         mm_paint(&m, &gp.base);
         eng_options_draw(&gp.base);      /* T36 */
+        eng_reallyquit_draw(&gp.base);   /* T37 */
+        if (eng_reallyquit_take_quit() && g_quit_at <= 0) {   /* "Don't leave me!" (the owner: on Quit in "Really Quit?"), then quit when it ends */
+            log_line("quit: Don't leave me!");
+            if (eng_play_sound("SOUND_MM_DONTLEAVE")) g_quit_at = cfg->now() + 3.0; else g_quit = 1;
+        }
         if (g_debug) mm_debug_paint(&m, &gp.base, g_have_touch, g_tx, g_ty);
         curtain_tick(1.0 / 60);          /* one 60 Hz frame (the menu is vblank-locked) */
         eng_audio_tick(1.0 / 60);

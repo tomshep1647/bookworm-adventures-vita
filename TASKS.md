@@ -278,7 +278,10 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
   the tile pips (the exe's CanShowTilePips / SetShowTilePips); Disable tooltips saved (tooltips are not drawn yet); saved in ux0:data/bookworm/options.txt.
   Ran on the Vita (driven by the agent, scripts/vita_agent/menu_check.sh): opened from the menu, letter values off, music up, closed and saved; the next
   battle had no pips. Tests: vitamenu (main menu), attack_test T9/T36 (battle menu). Owed: Credits (A2), the map's menu, the original's default volumes.
-- T37. "Really quit?" on the main menu (quit.png: crying Lex, Quit / Play!), "Don't leave me!" on Quit. Needs: nothing.
+- T37. "Really Quit?" [done 2026-11-23]: src/engine/reallyquit.inc, laid out on quit.png (the menu dimmed, IMAGE_MM_REALLY_QUIT_WEEPY, the dialog with
+  IMAGE_MM_REALLY_QUIT_BANNER, the exe's line in FONT_MEDIUM (its width matches the frame), Quit / Play! in FONT_LARGE_OUTLINE). Quit says "Don't leave me!" and
+  quits when it ends; Play! or Circle goes back. Ran on the Vita (driven by the agent, menu_check.sh): opened, Play! back, Quit -> the sound and the exit;
+  the menu behind measured 45% darker. vitamenu covers it. Also: the Makefile now rebuilds every engine binary when an included .inc changes (ENGINC_FILES).
 - T38. Users: Select a user (User_menu.png), New (name entry: the Vita's on-screen keyboard), Delete; a profile file per user. Needs: A3.
 - T39. The loading curtain's box matched to loadingscreen.png ("Loading...", the tip line, the red bar). Needs: nothing.
 - T40. The map's Back goes to the main menu (the owner, 2026-11-23); the hall's Back likewise. ("Bookshelf" was a misreading: IMAGE_BOOKSHELF_LEFT/RIGHT
