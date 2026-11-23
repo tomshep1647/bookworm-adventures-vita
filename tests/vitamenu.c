@@ -186,7 +186,8 @@ static void present(void *u, const uint32_t *px) {
 
 /* ---- part 3 (build/vitamenu DATA --battle-debug): the battle loop with the debug mode on, on a fake 60 fps clock ---- */
 static double g_fake_t;
-static double fake_now(void) { g_fake_t += 1e-6; return g_fake_t; }
+/* T31's intro loop (before the menu loop) reads the clock but never calls poll: until the first poll, each read advances 1/60 s, or the intro never ends */
+static double fake_now(void) { g_fake_t += g_frame == 0 ? 1.0 / 60 : 1e-6; return g_fake_t; }
 static void poll_battle(void) {
     g_frame++; g_fake_t = g_frame / 60.0;
     if (g_frame >= 5 && g_frame < 10) gfxsw_touch(1, g_px_lib[0], g_px_lib[1]); else gfxsw_touch(0, 0, 0);   /* 10: lifted, Adventure -> the battle */

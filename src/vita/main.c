@@ -1,3 +1,4 @@
+#include <time.h>
 /* main.c - Vita test build: a framebuffer screen that shows images from resources.xml and can run the
  * script VM check (tests/vmtest.c, every script's main chunk) on the device.
  *
@@ -226,6 +227,7 @@ static void max_clocks(void) {
 static int open_audio(char *info, int infosz) { return audio_sdl_open(fs_read, info, infosz); }   /* T30: the game's sound */
 static int run_menu(void) {
     max_clocks();
+    eng_seed_random((unsigned long)sceKernelGetProcessTimeWide() ^ (unsigned long)time(NULL) * 2654435761u);   /* T32: a different board each game */
     eng_profile_file = DATA_ROOT "/profile.dat";     /* T8: the saved profile (read at boot, written on profile.Save and at exit) */
     MenuAppCfg cfg = {DATA_ROOT, BUILD_ID, now_s, memory_text, poll_input, NULL, 0, open_audio};
     int rc = menuapp_run(&cfg);

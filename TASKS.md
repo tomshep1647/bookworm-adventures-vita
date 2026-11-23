@@ -189,6 +189,21 @@ by the agent): chapter 6's Hephaestus dialog (4 pages), read through, the free g
 Also found on the way: the Vita's profile had finished Book 1, so a start found no open chapter (now: the first book with one), and a debug start reopens its
 chapter.
 
+## T32. The letters (2026-11-23) [done on PC; the exe's table owed]
+The placeholder (Scrabble counts) replaced: base weights = English letter frequency x 100 (the exe's table is not in the data; Hope of Qua's +600 for Q says
+the scale is ~10,000), plus the enabled treasures' bonuses through gTileEngine:GetExtraLetterFreq (as the exe called it), a vowel balance aiming at ~40%
+(ours), and the scripts' forced boards first (GetInitialChapterLetterDistro: chapter 2's and chapter 4's tutorials). The Vita seeds the generator from the
+clock (the tests keep the fixed seed). TODO(verify) the exe's table and board rule: NEEDS_HUMAN 11 asks whether reading the table out of the exe is OK.
+
+## Layout from the owner's frames (2026-11-22/23)
+- T26 the dialog: matched to reference/native/TextBox.png (band, portrait, outlined text, "Click anywhere to continue"). PC frames checked; Vita owed.
+- T9 the battle menu: matched to reference/native/InGameMenu.png (nine-slice box, stretched buttons, no dimming). PC checked; Vita owed. Options lit in the
+  original: ours stays grey until the Options screen exists.
+- T23 the overkill zoom: the owner: slow zoom in, slow motion during Lex's attack, quick zoom out after: in 1.2 s, half speed until the attack and the death
+  are over, out 0.25 s. Vita owed.
+- T31 the intro loading screen: built (reference/native/IntroScreen.png): curtain, logo + Deluxe, Lex (lex.pam "eat") eating LOADING on TS_TILE tiles with
+  CHOMP; drawn before the blocking boot, eaten after it (~1.9 s). PC frames checked (VITAMENU_SHOT); Vita owed.
+
 ## T30. Sound and music (the owner, 2026-11-22) [done; the owner's ears owed]
 docs/audio.md. The mixer (src/audio/), SDL audio on PC and Vita, the 13 gCApp sound methods and sexy.PlaySample; music = the module's subsongs rendered
 to OGG (make overlay; uploaded to ux0:data/bookworm/overlay/music/), the scripts' MUSIC_* positions mapped in module order. audiotest in make test.
@@ -242,6 +257,28 @@ on STOPPED and every replay restarted the sprites in it; now a top-level sprite 
 sits inside the 60- and 32-frame ship sprites and restarted at every ship loop (the 32-frame one never showed its last 8 frames); now a looping child that spans
 its parent's loop keeps running. Running instances only; single-frame draws unchanged. pamnative T21 (sea, sail in stages 2 and 3; fail before, pass after).
 TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail looks good. [done]
+
+## The close-out tasks (2026-11-23). "From the owner": NEEDS_HUMAN close-out list letters/numbers.
+- T33. Vita checks of the 2026-11-22/23 work (intro, dialog, menu, overkill, letters, hall). Needs: the Vita charged; D14.
+- T34. The letter table from the exe (allowed when it saves time). Needs: nothing. [next]
+- T35. Long words on the Vita: the fast path's per-tile animation/sparkle cost (T19 profile). Needs: nothing.
+- T36. Options (main menu, map, battle menu): Music/Sound volume, Show Letter Values, Disable tooltips; Credits. Have options.png. Needs: A2.
+- T37. "Really quit?" on the main menu (quit.png: crying Lex, Quit / Play!), "Don't leave me!" on Quit. Needs: nothing.
+- T38. Users: Select a user (User_menu.png), New (name entry: the Vita's on-screen keyboard), Delete; a profile file per user. Needs: A3.
+- T39. The loading curtain's box matched to loadingscreen.png ("Loading...", the tip line, the red bar). Needs: nothing.
+- T40. The book shelf (the map's Back; choosing Book 1/2/3 when unlocked) and the hall's Back. Needs: A1.
+- T42. Resuming a chapter left mid-way (the scripts' InGame/CurrentStage). Needs: C12.
+- T43. Mini-games: the hut menu, Letter Rip, Link 'n Spell, Word Master (scripts exist; screens, input and the C++ around them do not), the map's mini-game
+  arrows, prizes. Needs: A4.
+- T44. Arena (timed mode: TimedMode.lua, checkpoints, its own boards and music). Needs: A5.
+- T45. Tome of Knowledge (bestiary; data/layout_bestiary.xml). Needs: A6.
+- T46. Hall of Fame (data/hof_*.xml). Needs: A7.
+- T47. Book 2 -> 3 and Book 3's ending (DoEndGame, Book3End). Needs: A8.
+- T48. Sound in the PC window build (make game). Needs: nothing.
+- T49. The VPK for daily use: name, title id, icon, LiveArea. Needs: C13.
+- T50. The scramble animation. Needs: B9.
+- T51. Each gem's effect seen on the Vita. Needs: the Vita.
+Done ones are above; open owner answers: C11 (T29), C12 (T42), C13 (T49).
 
 ## Needs the owner (do not attempt, write NEEDS_HUMAN.md and stop)
 Reference clips from the original game, Vita config or plugin changes, any decision

@@ -347,32 +347,51 @@ int eng_dict_check(const char *word) {
 }
 static int c_ValidateWord(VM *Lx, Value *a, int n) { (void)Lx; const char *w = str_arg(a, n, 1); return vm_ret(L, vbool(w && eng_dict_check(w))); }
 
-/* ---- the letters: PLACEHOLDER. The original's letter choice is C++ (docs/battle_questions.md 9). Weights are the Scrabble tile counts; the vowel rule is the
- * scripts' VOWELS list (TileEngine.lua: A E I O U Y, Y counts) with a minimum of 5 vowels per board. TODO(verify) both the weights and the minimum. ---- */
+/* ---- the letters (T32). The original chose them in C++ (docs/battle_questions.md 8-9): the base frequency table is in the exe (not in any script or data
+ * file, and the exe is not disassembled); the exe called gTileEngine:GetExtraLetterFreq(letter) (an exe string), which adds the enabled treasures' bonuses
+ * (Hope of Qua: +600 for Q). That scale says the base table sums to about 10,000, so ours is English letter frequency x 100 (Lewand), Q low because its tile
+ * is "Qu". TODO(verify) the exe's table. Vowel balance (ours, TODO(verify)): the board aims at ~40% vowels (A E I O U, the scripts' VOWELS without Y): more
+ * than 1.5 below that, vowels are drawn 3x as often; more than 1.5 above, a third as often. The scripts' forced boards come first (Book:GetInitialChapterLetterDistro: the chapter 2
+ * and chapter 4 tutorials). ---- */
 static const char *g_fixed_board;
 void eng_battle_fix_board(const char *letters16) { g_fixed_board = letters16; }
 static unsigned long rand_next(void) { g_rand = g_rand * 1103515245u + 12345u; return (g_rand >> 1) & 0x7FFFFFFFUL; }   /* the same generator as sexy.NextRand */
-/* one placeholder letter (Scrabble weights, see above), for the refill. TODO(verify): the original's letter choice (docs/battle_questions.md 9) */
-static char draw_letter(void) {
-    static const char bag[] = "AAAAAAAAABBCCDDDDEEEEEEEEEEEEFFGGGHHIIIIIIIIIJKLLLLMMNNNNNNOOOOOOOOPPQRRRRRRSSSSTTTTTTUUUUVVWWXYYZ";   /* the same weights as make_board */
-    return bag[((rand_next() >> 15) * (unsigned long)(sizeof bag - 1)) >> 16];   /* the LCG's high bits: its low bits repeat with a short period */
-}
-static void make_board(char out[GRID_N * GRID_N + 1]) {
-    static const struct { char c; int w; } wt[] = {{'A',9},{'B',2},{'C',2},{'D',4},{'E',12},{'F',2},{'G',3},{'H',2},{'I',9},{'J',1},{'K',1},{'L',4},{'M',2},
-        {'N',6},{'O',8},{'P',2},{'Q',1},{'R',6},{'S',4},{'T',6},{'U',4},{'V',2},{'W',2},{'X',1},{'Y',2},{'Z',1}};
-    int total = 0;
-    for (unsigned i = 0; i < sizeof wt / sizeof wt[0]; i++) total += wt[i].w;
-    for (int tries = 0; tries < 50; tries++) {
-        int vowels = 0;
-        for (int i = 0; i < GRID_N * GRID_N; i++) {
-            int r = (int)(rand_next() % (unsigned long)total), k = 0;
-            while (r >= wt[k].w) { r -= wt[k].w; k++; }
-            out[i] = wt[k].c;
-            if (strchr("AEIOUY", out[i])) vowels++;
-        }
-        out[GRID_N * GRID_N] = 0;
-        if (vowels >= 5) return;
+static const int LETTER_FREQ[26] = {817, 149, 278, 425, 1270, 223, 202, 609, 697, 15, 77, 403, 241, 675, 751, 193, 10, 599, 633, 906, 276, 98, 236, 15, 197, 7};
+static int g_extra_freq[26], g_extra_valid;          /* the treasures' bonuses, asked once per board fill (letter_extras) */
+static void letter_extras(void) {
+    memset(g_extra_freq, 0, sizeof g_extra_freq); g_extra_valid = 1;
+    Value te = global_v("gTileEngine");
+    if (te.t != T_TABLE || idx_get(te, "GetExtraLetterFreq").t != T_LFUNC) return;
+    for (int l = 0; l < 26; l++) {
+        char ls[2] = {(char)('A' + l), 0}; Value lv = vstr(vm_cstr(ls)), r = NILV;
+        if (call_m(te, "GetExtraLetterFreq", &lv, 1, &r) >= 0 && r.t == T_NUM && r.v.n > 0) g_extra_freq[l] = (int)r.v.n;
     }
+}
+static int is_vowel(char c) { return c == 'A' || c == 'E' || c == 'I' || c == 'O' || c == 'U'; }
+static char draw_letter_v(int vowels_now, int filled) {   /* filled: tiles on the board besides this one; the balance aims at ~40% vowels */
+    if (!g_extra_valid) letter_extras();
+    double want = 0.4 * (filled + 1);
+    int w[26], total = 0;
+    for (int l = 0; l < 26; l++) {
+        w[l] = LETTER_FREQ[l] + g_extra_freq[l];
+        if (is_vowel((char)('A' + l))) { if (vowels_now + 1.5 < want) w[l] *= 3; else if (vowels_now > want + 1.5) w[l] /= 3; }
+        total += w[l];
+    }
+    int r = (int)(((rand_next() >> 7) % (unsigned long)total));   /* the LCG's high bits: its low bits repeat with a short period */
+    int k = 0; while (k < 25 && r >= w[k]) { r -= w[k]; k++; }
+    return (char)('A' + k);
+}
+static int board_vowels(int *filled);
+static char draw_letter(void) { int f = 0, v = board_vowels(&f); return draw_letter_v(v, f); }
+static void make_board(char out[GRID_N * GRID_N + 1]) {
+    Value d = NILV;                                    /* a forced board (the tutorials) */
+    Value bm = global_v("gBookManager");
+    if (bm.t == T_TABLE && idx_get(bm, "GetInitialChapterLetterDistro").t == T_LFUNC) call_global_m("gBookManager", "GetInitialChapterLetterDistro", NULL, 0, &d);
+    if (d.t == T_STR && d.v.s->len == GRID_N * GRID_N) { snprintf(out, GRID_N * GRID_N + 1, "%s", d.v.s->s); eng_log("board: the chapter's forced letters %s", out); return; }
+    g_extra_valid = 0;
+    int vowels = 0;
+    for (int i = 0; i < GRID_N * GRID_N; i++) { out[i] = draw_letter_v(vowels, i); if (is_vowel(out[i])) vowels++; }
+    out[GRID_N * GRID_N] = 0;
 }
 
 /* ---- tiles and the word row (M3). The selected tiles leave the grid and sit in a row centred on x 400 (frame 04: P L A at 305, 355, 405 with a fourth slot at 455
@@ -634,8 +653,15 @@ void eng_battle_board(char out[GRID_N * GRID_N + 1]);
 static int new_tile(int i, char letter, double x, double y);
 static void puzzle_ensure(const char *why);
 static double g_nt_link_s, g_nt_reg_s;    /* time in CreateLinkedObject / RegisterTile (refill timing) */
+static int board_vowels(int *filled) {              /* vowels on the board now, and its tiles (the word row and empty cells do not count) */
+    char bd[GRID_N * GRID_N + 1]; eng_battle_board(bd);
+    int v = 0, f = 0; for (int i = 0; i < GRID_N * GRID_N; i++) { if (bd[i] >= 'A' && bd[i] <= 'Z') f++; if (is_vowel(bd[i])) v++; }
+    if (filled) *filled = f;
+    return v;
+}
 static void refill(void) {
     g_nt_link_s = g_nt_reg_s = 0;
+    g_extra_valid = 0;                                  /* the treasures may have changed: ask GetExtraLetterFreq again */
     Value fresh[GRID_N * GRID_N];
     int nf = 0, fell = 0;
     Table *keep = reg("eng_tiles");

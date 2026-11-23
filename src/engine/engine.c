@@ -41,7 +41,8 @@ static ResManifest g_man;
 static EImg *g_img; static int g_nimg, g_capimg;
 static EFont *g_font; static int g_nfont;
 static int g_missing;
-static unsigned long g_rand = 0x2545F491;
+static unsigned long g_rand = 0x2545F491;       /* fixed for the tests; the Vita app seeds it from the clock (eng_seed_random) */
+void eng_seed_random(unsigned long seed) { g_rand = seed ? seed : 0x2545F491; }
 
 VM *eng_vm(void) { return L; }
 int eng_missing_count(void) { return g_missing; }

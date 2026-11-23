@@ -8,7 +8,7 @@
 One question from the scripts: the map skips the hall of treasure unless you own more than 3 treasures (BookManager:SetupChapter). You remember
 it after chapter 1 with 1 treasure. If you can, check in the original: after chapter 1, does the hall come up, or does chapter 2 start at once?
 
-## 4. When convenient
+## 4. Done: the closed curtain with its loading box (reference/native/loadingscreen.png: "Loading...", a tip line, the red bar)
 A screenshot of the closed curtain with the loading bar in the original: the banner and bar placement is a guess (the curtain itself matches your frames).
 
 ## 5. When convenient: the in-game menu (T9)
@@ -29,6 +29,39 @@ Mine: build/device/dialog_1.jpg (the continue line is hard to read in Hephaestus
 
 ## 9. Done: sound (the owner: sounds great, the menu music is right)
 
-## 10. Needed: the intro loading screen (T31)
+## 10. Done: the intro loading screen (built from reference/native/IntroScreen.png; please look on the Vita)
 Lex chomping across "loading" before the main menu. The photo did not arrive (nothing attached, nothing new in reference/): please save it into
 reference/ (e.g. reference/24_intro_loading.png) and tell me.
+
+## 11. Answered (2026-11-23): look into the exe when it saves time (the letter frequencies, T34)
+The board's letters now follow English letter frequencies, which plays naturally, but the original's exact table lives inside the exe (it is not in the game's
+data or scripts). Reading it would mean looking into the exe's data with a tool (the rules say no disassembly without your OK). Is that OK, or keep ours?
+
+---
+# Close-out list: everything still needed from you to finish the game (2026-11-23)
+Save screenshots into reference/native/ (any name; tell me which is which), clips anywhere under reference/. Already have: the main menu, its hovers, the
+Options screen, the user list, "Really quit?", the loading curtain, a battle, the dialog, the battle menu, the intro.
+
+## A. Screenshots of the original
+1. **The book shelf** (T40): the screen the map's Back button opens, with the books (chapter select across books).
+2. **Options sub-screens** (T36): Credits (the button in Options), and the dialog that asks for confirmation if any (e.g. turning off Fullscreen is PC only:
+   tell me which options matter to you on the Vita: I plan Music, Sound, Show Letter Values, Disable tooltips).
+3. **New user** (T38): the screen after NEW in "Select a user" (name entry), and DELETE's confirmation.
+4. **Mini-games** (T43): the mini-games menu once unlocked (the hut), the screen of each game (Letter Rip, Link 'n Spell, Word Master) mid-play, a
+   game's end/prize screen (the cha-ching). Also the map with a mini-game unlocked (the arrow/icon on it).
+5. **Arena** (T44): its menu/intro, a timed battle mid-fight, the checkpoint screen between bosses, the end screen.
+6. **Tome of Knowledge** (T45): its first page and a creature page (and how you page through it).
+7. **Hall of Fame** (T46): each of its pages (adventure, arena, mini-games).
+8. **Book 3's ending** (T47): what plays after the last boss of Book 3 (a cutscene? credits? the clip helps most).
+
+## B. Clips (short phone videos are fine)
+9. **Scramble** (T50): pressing Scramble once (how the tiles leave and come back).
+10. **An overkill** (T23): optional now (your description is in), a clip would confirm the speeds.
+
+## C. Questions
+11. After chapter 1, did the hall of treasure come up, or chapter 2 straight away? (T29; the scripts say only with more than 3 treasures.)
+12. Quitting in the middle of a chapter and coming back: did the original resume at the same enemy? (T42)
+13. The app's name and icon on the Vita home screen (T49): keep "Bookworm Adventures Deluxe"? Use the game's own logo for the icon/LiveArea?
+
+## D. On the Vita, when it is charged (your eyes and ears)
+14. The intro (Lex eating LOADING), a story dialog, the battle menu, an overkill, the new letters: anything off?
