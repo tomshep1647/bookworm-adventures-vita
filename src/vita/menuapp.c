@@ -485,7 +485,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
                     if (nr >= 3) { int bk = c; c = e; e = b; b = bk; } else b = 1;
                     if (nr >= 2) { eng_debug_chapter = c; eng_debug_stage = e; eng_debug_book = b; eng_debug_prior_done = nr == 4 && pd; log_line("debug start: %s says chapter %d, enemy %d (book %d%s)", dp, c, e, b, nr == 4 && pd ? ", earlier chapters done" : ""); }
                     else log_line("debug start: %s not understood (want CHAPTER:ENEMY)", dp);
-                    char ln[64];   /* T51: a line "gem=Amethyst" (Amethyst Crystal Diamond Emerald Garnet Ruby Sapphire Topaz): every tile gets that gem once the battle is up */
+                    char ln[64];   /* T51: a line "gem=Amethyst" (Amethyst Crystal Diamond Emerald Garnet Ruby Sapphire; TopazTile is never loaded: only cheat.luc names it): every tile gets that gem once the battle is up */
                     while (fgets(ln, sizeof ln, df)) if (!strncmp(ln, "gem=", 4)) { sscanf(ln + 4, "%31[A-Za-z]", g_debug_gem); log_line("debug start: every tile a %s gem", g_debug_gem); }
                     fclose(df);
                 }

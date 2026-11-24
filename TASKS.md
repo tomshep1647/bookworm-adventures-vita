@@ -313,10 +313,11 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
   video and audio): boot, users, options, sound device, intro, menu loop; not yet played in a real window.
 - T49. The VPK for daily use: name, title id, icon, LiveArea. Needs: C13.
 - T50. The scramble animation. Needs: B9.
-- T51. Each gem's effect seen on the Vita. Needs: the Vita.
-  Status 2026-11-23: ran on the Vita (driven by the agent), scripts/vita_agent_test.sh --start 6:1 --gem NAME, screenshots in build/device/gems/NAME:
-  Amethyst, Crystal, Diamond, Emerald, Garnet, Ruby, Sapphire (the Griffon iced over, a 3-turn freeze counter, IMAGE_STATUSTEXT_FROZEN). Owed: Topaz
-  (the Vita went offline mid-run).
+- T51. Each gem's effect seen on the Vita [done 2026-11-24]: ran on the Vita (driven by the agent), scripts/vita_agent_test.sh --start 6:1 --gem NAME,
+  screenshots in build/device/gems/NAME: Amethyst, Crystal, Diamond, Emerald, Garnet, Ruby, Sapphire (the Griffon iced over, a 3-turn freeze counter,
+  IMAGE_STATUSTEXT_FROZEN). These are all the gems the game has: packs/default loads those seven and BattleEngine spawns only them. TopazTile.luc is
+  never loaded (only cheat.luc names it; on the Vita, gem=Topaz fails with TopazTile nil), so it is not a gem in this game. The device script now gives
+  each upload its own transfer state (a cut-off upload had blocked every later one).
 - T52. Widescreen battle layout: the owner chose mockup B10 (docs/widescreen.md); parked until the owner returns to it. Do not start.
 Done ones are above; open owner answers: C11 (T29), C12 (T42), C13 (T49).
 

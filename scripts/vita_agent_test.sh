@@ -24,9 +24,11 @@ if [ -n "$START" ]; then
     # run deletes the file at the end, so a repeated --start silently did nothing (2026-11-22). The game reads only "C:E" from the first line.
     printf '%s\n# %s\n' "$START" "$(date +%s.%N)" > "$OUT/debug_start.txt"
     [ -n "$GEM" ] && echo "gem=$GEM" >> "$OUT/debug_start.txt"
+    # its own transfer state per attempt: an upload cut off (the PC shut down, 2026-11-23) left the default state file "unfinished", and every later
+    # upload of this path was refused ("Transfer state does not match this source")
     ok=""   # retried: right after `serve` starts, the first upload can fail (2026-11-22: a --start 6:1 run silently played chapter 3)
     for t in 1 2 3 4; do
-        if "$VA" fs upload "$OUT/debug_start.txt" ux0:data/bookworm/debug_start.txt --overwrite --yes > "$OUT/debug_upload.txt" 2>&1; then ok=1; break; fi
+        if "$VA" fs upload "$OUT/debug_start.txt" ux0:data/bookworm/debug_start.txt --overwrite --yes --transfer-state "$OUT/debug_upload_$$_$t.json" > "$OUT/debug_upload.txt" 2>&1; then ok=1; break; fi
         sleep 3
     done
     [ -n "$ok" ] || { echo "debug start: upload FAILED (see $OUT/debug_upload.txt)"; exit 1; }
