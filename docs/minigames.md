@@ -1,0 +1,39 @@
+# Mini-games (T43): the contract and the plan (2026-11-24)
+
+Three games, all scripts (scripts/MiniGames/: MiniGame base, LetterRip, LinkNSpell, WordMaster, with their *Data files). What the C++ did around them
+is read from the call sites below; anything not seen there is marked TODO(verify) in the code.
+
+## Two ways in
+- **Adventure: map nodes.** Each book registers its mini-games as chapters of the map (Book1: `t:AddMiniGame(1, "LetterRip", 276, 206, ...)`,
+  2 WordMaster, 3 LinkNSpell; header and map text, and the five prizes, e.g. Letter Rip: HealthItem x5). They share `Book.mChapters` with the
+  real chapters (mIsMiniGame = true) and their numbers clash with chapter numbers (mini-game 1 vs chapter 1): `Book:GetChapter(n)` finds the first,
+  so ours must look a mini-game up by number *and* flag. A won chapter enables the mini-game it names (`mEnablesMiniGame`, BattleEngine,
+  profile EnabledMiniGames); playing it disables it again (BookManager:ChapterCompleted).
+- **Main menu: the hut** ("unlocked mode", after Book 2): main.StartMinigameFromMainMenu, MINIGAME_REG_TABLE (book1_init: class + menu button image),
+  laid out by data/layout_minihut.xml (Lex, Moxie, a dialog box with IMAGE_MINIMENU_TITLE, "Welcome back, <name>!", "Choose a mini-game to continue!").
+
+## The chain from the map
+`BookManager:ContinueButtonPressed` -> for a mini-game `Book:PromptToPlayMiniGame()` (a dialog) -> the Lex warp -> `SetupChapter` ->
+`gCApp:DoCSToGameTransition()` (ours: curtain, eng_restart) -> `BookManager:StartGame` -> `Book:StartGame(chapter)` -> for a mini-game:
+**`gCApp:StartMiniGame(class, pool_x, pool_y, pool_dx, pool_dy, cols, rows, default_pool, hide_tiles_on_pause)`** (values from the class's
+`GetSetupData()`, kept in chapter.mMiniGameParamTable; Word Master: 75, 437, 0, 0, 13, 2, "A..Z", false). The C++ then made the board with that
+tile pool and called **`gBoard:InitMiniGame(class)`** (Board.lua: `gMiniGame = <class>:new()`, `gMiniGame:InitMiniGame(unpack(mClassParams))`).
+`MiniGame:InitMiniGame` loads its resources (StartLoadChapterResources: MiniGameCommon, moxie.pam, Lex.pam), turns the Attack button into Submit
+(`ChangeAttackBtnImage(IMAGE_MINICOMMON_BTN_SUBMIT)`, `SetAttackBtnPos(277, 550)`, disabled until a valid word).
+
+## What the C++ must provide (beyond the battle's board, which the games reuse: GridGetTile, ValidateWord, SetAttackDisabled, overlays)
+- the mini-game CObj: `SlideTile` (12 sites), `CloneTile` (5), `DeleteTile` (3); the tile pool laid out from StartMiniGame's arguments.
+- callbacks into gMiniGame: Update, UpdateF(frac), DrawUnderTiles / DrawAboveTiles / DrawOverlay (g), MouseDown / MouseMove, TileSelected,
+  CanSelectTile (TileEngine asks it), TileFinishedMoving, AboutToDeleteTile, SubmitPressed, Cleanup.
+- gCApp: StartMiniGame, AddBonusText / UpdateBonusText / DrawBonusText / RemoveAllBonusText (floating score text), DoYesNoDialog, DoGenericDialog,
+  UnlockedMiniGameComplete, DoHighScoreScreenFromMG; already there: PlaySample(MinTime), PlaySongWhenDone, NumToCommaStr, DoPointerCursor.
+- prizes: the end scene (MiniGame:DoEndGameScene: banners "Well done" / "Nice try" / "Winnings", stars) awards the chapter's prizes; gem prizes go
+  through profile MiniGameGemAwards (TileEngine:AwardMiniGameGems puts them on the next battle's board).
+
+## Plan (one step per commit, PC test first, then the Vita)
+1. The map picks a mini-game node (pad: the mini-game nodes join the Left/Right cycle with is_minigame = true) and the restart keeps the flag.
+2. gCApp:StartMiniGame + gBoard:InitMiniGame: Letter Rip comes up (board, pool, Submit); missing natives logged, not guessed.
+3. Letter Rip playable: tiles, words, timer, end scene, prize, back to the map. attack_test case.
+4. Word Master, then Link 'n Spell.
+5. The hut from the main menu (unlocked mode, layout_minihut.xml), high scores.
+Layout comes from the scripts and data; frames of the original (NEEDS_HUMAN A4) only refine it.

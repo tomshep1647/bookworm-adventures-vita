@@ -299,7 +299,8 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
   Options over it, Circle, Circle -> the main menu. Open: the hall's Back (to the map? no evidence yet).
 - T42. Resuming a chapter left mid-way (the scripts' InGame/CurrentStage). Needs: C12.
 - T43. Mini-games: the hut menu, Letter Rip, Link 'n Spell, Word Master (scripts exist; screens, input and the C++ around them do not), the map's mini-game
-  arrows, prizes. Needs: A4.
+  arrows, prizes. [started 2026-11-24: no longer waits for A4, the owner: build from the data]. Contract and plan: docs/minigames.md
+  (adventure: map nodes -> gCApp:StartMiniGame -> gBoard:InitMiniGame; the hut later). Frames of the original (A4) refine the layout.
 - T44. Arena (timed mode: TimedMode.lua, checkpoints, its own boards and music). Needs: A5.
 - T45. Tome of Knowledge [built 2026-11-23, PC]: src/engine/statsbook.inc hosts the scripts' StatsBook (bestiary mode) from the main menu's tome: the
   C++ widget's list (ClearList, AddLine, AddSecondaryLine, ListClicked, ...) and frame drawn from data/layout_bestiary.xml; the script draws the page (the
