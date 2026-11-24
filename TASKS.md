@@ -305,7 +305,10 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
   C++ widget's list (ClearList, AddLine, AddSecondaryLine, ListClicked, ...) and frame drawn from data/layout_bestiary.xml; the script draws the page (the
   creature's pam, name, hearts, skills, lore, the four counts). The loadstring subset compiler gained field assignment and record constructors (MakeTempEnemy;
   vmcall checks). attack_test T45 (152 lines, the Spearman's page, Circle closes). Ours, TODO(verify) (A6): the list's font and colours, the scroll arrows
-  beside the list, the pad (up/down, left/right a page, Circle/Cross = Main Menu). The main menu opens it when UnlockedBestiary is set. Vita owed.
+  beside the list, the pad (up/down, left/right a page, Circle/Cross = Main Menu). The main menu opens it when UnlockedBestiary is set. Ran on the Vita (driven by the agent, 2026-11-24,
+  scripts/vita_agent/tome_check.sh): tapped from the menu, 162 lines, Down picked Alexander (pam, hearts, skill, lore), Right paged to the Chimera,
+  Circle back to the menu. Opens with row 0 highlighted and the right page empty (the script's SelectIndex(0) only; TODO(verify) with A6). Opening
+  takes 3.5 s on the Vita (one frame: the script's list build + the first page's loads); worth a loading cue or a faster build later.
 - T46. Hall of Fame (data/hof_*.xml). Needs: A7.
 - T47. Book 2 -> 3 and Book 3's ending (DoEndGame, Book3End). Needs: A8.
 - T48. The PC window [done 2026-11-23]: `make game` now runs the Vita app's own loop (menuapp: intro, menu, dialogs, battle, curtain) on the SDL backend

@@ -45,6 +45,7 @@ static int c_SB_AddSecondaryLine(VM *Lx, Value *a, int n) {
     if (i >= 0 && t) snprintf(g_sb_line[i].area, sizeof g_sb_line[0].area, "%s", t);
     return 0;
 }
+/* highlight only, no ListClicked: TODO(verify) (A6); the timed-mode list calls ListClicked itself after filling, a hint that SelectIndex alone did not */
 static int c_SB_SelectIndex(VM *Lx, Value *a, int n) { (void)Lx; int i = (int)num_arg(a, n, 1, 0); if (i >= 0 && i < SB_MAXLINES) { g_sb_sel = i; sb_scroll_to(i); } return 0; }
 static int c_SB_ResetSlider(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; g_sb_top = 0; return 0; }
 static int c_SB_GetNumLines(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vnum(g_sb_n)); }

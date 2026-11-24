@@ -49,6 +49,8 @@ Options screen, the user list, "Really quit?", the loading curtain, a battle, th
    game's end/prize screen (the cha-ching). Also the map with a mini-game unlocked (the arrow/icon on it).
 5. **Arena** (T44): its menu/intro, a timed battle mid-fight, the checkpoint screen between bosses, the end screen.
 6. **Tome of Knowledge** (T45): its first page and a creature page (and how you page through it).
+   Mine now runs on the Vita (build/device/tome_2_open.jpg, tome_3_down2.jpg). One question for your screenshot: when the Tome opens, is the first
+   creature's page already filled in, or is the right page empty until you pick one? Mine opens empty (the script only highlights row 0).
 7. **Hall of Fame** (T46): each of its pages (adventure, arena, mini-games).
 8. **Book 3's ending** (T47): it plays a Flash movie, images/cutscenes/Book3End.swf, which is not in main.pak (nor Book2Intro.swf). Please look in
    your PC install's images/cutscenes folder for .swf files and copy any into input/. A clip of the ending still helps.
