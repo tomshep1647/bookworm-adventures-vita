@@ -15,6 +15,10 @@ static void u8(unsigned v) { B[n++] = (unsigned char)v; }
 static void u16(unsigned v) { u8(v & 255); u8(v >> 8); }
 static void str(const char *s) { u16((unsigned)strlen(s)); while (*s) u8((unsigned char)*s++); }
 static int near_(float a, float b) { return fabsf(a - b) < 1e-3f; }
+static int near2(float a, float b) { return fabsf(a - b) < 1e-2f; }   /* the test file rotates by 1.571 rad, not exactly pi/2 */
+/* a painter that keeps the last quad (pam_draw_widened checks) */
+typedef struct { Painter base; GfxQuad q; int n; } WQPainter;
+static void wq_quad(Painter *pt, const char *key, const Image *img, const GfxQuad *q) { (void)key; (void)img; WQPainter *w = (WQPainter *)pt; w->q = *q; w->n++; }
 
 static void build(void) {
     n = 0;
@@ -295,6 +299,16 @@ int main(void) {
     CHECK(q[0] == 64 && q[1] == 128 && q[2] == 128, "pixel (9,4) = %d %d %d (additive: red tinted to 128 then alpha 128 = 64, green/blue 128)", q[0], q[1], q[2]);
     CHECK(c.px[(4 * 20 + 15) * 4] == 0, "pixel (15,4) untouched");
     canvas_free(&c);
+    /* widescreen widening (pam_draw_widened): the same item (2x2, rotated 90 deg, pivot (10,3), centre (9,4)), k = 2 about x 0.
+     * Plain (every part by k): centre to (18,4), 4 wide along the image's x (vertical on screen) -> pivot (19,2).
+     * Spread with prop_s 1 and wide_px 100 (a 2 px part is a prop): centre to (18,4), size kept -> pivot (19,3). */
+    WQPainter wq = {{0}, {0}, 0};
+    wq.base.draw_quad = wq_quad;
+    PamWiden plain = {2, 2, 0, 0}, spread = {2, 1, 100, 0};
+    CHECK(pam_draw_widened(&p, 0, &wq.base, 0, 0, &plain, NULL) == 1 && near2(wq.q.dx, 19) && near2(wq.q.dy, 2) && near2(wq.q.dw, 4) && near2(wq.q.dh, 2),
+          "widen plain: quad %.2f %.2f %.2fx%.2f", wq.q.dx, wq.q.dy, wq.q.dw, wq.q.dh);
+    CHECK(pam_draw_widened(&p, 0, &wq.base, 0, 0, &spread, NULL) == 1 && near2(wq.q.dx, 19) && near2(wq.q.dy, 3) && near2(wq.q.dw, 2),
+          "widen spread: quad %.2f %.2f %.2fx%.2f", wq.q.dx, wq.q.dy, wq.q.dw, wq.q.dh);
     for (int i = 0; i < 2; i++) p.parts[i].loaded = 0;      /* the pixels are static: do not free them */
 
     pam_free(&p);

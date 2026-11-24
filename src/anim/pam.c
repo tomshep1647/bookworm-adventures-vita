@@ -405,11 +405,27 @@ int pam_draw(const Pam *p, int frame, Painter *pt, float ox, float oy, int *nonr
     static const unsigned char white[4] = {255, 255, 255, 255};
     return pam_draw_tinted(p, frame, pt, ox, oy, white, nonrigid);
 }
-static int draw_anim(const Pam *p, int frame, Painter *pt, float ox, float oy, const unsigned char tint[4], int *nonrigid, const PamAnim *an);
+static int draw_anim(const Pam *p, int frame, Painter *pt, float ox, float oy, const unsigned char tint[4], int *nonrigid, const PamAnim *an, const PamWiden *wd);
 int pam_draw_tinted(const Pam *p, int frame, Painter *pt, float ox, float oy, const unsigned char tint[4], int *nonrigid) {
-    return draw_anim(p, frame, pt, ox, oy, tint, nonrigid, NULL);
+    return draw_anim(p, frame, pt, ox, oy, tint, nonrigid, NULL, NULL);
 }
-static int draw_anim(const Pam *p, int frame, Painter *pt, float ox, float oy, const unsigned char tint[4], int *nonrigid, const PamAnim *an) {
+int pam_draw_widened(const Pam *p, int frame, Painter *pt, float ox, float oy, const PamWiden *wd, int *nonrigid) {
+    static const unsigned char white[4] = {255, 255, 255, 255};
+    return draw_anim(p, frame, pt, ox, oy, white, nonrigid, NULL, wd);
+}
+/* the widening of one quad (see PamWiden in pam.h): its centre moves from c to origin + k * (c - origin); its width scales by k when it is at least
+ * wide_px wide (sky, ground, sea: pieces that span the scene), else by prop_s. Rotated parts keep their angle; their width scales along the image's x. */
+static void widen_quad(GfxQuad *q, const PamWiden *wd) {
+    float cs = cosf(q->angle), sn = sinf(q->angle);
+    float cx = q->dx + cs * q->dw / 2 - sn * q->dh / 2, cy = q->dy + sn * q->dw / 2 + cs * q->dh / 2;   /* the image centre on screen */
+    float span = fabsf(cs) * q->dw + fabsf(sn) * q->dh;                                            /* its horizontal extent */
+    float s = span >= wd->wide_px ? wd->k : wd->prop_s;
+    float ncx = wd->origin + wd->k * (cx - wd->origin);
+    q->dw *= s;
+    q->dx = ncx - cs * q->dw / 2 + sn * q->dh / 2;
+    q->dy = cy - sn * q->dw / 2 - cs * q->dh / 2;
+}
+static int draw_anim(const Pam *p, int frame, Painter *pt, float ox, float oy, const unsigned char tint[4], int *nonrigid, const PamAnim *an, const PamWiden *wd) {
     PamDraw dl[PAM_MAX_DRAW];
     int nr = 0, drawn = 0;
     int n = drawlist_anim(p, frame, dl, PAM_MAX_DRAW, NULL, an);
@@ -427,6 +443,7 @@ static int draw_anim(const Pam *p, int frame, Painter *pt, float ox, float oy, c
         q.r = (unsigned char)(d->col[0] * tint[0] / 255); q.g = (unsigned char)(d->col[1] * tint[1] / 255);
         q.b = (unsigned char)(d->col[2] * tint[2] / 255); q.a = (unsigned char)(d->col[3] * tint[3] / 255);
         q.blend = d->additive ? GFX_BLEND_ADD : GFX_BLEND_ALPHA;
+        if (wd) widen_quad(&q, wd);
         pt->draw_quad(pt, part->key, &part->img, &q);
         drawn++;
     }
@@ -584,5 +601,8 @@ void pam_anim_set_color(PamAnim *a, int r, int g, int b, int alpha) {
     for (int i = 0; i < 4; i++) a->color[i] = (unsigned char)(v[i] < 0 ? 0 : v[i] > 255 ? 255 : v[i]);
 }
 int pam_anim_draw(const PamAnim *a, Painter *pt, float x, float y, int *nonrigid) {
-    return draw_anim(a->pam, a->frame, pt, x, y, a->color, nonrigid, a);
+    return draw_anim(a->pam, a->frame, pt, x, y, a->color, nonrigid, a, NULL);
+}
+int pam_anim_draw_widened(const PamAnim *a, Painter *pt, float x, float y, const PamWiden *wd, int *nonrigid) {
+    return draw_anim(a->pam, a->frame, pt, x, y, a->color, nonrigid, a, wd);
 }

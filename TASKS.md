@@ -321,6 +321,9 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
   IMAGE_STATUSTEXT_FROZEN). These are all the gems the game has: packs/default loads those seven and BattleEngine spawns only them. TopazTile.luc is
   never loaded (only cheat.luc names it; on the Vita, gem=Topaz fails with TopazTile nil), so it is not a gem in this game. The device script now gives
   each upload its own transfer state (a cut-off upload had blocked every later one).
+- T53. Widescreen scene backgrounds [done on PC 2026-11-24, the owner asked]: all 31 arena scenes (30 chapters + the Arena) widened to 1059 by a plain
+  stretch at draw time (pam_draw_widened, sky drawn k wider); "spread" tried and rejected (tiled pieces split). docs/widescreen.md; `make widebg` renders
+  every scene (build/widebg_out/sheet_plain.png); pamtest_c checks the quad maths. Not yet used by the battle (that is T52's layout work).
 - T52. Widescreen battle layout: the owner chose mockup B10 (docs/widescreen.md); parked until the owner returns to it. Do not start.
 Done ones are above; open owner answers: C11 (T29), C12 (T42), C13 (T49).
 

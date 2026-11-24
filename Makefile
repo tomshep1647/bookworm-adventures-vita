@@ -67,6 +67,12 @@ $(B)/pamtest_c: $(PAMDEPS) tests/pamtest_c.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) -Isrc/gfx -Isrc/anim $(RESSRC) $(GFXSRC) src/anim/pam.c tests/pamtest_c.c -o $@ -lm
 $(B)/pamdump: $(PAMDEPS) src/pc/pamdump.c | $(B)
 	$(CC) $(CFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) -Isrc/gfx -Isrc/anim $(RESSRC) $(GFXSRC) src/anim/pam.c src/pc/pamdump.c -o $@ -lm
+# widescreen scene previews (docs/widescreen.md): make widebg -> build/widebg_out/*.png (from the game's art: git-ignored)
+$(B)/widebg: $(PAMDEPS) src/pc/widebg.c | $(B)
+	$(CC) $(CFLAGS) -std=c99 -D_DEFAULT_SOURCE $(RESINC) -Isrc/gfx -Isrc/anim $(RESSRC) $(GFXSRC) src/anim/pam.c src/pc/widebg.c -o $@ -lm
+widebg: $(B)/widebg
+	python3 tools/widebg.py
+.PHONY: widebg
 
 $(B)/pamnative: $(ENGSRC) src/engine/engine.h $(wildcard src/anim/*.h src/gfx/*.h) tests/pamnative.c | $(B)
 	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) $(ENGSRC) tests/pamnative.c -o $@ -lm

@@ -77,6 +77,10 @@ int pam_drawlist(const Pam *p, int frame, PamDraw *out, int max, int *dropped);
 int pam_draw(const Pam *p, int frame, Painter *pt, float ox, float oy, int *nonrigid);
 /* same with an extra RGBA multiplier on every part (an instance's SetPopAnimColor) */
 int pam_draw_tinted(const Pam *p, int frame, Painter *pt, float ox, float oy, const unsigned char tint[4], int *nonrigid);
+/* Widescreen scenes (docs/widescreen.md): draw an 800-wide arena scene k times wider. Each part's centre x moves to origin + k * (x - origin); parts at
+ * least wide_px wide on screen (sky, ground, sea) stretch by k, the others (statues, trees, props) by prop_s. prop_s == k is a plain stretch. */
+typedef struct { float k, prop_s, wide_px, origin; } PamWiden;
+int pam_draw_widened(const Pam *p, int frame, Painter *pt, float ox, float oy, const PamWiden *wd, int *nonrigid);
 
 /* ---- instances (step 2). One PamAnim = one sexy.LoadPAMFile / ClonePAM object: it plays the main timeline of a shared Pam.
  * Time: the original ran the game at 100 updates per second (SexyApp's default frame time is 10 ms; the scripts' own timers multiply seconds by 100),
@@ -120,6 +124,7 @@ void pam_anim_tick(PamAnim *a);                           /* one 1/100 s update 
 void pam_anim_run(PamAnim *a, double seconds);            /* seconds of ticks (the menu's frame loop) */
 void pam_anim_set_color(PamAnim *a, int r, int g, int b, int alpha);
 int pam_anim_draw(const PamAnim *a, Painter *pt, float x, float y, int *nonrigid);
+int pam_anim_draw_widened(const PamAnim *a, Painter *pt, float x, float y, const PamWiden *wd, int *nonrigid);
 /* load a Pam from fs (pam_load) and make the first anim for it; the Pam is heap-owned and freed with its last anim. NULL + err on failure */
 PamAnim *pam_anim_load(const char *rel, PamEventFn fn, void *user, char *err, int errsz);
 
