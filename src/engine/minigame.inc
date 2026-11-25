@@ -15,6 +15,9 @@ static MgTile g_mgt[MG_MAX];
 static int g_mg_cols, g_mg_rows, g_mgn, g_mg_btn_x = 277, g_mg_btn_y = 550, g_mg_btn_down, g_mg_menu_down;
 static char g_mg_btn_img[64] = "IMAGE_BUTTON_ATTACK";
 static TickSched g_mg_ts;
+static int g_mgc_pad;                 /* the pad's cursor (below, "the pad in a mini-game") */
+static int ah_click(void);
+static void mg_cursor_draw(Painter *pt);
 int eng_minigame_active(void) { return g_mg_on; }
 
 static Table *mg_keep(void) { return reg("eng_mg_tiles"); }
@@ -184,6 +187,7 @@ int eng_minigame_update(double dt) {
     cp_frame(dt);
     if (g_bmenu || g_quitting) return 0;
     int run = ticksched_advance(&g_mg_ts, dt, BATTLE_MAX_TICKS);
+    g_cur_ticks += (unsigned long)run;                /* the cursor frame's pulse */
     for (int r = 0; r < run; r++) {
         if (global_v("gMiniGame").t == T_TABLE) call_global_m("gMiniGame", "Update", NULL, 0, NULL);
         call_global_m("gTileEngine", "Update", NULL, 0, NULL);
@@ -227,6 +231,7 @@ void eng_minigame_draw(Painter *pt) {
     int lit = !g_attack_disabled, over = mg_btn_hit(g_mx, g_my);
     draw_cel(pt, g_mg_btn_img, !lit ? 3 : g_mg_btn_down ? 2 : over ? 1 : 0, g_mg_btn_x, g_mg_btn_y);   /* TODO(verify) the Submit strip's cels (as Attack's) */
     draw_cel(pt, "IMAGE_BUTTON_MENU", 0, 571, 564);
+    mg_cursor_draw(pt);
     if (have) call_global_m("gMiniGame", "DrawOverlay", &g, 1, NULL);
     ah_draw(pt);
     cp_draw(pt, g);
@@ -255,6 +260,7 @@ void eng_minigame_mouse(int x, int y, int button, int down) {
     if (eng_options_active()) { if (button == 1) eng_options_mouse(x, y, down); return; }
     if (g_bmenu) { if (button == 1) bm_mouse(x, y, down); return; }
     if (g_quitting || button != 1 || global_v("gMiniGame").t != T_TABLE) return;
+    if (down) g_mgc_pad = 0;                  /* the mouse (a tap): the pad's frame hides until the next press */
     if (down && ah_click()) return;           /* a tutorial hint takes the click ("Click to continue") */
     if (down) {
         Value a[3] = {vnum(x), vnum(y), vnum(1)};
@@ -273,12 +279,154 @@ void eng_minigame_mouse_move(int x, int y) {
     g_mx = x; g_my = y;
     if (global_v("gMiniGame").t == T_TABLE && !sd_active()) { Value a[2] = {vnum(x), vnum(y)}; call_global_m("gLuaBoard", "MouseMove", a, 2, NULL); }
 }
+/* ---- the pad in a mini-game (ours: the original was played with the mouse; the owner asked for the D-pad, 2026-11-25). A cursor over the live tiles, moved
+ * by position (the games place their tiles freely: a pool, a word row, Word Master's slots), with the battle's frame (focus_frame). Down with no tile below:
+ * Submit (when it is lit), else Menu; Left/Right between them; Up back to the tiles. Cross: a hint or dialog first (as their click), the end scene's
+ * "click anywhere", the focused button, or a click on the tile. Circle: the word's last letter clicked away (gMiniGame.mSelectedTiles' last; Word Master:
+ * the current line's last filled slot). Triangle: the original's right click (MouseDown with click_count -1: every game clears the word). Square: Submit.
+ * Tiles the game greyed out (mDisabled: Letter Rip's used letters) are skipped; after a pick the cursor leaves a tile that slid away or greyed out for the
+ * nearest one. A mouse click hides the frame until the next press. ---- */
+static int g_mgc = -1, g_mgc_focus;                    /* the cursor's tile; the focus: 0 the tiles, 1 Submit, 2 Menu; g_mgc_pad: the pad was the last input */
+static double mg_tw(void) { Value v = global_v("gTileWidth"); return v.t == T_NUM ? v.v.n : 50; }
+static double mg_th(void) { Value v = global_v("gTileHeight"); return v.t == T_NUM ? v.v.n : 50; }
+static void mg_centre(int i, double *x, double *y) {  /* where the tile is going (a sliding tile counts at its target) */
+    *x = (g_mgt[i].moving ? g_mgt[i].tx : g_mgt[i].x) + mg_tw() / 2; *y = (g_mgt[i].moving ? g_mgt[i].ty : g_mgt[i].y) + mg_th() / 2;
+}
+static int mg_nav_ok(int i) {
+    if (i < 0 || i >= g_mgn || !g_mgt[i].live) return 0;
+    Value lt = mg_lua(i), d = lt.t == T_TABLE ? idx_get(lt, "mDisabled") : NILV;
+    return !(d.t == T_BOOL && d.v.b);
+}
+static int mg_end_state(void) { Value e = idx_get(global_v("gMiniGame"), "mEndGameState"); return e.t == T_NUM ? (int)e.v.n : 0; }
+static int mg_nearest(double x, double y, int skip, int skip_moving) {   /* skip_moving: also leave out clones (the word's letters): the pool only */
+    int best = -1; double bd = 0;
+    for (int i = 0; i < g_mgn; i++) {
+        if (i == skip || !mg_nav_ok(i) || (skip_moving && (g_mgt[i].moving || g_mgt[i].clone))) continue;
+        double cx, cy; mg_centre(i, &cx, &cy);
+        double d = (cx - x) * (cx - x) + (cy - y) * (cy - y);
+        if (best < 0 || d < bd) { best = i; bd = d; }
+    }
+    return best;
+}
+static int mg_dir_pick(double x, double y, int skip, int dir) {   /* the tile in that direction (GC_LEFT..): along the axis, closest to the line */
+    int best = -1; double bs = 0;
+    for (int i = 0; i < g_mgn; i++) {
+        if (i == skip || !mg_nav_ok(i)) continue;
+        double cx, cy; mg_centre(i, &cx, &cy);
+        double dx = cx - x, dy = cy - y;
+        double along = dir == GC_LEFT ? -dx : dir == GC_RIGHT ? dx : dir == GC_UP ? -dy : dy, side = fabs(dir == GC_LEFT || dir == GC_RIGHT ? dy : dx);
+        if (along < 8 || side > along * 2 + 30) continue;              /* ahead, and inside a wide cone */
+        double sc = along + 3 * side;
+        if (best < 0 || sc < bs) { best = i; bs = sc; }
+    }
+    return best;
+}
+static void mg_menu_rect(int *x, int *y, int *w, int *h) { *x = 571; *y = 564; *w = 160; *h = 36; }
+static void mg_btn_rect(int *x, int *y, int *w, int *h) {
+    int cols = 1, rows = 1; const Image *im = eng_image(g_mg_btn_img, &cols, &rows);
+    *x = g_mg_btn_x; *y = g_mg_btn_y; *w = im ? im->w / (cols < 1 ? 1 : cols) : 244; *h = im ? im->h / (rows < 1 ? 1 : rows) : 60;
+}
+static void mg_cursor_hover(void) {                   /* the hover follows the cursor: the board's MouseMove at its centre */
+    double x = 400, y = 300;
+    if (g_mgc_focus) { int bx, by, bw, bh; if (g_mgc_focus == 1) mg_btn_rect(&bx, &by, &bw, &bh); else mg_menu_rect(&bx, &by, &bw, &bh); x = bx + bw / 2; y = by + bh / 2; }
+    else if (g_mgc >= 0) mg_centre(g_mgc, &x, &y);
+    g_mx = (int)x; g_my = (int)y;
+    Value a[2] = {vnum(x), vnum(y)}; call_global_m("gLuaBoard", "MouseMove", a, 2, NULL);
+}
+static void mg_cursor_fix(void) { if (g_mgc >= 0 && !mg_nav_ok(g_mgc)) g_mgc = -1; if (g_mgc_focus == 1 && g_attack_disabled) g_mgc_focus = 0; }
+static void mg_pad_move(int dir) {
+    mg_cursor_fix();
+    g_mgc_pad = 1;
+    if (g_mgc_focus) {
+        if (dir == GC_UP) {
+            int bx, by, bw, bh; if (g_mgc_focus == 1) mg_btn_rect(&bx, &by, &bw, &bh); else mg_menu_rect(&bx, &by, &bw, &bh);
+            int i = mg_dir_pick(bx + bw / 2.0, by, -1, GC_UP);
+            if (i < 0) i = mg_nearest(bx + bw / 2.0, by, -1, 0);
+            if (i >= 0) { g_mgc = i; g_mgc_focus = 0; }
+        } else if (dir == GC_RIGHT && g_mgc_focus == 1) g_mgc_focus = 2;
+        else if (dir == GC_LEFT && g_mgc_focus == 2 && !g_attack_disabled) g_mgc_focus = 1;
+    } else if (g_mgc < 0) {                            /* the first press shows the cursor: the pool's top-left tile (not Word Master's given letter) */
+        g_mgc = mg_nearest(0, 0, -1, 1);
+        if (g_mgc < 0) g_mgc = mg_nearest(0, 0, -1, 0);
+        if (g_mgc < 0 && dir == GC_DOWN) g_mgc_focus = g_attack_disabled ? 2 : 1;
+    } else {
+        double x, y; mg_centre(g_mgc, &x, &y);
+        int i = mg_dir_pick(x, y, g_mgc, dir);
+        if (i >= 0) g_mgc = i;
+        else if (dir == GC_DOWN) g_mgc_focus = g_attack_disabled ? 2 : 1;
+    }
+    mg_cursor_hover();
+}
+static int mg_last_picked(void) {                    /* the tile the word ends with (Circle clicks it away) */
+    Value g = global_v("gMiniGame"), s = idx_get(g, "mSelectedTiles");
+    if (s.t == T_TABLE && table_len(s.v.h) > 0) return mg_index(idx_get(table_get(s.v.h, vnum(table_len(s.v.h) - 1)), "mPtr"));
+    Value tl = idx_get(g, "mTiles"), line = idx_get(g, "mLine");      /* Word Master: the current line's slots */
+    if (tl.t != T_TABLE || line.t != T_NUM) return -1;
+    Value row = table_get(tl.v.h, line);
+    if (row.t != T_TABLE) return -1;
+    Value k = NILV, ok, ov, last = NILV; double lk = -1;
+    while (table_next(row.v.h, k, &ok, &ov)) { k = ok; if (ok.t == T_NUM && ov.t == T_TABLE && ok.v.n > lk) { lk = ok.v.n; last = idx_get(ov, "mTable"); } }
+    if (last.t != T_TABLE) return -1;
+    for (int i = 0; i < g_mgn; i++) if (g_mgt[i].live) { Value lt = mg_lua(i); if (lt.t == T_TABLE && lt.v.h == last.v.h) return i; }
+    return -1;
+}
+static void mg_pad_cross(void) {
+    if (ah_click()) return;                                       /* a tutorial hint: Cross is its "Click to continue" */
+    if (mg_end_state() > 0) { eng_minigame_mouse(400, 300, 1, 1); eng_minigame_mouse(400, 300, 1, 0); g_mgc_pad = 1; return; }   /* the end scene: click anywhere */
+    mg_cursor_fix();
+    g_mgc_pad = 1;
+    if (g_mgc_focus == 1) { if (!g_attack_disabled) { eng_log("mini-game: Submit (X)"); call_global_m("gMiniGame", "SubmitPressed", NULL, 0, NULL); } return; }
+    if (g_mgc_focus == 2) { bm_open("X on Menu (mini-game)"); return; }
+    if (g_mgc < 0) { mg_pad_move(GC_NONE); return; }
+    int i = g_mgc; double x, y; mg_centre(i, &x, &y);
+    Value a[3] = {vnum(x), vnum(y), vnum(1)};
+    call_global_m("gMiniGame", "MouseDown", a, 3, NULL);
+    mg_click_tile(i, (int)x, (int)y);
+    if (!mg_nav_ok(i) || g_mgt[i].moving) { int j = mg_nearest(x, y, i, 1); if (j >= 0) g_mgc = j; }   /* the picked tile slid away or greyed out */
+    mg_cursor_hover();
+}
+static void mg_cursor_draw(Painter *pt) {
+    if (!eng_cursor_overlay || !g_mgc_pad || mg_end_state() > 0 || g_bmenu || sd_active() || g_cp_active) return;
+    mg_cursor_fix();
+    int x, y, w, h;
+    if (g_mgc_focus) { if (g_mgc_focus == 1) mg_btn_rect(&x, &y, &w, &h); else mg_menu_rect(&x, &y, &w, &h); focus_frame(pt, x, y, w, h); return; }
+    if (g_mgc < 0) return;
+    focus_frame(pt, (int)floor(g_mgt[g_mgc].x + 0.5), (int)floor(g_mgt[g_mgc].y + 0.5), (int)mg_tw(), (int)mg_th());
+}
+const char *eng_minigame_focus_name(void) { return g_mgc_focus == 1 ? "submit" : g_mgc_focus == 2 ? "menu" : g_mgc >= 0 ? "tile" : "none"; }
 void eng_minigame_key(int key) {
+    if (g_cp_active) { if (key == GFX_KEY_CROSS || key == GFX_KEY_SPACE || key == GFX_KEY_ENTER || key == GFX_KEY_SQUARE) cp_advance(); return; }
     if (sd_active()) { sd_key(key); return; }
     if (eng_options_active()) { eng_options_key(key); return; }
     if (g_bmenu) { bm_key(key); return; }
-    if ((key == GFX_KEY_SQUARE || key == GFX_KEY_ENTER) && !g_attack_disabled && global_v("gMiniGame").t == T_TABLE) {   /* Submit, as Attack in the battle */
-        eng_log("mini-game: Submit (pad)"); call_global_m("gMiniGame", "SubmitPressed", NULL, 0, NULL);
+    if (g_quitting || global_v("gMiniGame").t != T_TABLE) return;
+    switch (key) {
+    case GFX_KEY_SQUARE: case GFX_KEY_ENTER:                     /* Submit, as Attack in the battle */
+        if (ah_click()) break;
+        if (mg_end_state() > 0) { eng_minigame_mouse(400, 300, 1, 1); eng_minigame_mouse(400, 300, 1, 0); break; }
+        if (!g_attack_disabled) { eng_log("mini-game: Submit (pad)"); call_global_m("gMiniGame", "SubmitPressed", NULL, 0, NULL); }
+        break;
+    case GFX_KEY_LEFT: mg_pad_move(GC_LEFT); break;
+    case GFX_KEY_RIGHT: mg_pad_move(GC_RIGHT); break;
+    case GFX_KEY_UP: mg_pad_move(GC_UP); break;
+    case GFX_KEY_DOWN: mg_pad_move(GC_DOWN); break;
+    case GFX_KEY_CROSS: case GFX_KEY_SPACE: mg_pad_cross(); break;
+    case GFX_KEY_CIRCLE: case GFX_KEY_BACKSPACE: {
+        if (ah_click() || mg_end_state() > 0) break;
+        int i = mg_last_picked();
+        if (i < 0) break;
+        double x, y; mg_centre(i, &x, &y);
+        eng_log("mini-game: Circle takes back the last letter (tile %d)", i);
+        mg_click_tile(i, (int)x, (int)y);
+        break; }
+    case GFX_KEY_TRIANGLE: {
+        if (ah_click() || mg_end_state() > 0) break;
+        double x = g_mx, y = g_my;
+        Value a[3] = {vnum(x), vnum(y), vnum(-1)};
+        eng_log("mini-game: Triangle clears the word (the right click)");
+        call_global_m("gMiniGame", "MouseDown", a, 3, NULL);
+        break; }
+    default: break;
     }
 }
 
@@ -383,7 +531,7 @@ static void arrowhint_register(void) {
     static const Reg ahm_m[] = {{"DeleteArrowHint", ahm_DeleteArrowHint}, {"DeleteAllArrowHints", ahm_DeleteAllArrowHints}, {"DontDrawArrowHints", ahm_DontDrawArrowHints}, {NULL, NULL}};
     add_methods("ArrowHintManager", ahm_m);
 }
-static void minigame_reset(void) { g_ah_hidden = 0; g_mg_on = 0; g_mgn = 0; g_mg_class[0] = 0; snprintf(g_mg_btn_img, sizeof g_mg_btn_img, "IMAGE_BUTTON_ATTACK"); g_mg_btn_x = 277; g_mg_btn_y = 550; }
+static void minigame_reset(void) { g_mgc = -1; g_mgc_focus = 0; g_mgc_pad = 0; g_ah_hidden = 0; g_mg_on = 0; g_mgn = 0; g_mg_class[0] = 0; snprintf(g_mg_btn_img, sizeof g_mg_btn_img, "IMAGE_BUTTON_ATTACK"); g_mg_btn_x = 277; g_mg_btn_y = 550; }
 static void minigame_leave(void) {
     for (int i = 0; i < g_mgn; i++) mg_delete(i);
     eng_log("mini-game: %s over, back to the map", g_mg_class);

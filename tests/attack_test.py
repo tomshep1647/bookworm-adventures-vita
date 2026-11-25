@@ -421,6 +421,20 @@ check(m43 is not None and int(m43.group(1)) > 0, "T43: the prize reached the pro
 check(re.search(r"^map: DoCSToGameTransition: chapter 4", out43c, re.M) is not None and re.search(r"mEnemyPtr\.mName => \w", out43c.split("chapter 4")[-1]) is not None,
       "T43: Cross on the map: chapter 4 starts")
 check(re.search(r"MISSING native|^FAIL", out43c, re.M) is None, "T43: no missing native or script error through Letter Rip")
+# 2v6. The pad in a mini-game (ours; the owner asked for the D-pad): Letter Rip on PATIENTS from a debug start. Cross takes the welcome and the three hints,
+#      Right twice = the cursor on A, Cross picks A (the cursor moves off the greyed tile), Right + Cross = T, Cross = I: ATI; Circle takes back I; Triangle
+#      (the original's right click) clears the word; Down from the pool reaches Menu (Submit is grey); Up comes back to a tile.
+PROF43g = "build/t43g_profile.dat"
+for f in (PROF43g, PROF43g + ".tmp"):
+    if os.path.exists(f): os.remove(f)
+out43g = run("DESCRIPTIONAMLKU", "wait 3;key cross;wait 1;key cross;wait 0.5;key cross;wait 0.5;key cross;wait 4;key right;key right;key cross;wait 0.5;key right;key cross;wait 0.5;"
+             "key cross;wait 0.5;eval return gMiniGame:GetWordFromTiles();key circle;wait 0.5;eval return gMiniGame:GetWordFromTiles();key triangle;wait 0.5;"
+             "eval return gMiniGame:GetWordFromTiles();key down;eval return 1;key up", ["--start", "100:1", "--book", "1", "--profile", PROF43g, "--cursor"])
+check(len(re.findall(r"^arrow hint \d+ closed \(a click\)", out43g, re.M)) == 3 and "dialog: OK pressed" in out43g, "pad: Cross takes the welcome dialog and the three hints")
+check("GetWordFromTiles() => ATI" in out43g, "pad: Right/Cross spell ATI on Letter Rip's pool")
+check("GetWordFromTiles() => AT\n" in out43g, "pad: Circle takes back the last letter")
+check(re.search(r"^mini-game: Triangle clears the word", out43g, re.M) is not None and "GetWordFromTiles() => \n" in out43g, "pad: Triangle clears the word")
+check(re.search(r"MISSING native|^FAIL", out43g, re.M) is None, "pad: no missing native or script error")
 # 2v''. (T43 step 4) Word Master (Book 2's mini-game, a debug start): the 26 letters in 13 x 2, the word's first letter given; the tutorial hints take a click
 #       each (the clicks on 400,250); PLANT (P L gold), then PLUME (the fixed test seed's word): won, the end scene, a click, the map.
 PROF43d = "build/t43d_profile.dat"

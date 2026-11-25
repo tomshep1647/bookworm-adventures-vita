@@ -54,7 +54,7 @@ potions, a tap, the map with Moxie's line. Found there: the clock ran below zero
 Word Master and Link 'n Spell ran on the Vita too (driven by the agent, 2026-11-25, --start 1:200:1 / 1:300:1 --minigame): Word Master TABER then SHINY (the
 second row comes pre-filled with the letters the first guess got right in place) -> "Well Done!", the mystery word, five prizes -> the map; Link 'n Spell AFFIXAL
 (seven tiles silver) -> the clock out -> "Nice Try!" with one potion -> the map. No missing native, no script error.
-Not yet: the hint's pulse glow; bonus text (unlocked mode); the pad on the tiles; Word Master and Link 'n Spell (next); the hut (unlocked mode).
+Not yet: the hint's pulse glow; bonus text (unlocked mode); Word Master and Link 'n Spell (next); the hut (unlocked mode).
 
 ## Step 6 (done 2026-11-25): the hut and unlocked mode
 src/engine/hut.inc: the main menu's tent (profile UnlockedMiniGames) opens the hut, laid out from data/layout_minihut.xml (background, Lex, Moxie, the box,
@@ -73,3 +73,9 @@ the hut again. attack_test 2v5. Not built: the floating bonus text (AddBonusText
    has all three (Book:AddMiniGame(n, ...) numbers them 100 * n: Book 1 = Letter Rip 100, Word Master 200, Link 'n Spell 300). attack_test 2v'' and 2v4.
 5. The hut from the main menu (unlocked mode, layout_minihut.xml), high scores.
 Layout comes from the scripts and data; frames of the original (NEEDS_HUMAN A4) only refine it.
+
+## The pad (2026-11-25, ours: the original was played with the mouse)
+minigame.inc "the pad in a mini-game": a cursor over the live tiles moved by position (the battle's frame), Down past the tiles = Submit (lit) or Menu,
+Up back. Cross: dialog / hint / the end scene's click anywhere / the button / a click on the tile; Circle: the word's last letter clicked away
+(mSelectedTiles, Word Master's current line); Triangle: the original's right click (MouseDown click_count -1, every game clears the word); Square: Submit.
+Greyed tiles (mDisabled) are skipped; the first press lands on the pool, not Word Master's given letter. attack_test 2v6.
