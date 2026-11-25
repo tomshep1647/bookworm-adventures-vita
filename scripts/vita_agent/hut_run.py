@@ -8,6 +8,20 @@ import battle_run as br
 def main():
     def shot(name): br.agent("screen", "capture", "--output", "%s/%s.jpg" % (br.OUT, name), check=False)
     mark = len(br.log_text())
+    # T46: the Hall of Fame from the menu's podium: a tap, the three pages (R), Circle back
+    br.tap(676, 430)
+    m, txt = br.wait_for(r"hof: open \(the Adventure page\).*", mark, 20)
+    br.say("hof: %s" % (m.group(0).split("] ", 1)[-1] if m else "no 'hof: open' line"))
+    time.sleep(1.5); shot("hof_adventure")
+    for page in ("Arena", "Mini-Games"):          # R turns the page; Right too (the pad's focus starts on the tabs)
+        mark2 = len(br.log_text()); br.press("R")
+        m2, _ = br.wait_for(r"hof: the %s page" % page, mark2, 8)
+        if not m2:
+            br.say("hof: R did not turn the page: Right"); br.press("RIGHT"); m2, _ = br.wait_for(r"hof: the %s page" % page, mark2, 8)
+        br.say("hof: %s" % ("the %s page" % page if m2 else "NO page turn"))
+        time.sleep(1); shot("hof_" + page.lower().replace("-", ""))
+    br.press("CIRCLE"); time.sleep(1.5)
+    mark = len(br.log_text())
     br.press("SELECT"); time.sleep(0.6); br.press("SQUARE"); time.sleep(0.6); br.press("SELECT")
     m, txt = br.wait_for(r"debug: mini-games unlocked.*", mark, 20)
     br.say("hut: %s" % (m.group(0).split("] ", 1)[-1] if m else "no 'mini-games unlocked' line"))
@@ -32,10 +46,10 @@ def main():
         br.press("SQUARE"); time.sleep(3); shot("hut_game_mid")
     br.say("hut: waiting for the clock (65 s)"); time.sleep(65); shot("hut_game_end")
     mark = len(br.log_text()); br.tap(400, 300)
-    m, txt = br.wait_for(r"hut: open .*", mark, 60)
-    br.say("hut: after the game: %s" % (m.group(0) if m else "no 'hut: open' line"))
-    time.sleep(4); shot("hut_again")
-    for l in re.findall(r"^.*(?:MISSING native|FAIL|hut: |mini-game: (?:Unlocked|DoHigh)).*$", txt, re.M): br.say("  log: " + l.split("] ", 1)[-1][:200])
+    m, txt = br.wait_for(r"hof: after \w+: .*", mark, 60)
+    br.say("hut: after the game: %s" % (m.group(0).split("] ", 1)[-1] if m else "no 'hof: after' line"))
+    time.sleep(4); shot("hof_after_game")
+    for l in re.findall(r"^.*(?:MISSING native|FAIL|hut: |hof: |mini-game: (?:Unlocked|DoHigh)).*$", txt, re.M): br.say("  log: " + l.split("] ", 1)[-1][:200])
     return 0 if m else 1
 
 if __name__ == "__main__":
