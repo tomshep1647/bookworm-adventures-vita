@@ -15,9 +15,9 @@ static struct { int open, n, sel, down, picked; char cls[HUT_MAXG][32], img[HUT_
 static int g_back_to_hut;
 int eng_hut_active(void) { return g_hut.open; }
 #define HUT_BOX_Y 114          /* the owner's frame (the layout file: 130) */
-#define HUT_BOX_H 352          /* the layout's 202, grown to hold the buttons (the owner's frame) */
+#define HUT_BOX_H 382          /* the layout's 202, grown to hold the buttons: its bottom edge under Main Menu (the owner's frame, side by side) */
 static void hut_btn_rect(int i, int *x, int *y, int *w, int *h) {
-    if (i == g_hut.n) { *w = 244; *h = 52; *x = 400 - 122; *y = 470; return; }   /* Main Menu */
+    if (i == g_hut.n) { *w = 244; *h = 52; *x = 400 - 122; *y = 474; return; }   /* Main Menu */
     *w = 290; *h = 64; *x = 248; *y = 257 + 66 * i;
 }
 static void hut_anims(void) {
@@ -55,8 +55,8 @@ void eng_hut_draw(Painter *pt) {
     const Image *ti = eng_image("IMAGE_MINIMENU_TITLE", NULL, NULL);
     if (ti) pt->blit(pt, "IMAGE_MINIMENU_TITLE", ti, 0, 0, ti->w, ti->h, 204 - 25, HUT_BOX_Y - 60, NULL);
     char w[64]; snprintf(w, sizeof w, "Welcome back, %s!", g_um_cur >= 0 ? g_um[g_um_cur].name : "Lex");
-    bm_text(pt, "FONT_LARGE", w, 400, 191, (Rgba){255, 0, 0, 255});
-    bm_text(pt, "FONT_MEDIUM", "Choose a mini-game to continue!", 400, 215, (Rgba){0, 0, 0, 255});
+    bm_text(pt, "FONT_MEDIUM", w, 400, 204, (Rgba){255, 0, 0, 255});        /* smaller and lower than the layout file says: the owner's frame */
+    bm_text(pt, "FONT_SMALL", "Choose a mini-game to continue!", 400, 223, (Rgba){0, 0, 0, 255});
     for (int i = 0; i <= g_hut.n; i++) {
         int x, y, bw, bh; hut_btn_rect(i, &x, &y, &bw, &bh);
         int over = i == g_hut.sel || (g_mx >= x && g_mx < x + bw && g_my >= y && g_my < y + bh);
