@@ -303,6 +303,8 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
 - T6b. A defeat goes to the map [done on PC 2026-11-25]. The owner: on death the game returns to the map, the same location is picked, then the hall of
   treasure. ReturnToChapterSelect(lost) now takes the win's road (map_enter; the scripts keep the chapter open); the hall comes up through the scripts'
   SetupChapter, which shows it only with more than 3 treasures (TODO(verify) against the owner's memory of the hall after chapter 1). attack_test 2f'.
+  Ran on the Vita (driven by the agent, fresh profile, 2026-11-25): Lex died in chapter 1 -> the map with the scripts' death dialogs (Cassandra: "Dying is only
+  a minor setback...", then Lex) -> Cross = Enter! -> chapter 1 again on the Spearman, 3 hearts. T42's resume ran on the Vita too (chapter 2, enemy 2).
 - T43. Mini-games: the hut menu, Letter Rip, Link 'n Spell, Word Master (scripts exist; screens, input and the C++ around them do not), the map's mini-game
   arrows, prizes. [started 2026-11-24: no longer waits for A4, the owner: build from the data]. Contract and plan: docs/minigames.md
   (adventure: map nodes -> gCApp:StartMiniGame -> gBoard:InitMiniGame; the hut later). Frames of the original (A4) refine the layout.

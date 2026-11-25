@@ -338,6 +338,7 @@ def defeat(board, words, txt):
     say("defeat: %s" % (m1.group(0).split("] ", 1)[-1] if m1 else "no 'map: up' line within 60 s"))
     if not m1: return 1
     time.sleep(3); shot("defeat_map")
+    txt = clear_dialog()                      # the first death: Cassandra's "Dying is only a minor setback..." over the map (the scripts', 2026-11-25)
     mark2 = len(txt)
     press("CROSS")                            # Continue: Lex warps, the curtain, the chapter again (the hall first with more than 3 treasures)
     m2, txt = wait_for(r"battle: chapter restarted.*", mark2, 90)
