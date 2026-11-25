@@ -416,6 +416,16 @@ check(m43 is not None and int(m43.group(1)) > 0, "T43: the prize reached the pro
 check(re.search(r"^map: DoCSToGameTransition: chapter 4", out43c, re.M) is not None and re.search(r"mEnemyPtr\.mName => \w", out43c.split("chapter 4")[-1]) is not None,
       "T43: Cross on the map: chapter 4 starts")
 check(re.search(r"MISSING native|^FAIL", out43c, re.M) is None, "T43: no missing native or script error through Letter Rip")
+# 2v''. (T43 step 4) Word Master (Book 2's mini-game, a debug start): the 26 letters in 13 x 2, the word's first letter given; the tutorial hints take a click
+#       each (the clicks on 400,250); PLANT (P L gold), then PLUME (the fixed test seed's word): won, the end scene, a click, the map.
+PROF43d = "build/t43d_profile.dat"
+for f in (PROF43d, PROF43d + ".tmp"):
+    if os.path.exists(f): os.remove(f)
+out43d = run("DESCRIPTIONAMLKU", "eval return gMiniGame.mWord;" + 'wait 3;key cross;wait 1;click 400 250;wait 0.5;click 400 250;wait 0.5;wait 3;click 650 462;wait 0.6;click 100 462;wait 0.6;click 100 512;wait 0.6;click 400 512;wait 0.6;wait 1;click 400 250;wait 0.5;click 390 575;wait 4;click 400 250;wait 0.5;click 400 250;wait 0.5;click 450 512;wait 0.6;click 700 462;wait 0.6;click 300 462;wait 0.6;wait 1;click 400 250;wait 0.5;click 390 575;wait 8;eval return gMiniGame.mEndGameState;wait 6;click 400 300;wait 8', ["--start", "100:1", "--book", "2", "--profile", PROF43d])
+check(re.search(r'^mini-game: StartMiniGame\(WordMaster\): 13 x 2 tiles', out43d, re.M) is not None and "mWord => PLUME" in out43d, "T43: Word Master's 26 letters; the word (fixed seed) is PLUME")
+check(len(re.findall(r"^mini-game: Submit", out43d, re.M)) == 2 and "mEndGameState => 2" in out43d, "T43: two guesses (PLANT, PLUME): the end scene")
+check(re.search(r"^mini-game: WordMaster over, back to the map", out43d, re.M) is not None, "T43: a click: back to Book 2's map")
+check(re.search(r"MISSING native|^FAIL", out43d, re.M) is None, "T43: no missing native or script error through Word Master")
 out43b = run("DESCRIPTIONAMLKU", "eval gBattleEngine.mPlayerPtr:SetHealth(500, 500);" + ";".join([w43] * 3) + ";wait 2;key enter;wait 6;key cross;wait 2;key circle;wait 6",
              ["--start", "3:6", "--prior-done", "--profile", PROF43 + "b"])
 check(re.search(r'^dialog: DoYesNoDialog "Mini-game" \(callback gBookManager:MiniGamePromptCallback\)$', out43b, re.M) is not None and

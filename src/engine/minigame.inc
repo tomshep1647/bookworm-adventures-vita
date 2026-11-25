@@ -12,7 +12,7 @@
 #define MG_MAX 96
 typedef struct { double x, y, fx, fy, tx, ty, el, dur; int live, moving, sel, clone; } MgTile;
 static MgTile g_mgt[MG_MAX];
-static int g_mgn, g_mg_btn_x = 277, g_mg_btn_y = 550, g_mg_btn_down, g_mg_menu_down;
+static int g_mg_cols, g_mg_rows, g_mgn, g_mg_btn_x = 277, g_mg_btn_y = 550, g_mg_btn_down, g_mg_menu_down;
 static char g_mg_btn_img[64] = "IMAGE_BUTTON_ATTACK";
 static TickSched g_mg_ts;
 int eng_minigame_active(void) { return g_mg_on; }
@@ -23,6 +23,11 @@ static int mg_index(Value t) {
     if (t.t != T_TABLE) return -1;
     for (int i = 0; i < g_mgn; i++) if (g_mgt[i].live) { Value o = mg_obj(i); if (o.t == T_TABLE && o.v.h == t.v.h) return i; }
     return -1;
+}
+static Value mg_pool_tile(int col, int row) {
+    if (col < 0 || col >= g_mg_cols || row < 0 || row >= g_mg_rows) return NILV;
+    int i = row * g_mg_cols + col;
+    return i < g_mgn && g_mgt[i].live && !g_mgt[i].clone ? mg_obj(i) : NILV;
 }
 static Value mg_lua(int i) { Value tab = global_v("gLinkedObjectTable"), o = mg_obj(i); return tab.t == T_TABLE && o.t == T_TABLE ? table_get(tab.v.h, o) : NILV; }
 static void mg_xy_changed(int i) { Value a[3] = {mg_obj(i), vnum(g_mgt[i].x), vnum(g_mgt[i].y)}; call_global_m("gTileEngine", "TileXYChanged", a, 3, NULL); }
@@ -72,6 +77,7 @@ static int a_StartMiniGame(VM *Lx, Value *a, int n) {
     Value tw = global_v("gTileWidth"), th = global_v("gTileHeight");
     double w = tw.t == T_NUM ? tw.v.n : 50, h = th.t == T_NUM ? th.v.n : 50;
     size_t pl = pool ? strlen(pool) : 0;
+    g_mg_cols = cols; g_mg_rows = rows;           /* the pool's tiles are 0 .. cols * rows - 1, row by row (gBoard:GridGetTile) */
     for (int r = 0; r < rows; r++) for (int c = 0; c < cols; c++) {
         char ch[2] = {pl ? pool[(size_t)(r * cols + c) % pl] : 'A', 0};
         if (mg_new_tile(ch, px + c * (w + dx), py + r * (h + dy), 0) < 0) { eng_log("FAIL: StartMiniGame: tile %d", r * cols + c); return 0; }
@@ -117,6 +123,15 @@ static int c_tGetX(VM *Lx, Value *a, int n) { (void)Lx; int i = n > 0 ? mg_index
 static int c_tGetY(VM *Lx, Value *a, int n) { (void)Lx; int i = n > 0 ? mg_index(a[0]) : -1; return vm_ret(L, vnum(i >= 0 ? g_mgt[i].y : 0)); }
 static int c_tGetTargetX(VM *Lx, Value *a, int n) { (void)Lx; int i = n > 0 ? mg_index(a[0]) : -1; return vm_ret(L, vnum(i >= 0 ? (g_mgt[i].moving ? g_mgt[i].tx : g_mgt[i].x) : 0)); }
 static int c_tGetTargetY(VM *Lx, Value *a, int n) { (void)Lx; int i = n > 0 ? mg_index(a[0]) : -1; return vm_ret(L, vnum(i >= 0 ? (g_mgt[i].moving ? g_mgt[i].ty : g_mgt[i].y) : 0)); }
+static int c_tSetXY(VM *Lx, Value *a, int n) {      /* a tile put down at once (Word Master's guess rows); the flag (false at every site) is not used */
+    (void)Lx; int i = n > 0 ? mg_index(a[0]) : -1;
+    if (i < 0) { eng_log("SetXY: not a mini-game tile (ignored)"); return 0; }
+    if (n > 1 && a[1].t == T_NUM) g_mgt[i].x = a[1].v.n;
+    if (n > 2 && a[2].t == T_NUM) g_mgt[i].y = a[2].v.n;
+    g_mgt[i].moving = 0; g_mgt[i].tx = g_mgt[i].x; g_mgt[i].ty = g_mgt[i].y;
+    mg_xy_changed(i);
+    return 0;
+}
 static int c_ChangeAttackBtnImage(VM *Lx, Value *a, int n) {
     (void)Lx;
     if (n > 1 && a[1].t == T_TABLE) { EImg *e = img_get(hidden_id(a[1], "__img")); if (e && e->res >= 0) snprintf(g_mg_btn_img, sizeof g_mg_btn_img, "%s", g_man.res[e->res].id); }
@@ -134,7 +149,7 @@ static void minigame_register(void) {
     static const Reg app_m[] = {{"StartMiniGame", a_StartMiniGame}, {"AddBonusText", c_noop}, {"UpdateBonusText", c_noop}, {"DrawBonusText", c_noop}, {"RemoveAllBonusText", c_noop}, {NULL, NULL}};
     add_methods("App", app_m);
     static const Reg cobj_m[] = {{"SlideTile", c_SlideTile}, {"CloneTile", c_CloneTile}, {"DeleteTile", c_mgDeleteTile}, {"Select", c_tSelect}, {"IsSelected", c_tIsSelected},
-                                 {"IsMoving", c_tIsMoving}, {"GetX", c_tGetX}, {"GetY", c_tGetY}, {"GetTargetX", c_tGetTargetX}, {"GetTargetY", c_tGetTargetY},
+                                 {"IsMoving", c_tIsMoving}, {"GetX", c_tGetX}, {"GetY", c_tGetY}, {"GetTargetX", c_tGetTargetX}, {"GetTargetY", c_tGetTargetY}, {"SetXY", c_tSetXY},
                                  {"ChangeAttackBtnImage", c_ChangeAttackBtnImage}, {"SetAttackBtnPos", c_SetAttackBtnPos},
                                  {"DisableAttackPAM", c_noop}, {"DisableAndHide", c_noop}, {NULL, NULL}};   /* the Submit button has no glow pam here; TODO(verify) */
     add_methods("CObj", cobj_m);
@@ -198,9 +213,13 @@ void eng_minigame_draw(Painter *pt) {
     Value g = g_screen_g;
     int have = global_v("gMiniGame").t == T_TABLE;
     if (have) call_global_m("gMiniGame", "DrawUnderTiles", &g, 1, NULL);
-    Value args[2 + MG_MAX * 3]; int k = 0;
-    args[k++] = g; args[k++] = vbool(0);
-    for (int i = 0; i < g_mgn; i++) if (g_mgt[i].live) { args[k++] = mg_obj(i); args[k++] = vnum(g_mgt[i].x); args[k++] = vnum(g_mgt[i].y); }
+    Value args[2 + 16 * 3]; int k = 2;           /* gTileEngine:Draw(g, extra, t, x, y, ...) in batches of 16 tiles: a call takes at most ~64 arguments in our VM */
+    args[0] = g; args[1] = vbool(0);
+    for (int i = 0; i < g_mgn; i++) {
+        if (!g_mgt[i].live) continue;
+        args[k++] = mg_obj(i); args[k++] = vnum(g_mgt[i].x); args[k++] = vnum(g_mgt[i].y);
+        if (k == 2 + 16 * 3) { call_global_m("gTileEngine", "Draw", args, k, NULL); k = 2; }
+    }
     if (k > 2) call_global_m("gTileEngine", "Draw", args, k, NULL);
     if (have) call_global_m("gMiniGame", "DrawAboveTiles", &g, 1, NULL);
     int lit = !g_attack_disabled, over = mg_btn_hit(g_mx, g_my);
@@ -305,7 +324,9 @@ static int ahm_DontDrawArrowHints(VM *Lx, Value *a, int n) { (void)Lx; g_ah_hidd
 static void ah_rect(Value h, int *bx, int *by, int *bw, int *bh, int *ax, int *ay, const char **arrow) {
     Value xv = table_gets(h.v.h, "_x"), yv = table_gets(h.v.h, "_y"), dv = table_gets(h.v.h, "_dir");
     int x = xv.t == T_NUM ? (int)xv.v.n : 400, y = yv.t == T_NUM ? (int)yv.v.n : 300, dir = dv.t == T_NUM ? (int)dv.v.n : 3;   /* ArrowHint.DirLeft..DirDown = 0..3 */
-    *bw = 222; *bh = 84;
+    *bw = 222; *bh = 84;              /* the owner's frame: 222 wide for "(mouse over for details...)"; wider for a longer short text (ours, TODO(verify)) */
+    { Value s = table_gets(h.v.h, "_short"); EFont *f = sd_font("FONT_MEDIUM");
+      if (f && s.t == T_STR) { int w = font_string_width(&f->font, s.v.s->s) + 40; if (w > *bw) *bw = w; } }
     switch (dir) {
     case 0: *arrow = "IMAGE_HINT_ARROW_LEFT";  *ax = x; *ay = y - 25; *bx = x + 39; *by = y - *bh / 2; break;
     case 1: *arrow = "IMAGE_HINT_ARROW_RIGHT"; *ax = x - 41; *ay = y - 25; *bx = x - 39 - *bw; *by = y - *bh / 2; break;

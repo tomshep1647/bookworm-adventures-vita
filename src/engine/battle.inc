@@ -77,7 +77,7 @@ int eng_cp_autoskip;                   /* tests: dialogs skip themselves (build/
 static void cp_advance(void);
 static void bm_open(const char *how);
 int sd_active(void); void sd_mouse(int x, int y, int down); void sd_key(int key); void sd_draw(Painter *pt);   /* sdialog.inc (T43) */
-static int g_mg_on; static char g_mg_class[48];   /* minigame.inc (T43 step 2): a mini-game runs instead of the battle */
+static int g_mg_on; static char g_mg_class[48]; static Value mg_pool_tile(int col, int row);   /* minigame.inc (T43 step 2): a mini-game runs instead of the battle */
 int eng_minigame_update(double dt); void eng_minigame_draw(Painter *pt); void eng_minigame_mouse(int x, int y, int button, int down);
 void eng_minigame_mouse_move(int x, int y); void eng_minigame_key(int key); static void minigame_reset(void);
 static int a_DoGenericDialog(VM *Lx, Value *a, int n); static int a_DoYesNoDialog(VM *Lx, Value *a, int n);
@@ -217,6 +217,7 @@ static int g_attack_disabled = 0, g_scramble_visible = 1, g_scramble_disabled = 
 static int c_GridGetTile(VM *Lx, Value *a, int n) {      /* (col, row) -> the tile object, nil outside */
     (void)Lx;
     int col = (int)num_arg(a, n, 1, -1), row = (int)num_arg(a, n, 2, -1);
+    if (g_mg_on) return vm_ret(L, mg_pool_tile(col, row));        /* T43: a mini-game's pool (Word Master looks its letters up by place) */
     if (col < 0 || col >= GRID_N || row < 0 || row >= GRID_N || g_grid[row * GRID_N + col].t != T_TABLE) return vm_ret(L, NILV);
     return vm_ret(L, g_grid[row * GRID_N + col]);
 }
