@@ -118,6 +118,7 @@ def wait_for(pattern, after, timeout):
 def main():
     words = dictionary()
     txt = log_text()
+    if MINIGAME and "--pad" in sys.argv: return minigame_pad_run(txt)
     if MINIGAME: return minigame_run(words, txt)
     m = list(re.finditer(r"the 4x4 board ([A-Z]{16})", txt))
     if not m: say("no board in the log: is the battle up?"); return 1
@@ -313,6 +314,40 @@ def menu_run(txt):
     say("resume: %s" % (r.group(0) if r else "no resume line (the quit was not mid-chapter, or it did not resume)"))
     for l in re.findall(r"^.*(?:MISSING native|FAIL).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
     return 0 if m2 and "start ok" in m2.group(0) else 1
+
+def minigame_pad_run(txt):
+    """the D-pad in a mini-game (vita_agent_test.sh --start [BOOK:]N00:1 --minigame --pad): buttons only. Cross on the welcome and the three hints, Right shows
+    the cursor, Cross / Right / Cross / Right / Cross picks three letters, Circle takes one back, Triangle clears, Down to the buttons; the clock run out,
+    Cross on the end scene, the map"""
+    def shot(name): agent("screen", "capture", "--output", "%s/%s.jpg" % (OUT, name), check=False)
+    def step(button, pat, name, timeout=9):
+        mark = len(log_text()); press(button)
+        m, _ = wait_for(pat, mark, timeout) if pat else (None, None)
+        time.sleep(0.6); shot(name)
+        say("pad: %s -> %s" % (button, m.group(0).split("] ", 1)[-1] if m else ("(no line expected)" if not pat else "NO LINE")))
+        return m
+    m, txt = wait_for(r"StartMiniGame\((\w+)\).*", 0, 60)
+    if not m: say("pad: no StartMiniGame line"); return 1
+    say("pad: " + m.group(0).split("] ", 1)[-1])
+    time.sleep(4); shot("pad_welcome")
+    step("CROSS", r"dialog: OK pressed", "pad_ok")
+    for k in range(3): step("CROSS", r"arrow hint \d+ closed", "pad_hint_%d" % k)
+    time.sleep(4)
+    step("RIGHT", None, "pad_cursor")
+    ok = bool(step("CROSS", r"mini-game: tile \d+ \(\w\) selected", "pad_pick_1"))
+    step("RIGHT", None, "pad_right_1")
+    ok = bool(step("CROSS", r"mini-game: tile \d+ \(\w\) selected", "pad_pick_2")) and ok
+    step("RIGHT", None, "pad_right_2")
+    ok = bool(step("CROSS", r"mini-game: tile \d+ \(\w\) selected", "pad_pick_3")) and ok
+    ok = bool(step("CIRCLE", r"mini-game: Circle takes back.*", "pad_circle")) and ok
+    ok = bool(step("TRIANGLE", r"mini-game: Triangle clears.*", "pad_triangle")) and ok
+    step("DOWN", None, "pad_down")
+    step("UP", None, "pad_up")
+    say("pad: waiting for the clock (70 s)"); time.sleep(70); shot("pad_end")
+    step("CROSS", r"mini-game: \w+ over, back to the map.*", "pad_map", 40)
+    txt = log_text()
+    for l in re.findall(r"^.*(?:MISSING native|FAIL).*$", txt, re.M): say("  log: " + l.split("] ", 1)[-1][:200]); ok = False
+    return 0 if ok else 1
 
 def minigame_run(words, txt):
     """T43: a mini-game on the Vita (vita_agent_test.sh --start [BOOK:]N00:1 --minigame): Cross on the welcome, taps on Lex for the tutorial's hints, a word the

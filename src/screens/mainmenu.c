@@ -235,9 +235,9 @@ int mm_touch_target(const MainMenu *m, int px, int py, int *nearest, int *dist) 
     if (best >= 0 && bd <= MM_TOUCH_SNAP) return best;      /* within PAD it is a hit, up to SNAP it is a snap: same winner (the nearest) */
     return -1;
 }
-int mm_touch_move(MainMenu *m, int x, int y) {
+int mm_touch_move(MainMenu *m, int x, int y) {   /* a finger on an empty part of the screen (a hand resting on the Vita's corner) leaves the pad's focus alone */
     m->hover = mm_touch_target(m, x, y, NULL, NULL);
-    m->focus = -1;
+    if (m->hover >= 0) m->focus = -1;
     return -1;
 }
 int mm_touch_down(MainMenu *m, int x, int y) {
