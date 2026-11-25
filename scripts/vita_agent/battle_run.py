@@ -315,40 +315,62 @@ def menu_run(txt):
     return 0 if m2 and "start ok" in m2.group(0) else 1
 
 def minigame_run(words, txt):
-    """T43: Letter Rip on the Vita: Cross on the welcome dialog, a tap on each of the tutorial's three hints, the longest dictionary word the start word's letters
-    make (each tile once), tapped into the word row, Square = Submit; screenshots mid-game; the 60 s run out; the end scene; a tap; the map comes back"""
+    """T43: a mini-game on the Vita (vita_agent_test.sh --start [BOOK:]N00:1 --minigame): Cross on the welcome, taps on Lex for the tutorial's hints, a word the
+    letters allow (Letter Rip: from the start word, each tile once; Word Master: a 5-letter word with the given first letter, then the secret; Link 'n Spell: from
+    the grid), tapped in (a tap a hint took is repeated), Square = Submit; screenshots; the clock run out; the end scene; a tap; the map comes back"""
+    from collections import Counter
     def shot(name): agent("screen", "capture", "--output", "%s/%s.jpg" % (OUT, name), check=False)
-    m, txt = wait_for(r'StartMiniGame\((\w+)\): (\d+) x (\d+) tiles at ([\d.]+),([\d.]+) from "([A-Z]+)"', 0, 60)
+    m, txt = wait_for(r'StartMiniGame\((\w+)\): (\d+) x (\d+) tiles at ([\d.]+),([\d.]+) step ([\d.]+),([\d.]+) from "([A-Z]+)"', 0, 60)
     if not m: say("minigame: no StartMiniGame line"); return 1
-    cls, cols, x0, y0, word = m.group(1), int(m.group(2)), float(m.group(4)), float(m.group(5)), m.group(6)
-    say("minigame: %s, start word %s (%d tiles at %g,%g)" % (cls, word, cols, x0, y0))
+    cls, cols, rows = m.group(1), int(m.group(2)), int(m.group(3))
+    x0, y0, sx, sy, pool = float(m.group(4)), float(m.group(5)), float(m.group(6)), float(m.group(7)), m.group(8)
+    mw = re.search(r"mini-game: the word is ([A-Z]+)", txt)
+    secret = mw.group(1) if mw else ""
+    say("minigame: %s, %d x %d tiles from %s%s" % (cls, cols, rows, pool, ", the word " + secret if secret else ""))
+    def tile_xy(i): return x0 + (i % cols) * sx + 25, y0 + (i // cols) * sy + 25
+    def tap_tile(i):                        # the device writes its log every 5 s: wait for the tap's line (or a hint's close) before the next tap
+        for attempt in range(3):
+            mark = len(log_text()); x, y = tile_xy(i); tap(x, y)
+            m1, t2 = wait_for(r"mini-game: tile %d \(|arrow hint \d+ closed" % i, mark, 9)
+            if m1 and m1.group(0).startswith("mini-game"): return True
+            if not m1: return False
+        return False
     time.sleep(4); shot("mg_welcome")
     press("CROSS"); time.sleep(1.5)
-    for k in range(3):                      # the hints: a tap anywhere closes each
-        shot("mg_hint_%d" % k); tap(400, 250); time.sleep(1.2)
-    time.sleep(4)                           # the countdown before play (tiles cannot be picked during it: LetterRip:CanSelectTile, mCountdownState)
-    from collections import Counter
-    have = Counter(word)
-    cands = [w for w in words if 3 <= len(w) < len(word) and not (Counter(w) - have)]
-    pick = max(cands, key=len) if cands else word[:3]
-    say("minigame: spelling %s" % pick)
-    used = set()
-    for ch in pick:
-        i = next(k for k in range(len(word)) if word[k] == ch and k not in used)
-        used.add(i)
-        tap(x0 + 25 + 50 * i, y0 + 25); time.sleep(1.0)     # the clone slides out of the pool first (a tap on it would send it back)
-    time.sleep(0.8); shot("mg_word")
-    mark = len(log_text()); press("SQUARE")
-    m2, txt = wait_for(r"mini-game: Submit.*", mark, 15)
-    say("minigame: %s" % ("submitted" if m2 else "no Submit line"))
-    time.sleep(2); shot("mg_after_submit")
-    say("minigame: waiting for the clock (65 s)"); time.sleep(65); shot("mg_end")
+    for k in range(3):
+        shot("mg_hint_%d" % k); tap(100, 250); time.sleep(1.2)
+    time.sleep(4)                           # the countdown before play (tiles cannot be picked during it)
+    if cls == "WordMaster":
+        tries = [w for w in words if len(w) == 5 and w[0] == secret[:1] and w != secret][:1] + [secret]
+        guesses = [w[1:] for w in tries]    # the first letter is given
+    else:
+        have = Counter(pool.replace("Q", ""))
+        cands = [w for w in words if 3 <= len(w) <= 7 and "Q" not in w and not (Counter(w) - have)]
+        guesses = [max(cands, key=len) if cands else pool[:3]]
+    ok = True
+    for n, g in enumerate(guesses):
+        say("minigame: spelling %s" % g)
+        used = set()
+        for ch in g:
+            i = next(k for k in range(len(pool)) if pool[k] == ch and (k not in used or cls == "WordMaster"))
+            used.add(i)
+            if not tap_tile(i): say("minigame: tile %d (%s) not taken" % (i, ch))
+        time.sleep(0.8); shot("mg_word_%d" % n)
+        mark = len(log_text()); press("SQUARE")
+        m2, txt = wait_for(r"mini-game: Submit.*", mark, 15)
+        if not m2:                          # a hint may have taken Square's moment: tap it away and try again
+            tap(100, 250); time.sleep(1.2); mark = len(log_text()); press("SQUARE"); m2, txt = wait_for(r"mini-game: Submit.*", mark, 15)
+        say("minigame: %s" % ("submitted" if m2 else "no Submit line")); ok = ok and bool(m2)
+        time.sleep(3); shot("mg_after_submit_%d" % n)
+        tap(100, 250); time.sleep(1)
+    wait = 100 if cls == "LinkNSpell" else 70 if cls == "LetterRip" else 12
+    say("minigame: waiting for the end (%d s)" % wait); time.sleep(wait); shot("mg_end")
     mark = len(log_text()); tap(400, 300)
     m3, txt = wait_for(r"mini-game: \w+ over, back to the map.*", mark, 40)
     say("minigame: %s" % (m3.group(0) if m3 else "no 'back to the map' line within 40 s"))
     time.sleep(4); shot("mg_map")
-    for l in re.findall(r"^.*(?:MISSING native|FAIL|arrow hint|mini-game: ).*$", txt, re.M): say("  log: " + l.split("] ", 1)[-1][:200])
-    return 0 if m3 and m2 else 1
+    for l in re.findall(r"^.*(?:MISSING native|FAIL|mini-game: ).*$", txt, re.M): say("  log: " + l.split("] ", 1)[-1][:200])
+    return 0 if m3 and ok else 1
 
 def defeat(board, words, txt):
     """--defeat: Select (debug mode), Triangle (Lex to a quarter heart), Select again; one short word so the enemy answers; repeated (up to 5 times: the

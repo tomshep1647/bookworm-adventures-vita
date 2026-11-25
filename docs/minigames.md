@@ -58,6 +58,6 @@ Not yet: the hint's pulse glow; bonus text (unlocked mode); the pad on the tiles
 2. [done 2026-11-25, PC] gCApp:StartMiniGame + gBoard:InitMiniGame: Letter Rip comes up (board, pool, Submit); missing natives logged, not guessed.
 3. [done 2026-11-25, PC; the pad owed] Letter Rip playable: tiles, words, timer, end scene, prize, back to the map. attack_test case.
 4. [done 2026-11-25, PC] Word Master (GridGetTile on the pool, tile SetXY, tiles drawn in batches of 16), then Link 'n Spell (no new natives). Each book
-   has all three (Book:AddMiniGame(n, ...) numbers them 100 * n: Book 1 = Letter Rip 100, Word Master 200, Link 'n Spell 300). attack_test 2v'' and 2v'''.
+   has all three (Book:AddMiniGame(n, ...) numbers them 100 * n: Book 1 = Letter Rip 100, Word Master 200, Link 'n Spell 300). attack_test 2v'' and 2v4.
 5. The hut from the main menu (unlocked mode, layout_minihut.xml), high scores.
 Layout comes from the scripts and data; frames of the original (NEEDS_HUMAN A4) only refine it.

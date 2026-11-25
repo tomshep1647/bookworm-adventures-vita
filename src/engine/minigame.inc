@@ -82,9 +82,11 @@ static int a_StartMiniGame(VM *Lx, Value *a, int n) {
         char ch[2] = {pl ? pool[(size_t)(r * cols + c) % pl] : 'A', 0};
         if (mg_new_tile(ch, px + c * (w + dx), py + r * (h + dy), 0) < 0) { eng_log("FAIL: StartMiniGame: tile %d", r * cols + c); return 0; }
     }
-    eng_log("mini-game: StartMiniGame(%s): %d x %d tiles at %g,%g from \"%s\"", cls, cols, rows, px, py, pool ? pool : "");
+    eng_log("mini-game: StartMiniGame(%s): %d x %d tiles at %g,%g step %g,%g from \"%s\"", cls, cols, rows, px, py, w + dx, h + dy, pool ? pool : "");
     Value cv = vstr(vm_cstr(cls));
     call_global_m("gLuaBoard", "InitMiniGame", &cv, 1, NULL);
+    Value wv = idx_get(global_v("gMiniGame"), "mWord");
+    if (wv.t == T_STR) eng_log("mini-game: the word is %s (Word Master's secret / Letter Rip's start word; for the device runs)", wv.v.s->s);
     return 0;
 }
 static int c_SlideTile(VM *Lx, Value *a, int n) {           /* (t, x, y, speed, flag) */
