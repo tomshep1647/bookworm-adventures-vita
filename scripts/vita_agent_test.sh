@@ -22,8 +22,8 @@ START=""; GEM=""; prev=""; for a in "$@"; do [ "$prev" = "--start" ] && START="$
 # T43: --minigame and --fresh-profile start from a new profile (the owner: the Vita's save is disposable, 2026-11-25); a mini-game's saved progress (used tiles,
 # the clock, hints seen) would otherwise carry into the next run. The game is closed first so it cannot write the old profile back.
 case " $* " in *" --minigame "*|*" --fresh-profile "*|*" --hut "*)
-    "$VA" app close BKWM00001 > /dev/null 2>&1; sleep 2
-    "$VA" fs trash ux0:data/bookworm/profile.dat --yes > /dev/null 2>&1 && echo "profile: a fresh one (the old went to the trash)";;
+    "$VA" app close BKWM00001 > /dev/null 2>&1 || true; sleep 2
+    "$VA" fs trash ux0:data/bookworm/profile.dat --yes > /dev/null 2>&1 && echo "profile: a fresh one (the old went to the trash)" || true;;
 esac
 if [ -n "$START" ]; then
     # a unique second line: vita-agent treats an upload with the same bytes as an earlier finished transfer as done ("recover", nothing written), and every
