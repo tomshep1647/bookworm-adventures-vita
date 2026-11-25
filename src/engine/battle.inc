@@ -1498,6 +1498,27 @@ int eng_battle_start(void) {
         if (k == 0) { Value a3[3] = {vnum(g_book), vbool(1), vbool(0)}; call_global_m("gBookManager", "SelectBookNumber", a3, 3, NULL); }
         if (eng_debug_chapter > 0) {
             g_chapter = eng_debug_chapter; eng_debug_chapter = 0; g_minigame = 0; have = 1; eng_log("battle: DEBUG start: chapter %d", g_chapter);
+            if (g_chapter >= 100) {     /* T43: a mini-game (Book:AddMiniGame numbers them from 100), enabled as a won chapter would (BattleEngine: profile
+                                         * EnabledMiniGames += {mBook, mNum, mCanPlay = true}, chapter.mMiniGameEnabled): without it its end (BookManager:
+                                         * ChapterCompleted) failed on a fresh profile every update and the clock ran below zero (found on the Vita) */
+                Value ch = book_chapter(g_chapter, 1);
+                if (ch.t == T_TABLE) {
+                    g_minigame = 1;
+                    table_sets(L, ch.v.h, "mMiniGameEnabled", vbool(1));
+                    Value get = idx_get(global_v("profile"), "Get"), set = idx_get(global_v("profile"), "Set"), key = vstr(vm_cstr("EnabledMiniGames")), all = NILV;
+                    Value ga[2] = {key, vbool(0)};
+                    if (get.t == T_LFUNC || get.t == T_CFUNC) call_fn("profile.Get", get, ga, 2, &all);
+                    if (all.t != T_TABLE) all = vtab(vm_newtable());
+                    table_sets(L, L->registry, "eng_dbg_mg", all);
+                    Table *e = vm_newtable();
+                    table_set(L, all.v.h, vnum(table_len(all.v.h)), vtab(e));
+                    table_sets(L, e, "mBook", vnum(g_book)); table_sets(L, e, "mNum", vnum(g_chapter)); table_sets(L, e, "mCanPlay", vbool(1));
+                    Value av[2] = {key, all};
+                    if (set.t == T_LFUNC || set.t == T_CFUNC) call_fn("profile.Set", set, av, 2, NULL);
+                    table_sets(L, L->registry, "eng_dbg_mg", NILV);
+                    eng_log("battle: DEBUG start: mini-game %d enabled (profile EnabledMiniGames)", g_chapter);
+                }
+            }
             if (eng_resume_pending) { eng_resume_pending = 0; profile_fresh_battle(); }     /* T42: a saved battle in progress does not apply to the debug chapter */
         }
         if (g_minigame && book_chapter(g_chapter, 1).t == T_TABLE) have = 1;      /* T43: a mini-game from the map */

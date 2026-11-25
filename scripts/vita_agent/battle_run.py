@@ -21,6 +21,7 @@ if CHAPTER and START:                                                           
     _p = START.split(":"); _e = int(_p[2] if len(_p) >= 3 else _p[1])
     ENEMIES = max(1, 6 - (_e - 1))
 MENU = "--menu" in sys.argv                                                               # T9: the battle menu: open, Circle, Quit -> are you sure -> YES, the main menu, Adventure again
+MINIGAME = "--minigame" in sys.argv                                                       # T43: Letter Rip (vita_agent_test.sh --start 100:1): OK, the hints, a word, Submit, the end, the map
 DEFEAT = "--defeat" in sys.argv                                                           # debug mode + Triangle: Lex at a quarter heart; the enemy's reply is a defeat and the chapter restarts
 SHORT = "--short" in sys.argv or DEFEAT                                                                  # the best 3-letter word each turn, so the enemy lives and attacks (T4)
 LETTER = {**{c: 1.0 for c in "AEIOUDGLNRST"}, **{c: 1.25 for c in "BCFHMP"}, **{c: 1.5 for c in "VWY"}, **{c: 1.75 for c in "JK"}, "X": 2.0, "Z": 2.0, "Q": 2.75}
@@ -117,6 +118,7 @@ def wait_for(pattern, after, timeout):
 def main():
     words = dictionary()
     txt = log_text()
+    if MINIGAME: return minigame_run(words, txt)
     m = list(re.finditer(r"the 4x4 board ([A-Z]{16})", txt))
     if not m: say("no board in the log: is the battle up?"); return 1
     board = m[-1].group(1)
@@ -311,6 +313,40 @@ def menu_run(txt):
     say("resume: %s" % (r.group(0) if r else "no resume line (the quit was not mid-chapter, or it did not resume)"))
     for l in re.findall(r"^.*(?:MISSING native|FAIL).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
     return 0 if m2 and "start ok" in m2.group(0) else 1
+
+def minigame_run(words, txt):
+    """T43: Letter Rip on the Vita: Cross on the welcome dialog, a tap on each of the tutorial's three hints, the longest dictionary word the start word's letters
+    make (each tile once), tapped into the word row, Square = Submit; screenshots mid-game; the 60 s run out; the end scene; a tap; the map comes back"""
+    def shot(name): agent("screen", "capture", "--output", "%s/%s.jpg" % (OUT, name), check=False)
+    m, txt = wait_for(r'StartMiniGame\((\w+)\): (\d+) x (\d+) tiles at ([\d.]+),([\d.]+) from "([A-Z]+)"', 0, 60)
+    if not m: say("minigame: no StartMiniGame line"); return 1
+    cls, cols, x0, y0, word = m.group(1), int(m.group(2)), float(m.group(4)), float(m.group(5)), m.group(6)
+    say("minigame: %s, start word %s (%d tiles at %g,%g)" % (cls, word, cols, x0, y0))
+    time.sleep(4); shot("mg_welcome")
+    press("CROSS"); time.sleep(1.5)
+    for k in range(3):                      # the hints: a tap anywhere closes each
+        shot("mg_hint_%d" % k); tap(400, 250); time.sleep(1.2)
+    from collections import Counter
+    have = Counter(word)
+    cands = [w for w in words if 3 <= len(w) < len(word) and not (Counter(w) - have)]
+    pick = max(cands, key=len) if cands else word[:3]
+    say("minigame: spelling %s" % pick)
+    used = set()
+    for ch in pick:
+        i = next(j for j in range(len(word)) if word[j] == ch and j not in used); used.add(j if False else i)
+        tap(x0 + 25 + 50 * i, y0 + 25); time.sleep(0.5)
+    time.sleep(0.8); shot("mg_word")
+    mark = len(log_text()); press("SQUARE")
+    m2, txt = wait_for(r"mini-game: Submit.*", mark, 15)
+    say("minigame: %s" % ("submitted" if m2 else "no Submit line"))
+    time.sleep(2); shot("mg_after_submit")
+    say("minigame: waiting for the clock (65 s)"); time.sleep(65); shot("mg_end")
+    mark = len(log_text()); tap(400, 300)
+    m3, txt = wait_for(r"mini-game: \w+ over, back to the map.*", mark, 40)
+    say("minigame: %s" % (m3.group(0) if m3 else "no 'back to the map' line within 40 s"))
+    time.sleep(4); shot("mg_map")
+    for l in re.findall(r"^.*(?:MISSING native|FAIL|arrow hint|mini-game: ).*$", txt, re.M): say("  log: " + l.split("] ", 1)[-1][:200])
+    return 0 if m3 and m2 else 1
 
 def defeat(board, words, txt):
     """--defeat: Select (debug mode), Triangle (Lex to a quarter heart), Select again; one short word so the enemy answers; repeated (up to 5 times: the
