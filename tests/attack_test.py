@@ -393,6 +393,29 @@ check(re.search(r"^eval: return gBookManager:GetSelectedChapter\(\)\.mMiniGameCl
 check(re.search(r"^map: DoCSToGameTransition: mini-game 100 \(LetterRip\)", out43, re.M) is not None and re.search(r"^battle: mini-game 100$", out43, re.M) is not None,
       "T43: Cross starts the mini-game behind the curtain (the restart keeps the flag)")
 check(len(re.findall(r"MISSING native|^FAIL", out43.split("battle: mini-game 100")[0], re.M)) == 0, "T43: no missing native or script error up to the mini-game's start")
+# 2v'. (T43 step 2) Letter Rip played through: StartMiniGame lays out the word's tiles, the welcome dialog (OK), the tutorial's three hints (a click closes each),
+#      P A T clicked into the word row and submitted (1 word spelled), the 60 s run out, the end scene ("Well done"), a click: gMiniGame:Cleanup -> the map with
+#      Moxie's line, Cross -> chapter 4's first enemy. The prize (health potions) reaches the profile's Items.
+PROF43c = "build/t43c_profile.dat"
+for f in (PROF43c, PROF43c + ".tmp"):
+    if os.path.exists(f): os.remove(f)
+out43c = run("DESCRIPTIONAMLKU", "eval gBattleEngine.mPlayerPtr:SetHealth(500, 500);" + ";".join([w43] * 3) +
+             ";wait 2;key enter;wait 6;key right;wait 3;key cross;wait 10;key cross;wait 1;click 400 250;wait 0.5;click 400 250;wait 0.5;click 400 250;wait 4;"
+             "click 225 500;wait 0.5;click 275 500;wait 0.5;click 325 500;wait 1;eval return gMiniGame:GetWordFromTiles();click 390 575;wait 2;"
+             "eval return gMiniGame.mNumWordsSpelled;wait 64;eval return gMiniGame.mEndGameState;click 400 300;wait 8;eval return table.getn(profile.Get('Items'));"
+             "key cross;wait 10;eval return gBattleEngine.mEnemyPtr.mName",
+             ["--start", "3:6", "--prior-done", "--profile", PROF43c])
+check(re.search(r'^mini-game: StartMiniGame\(LetterRip\): \d+ x 1 tiles', out43c, re.M) is not None, "T43: StartMiniGame lays out Letter Rip's word")
+check(len(re.findall(r"^arrow hint \d+ closed \(a click\), then gMiniGame:ArrowHintClosed", out43c, re.M)) == 3, "T43: the tutorial's three hints, each closed by a click")
+check("GetWordFromTiles() => PAT" in out43c and "mNumWordsSpelled => 1" in out43c, "T43: P A T clicked into the word row and submitted: one word spelled")
+check("mEndGameState => 2" in out43c, "T43: the time runs out: the end scene")
+check(re.search(r"^mini-game: LetterRip over, back to the map", out43c, re.M) is not None and re.search(r"^map: the curtain's callback MiniGame.DoConvPanel", out43c, re.M) is not None,
+      "T43: a click ends it: Cleanup, the map, Moxie's line")
+m43 = re.search(r"getn\(profile\.Get\('Items'\)\) => (\d+)", out43c)
+check(m43 is not None and int(m43.group(1)) > 0, "T43: the prize reached the profile's Items (%s)" % (m43.group(1) if m43 else "none"))
+check(re.search(r"^map: DoCSToGameTransition: chapter 4", out43c, re.M) is not None and re.search(r"mEnemyPtr\.mName => \w", out43c.split("chapter 4")[-1]) is not None,
+      "T43: Cross on the map: chapter 4 starts")
+check(re.search(r"MISSING native|^FAIL", out43c, re.M) is None, "T43: no missing native or script error through Letter Rip")
 out43b = run("DESCRIPTIONAMLKU", "eval gBattleEngine.mPlayerPtr:SetHealth(500, 500);" + ";".join([w43] * 3) + ";wait 2;key enter;wait 6;key cross;wait 2;key circle;wait 6",
              ["--start", "3:6", "--prior-done", "--profile", PROF43 + "b"])
 check(re.search(r'^dialog: DoYesNoDialog "Mini-game" \(callback gBookManager:MiniGamePromptCallback\)$', out43b, re.M) is not None and

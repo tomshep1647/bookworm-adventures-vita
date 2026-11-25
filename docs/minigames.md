@@ -39,10 +39,21 @@ the open chapters and the enabled mini-games (selection only; Cross = Continue);
 PC run (attack_test T43): chapter 3 won -> the map -> Right selects Letter Rip (100) -> Cross -> the curtain -> "battle: mini-game 100" ->
 MISSING App:StartMiniGame (step 2).
 
+## Step 2 (done on PC, 2026-11-25): the host, and Letter Rip played through
+src/engine/minigame.inc: gCApp:StartMiniGame lays out the pool (cols x rows at pool_x/y, step gTileWidth + dx), makes Board + TileEngine without a BattleEngine and
+calls gLuaBoard:InitMiniGame(class). Tiles: SlideTile (speed read as the fraction of the path per update, TODO(verify)), CloneTile, DeleteTile, Select, IsSelected,
+IsMoving, GetX/Y, GetTargetX/Y. A click: gMiniGame:MouseDown, then the Submit button (ChangeAttackBtnImage / SetAttackBtnPos), Menu, or a tile (gTileEngine:CanSelect
+-> gMiniGame:TileSelected(t, selected, is_clone)). Frame: gMiniGame:Update, gTileEngine:Update, tiles' Update and motion at 100 Hz, UpdateF; draw DrawUnderTiles,
+the tiles (gTileEngine:Draw), DrawAboveTiles, Submit, Menu, DrawOverlay, hints, dialogs, the battle menu, the curtain.
+Arrow hints (the tutorial's "Hint!" bubbles) are drawn in mini-games from IMAGE_HINT_ARROW_* (measured on the owner's MiniGame1LetterRip.png); a click closes the
+top one and calls its callback. The end: MiniGame:MouseDown -> DoCurtainTransition(true, "gMiniGame:Cleanup") -> ReturnToChapterSelect(true) -> the map (the host
+leaves mini-game mode), then the opening's callback MiniGame.DoConvPanel (Moxie's line). attack_test 2v'.
+Not yet: the hint's pulse glow; bonus text (unlocked mode); the pad on the tiles; Word Master and Link 'n Spell (next); the hut (unlocked mode).
+
 ## Plan (one step per commit, PC test first, then the Vita)
 1. [done 2026-11-24, PC] The map picks a mini-game node (pad: the mini-game nodes join the Left/Right cycle with is_minigame = true) and the restart keeps the flag.
-2. gCApp:StartMiniGame + gBoard:InitMiniGame: Letter Rip comes up (board, pool, Submit); missing natives logged, not guessed.
-3. Letter Rip playable: tiles, words, timer, end scene, prize, back to the map. attack_test case.
+2. [done 2026-11-25, PC] gCApp:StartMiniGame + gBoard:InitMiniGame: Letter Rip comes up (board, pool, Submit); missing natives logged, not guessed.
+3. [done 2026-11-25, PC; the pad owed] Letter Rip playable: tiles, words, timer, end scene, prize, back to the map. attack_test case.
 4. Word Master, then Link 'n Spell.
 5. The hut from the main menu (unlocked mode, layout_minihut.xml), high scores.
 Layout comes from the scripts and data; frames of the original (NEEDS_HUMAN A4) only refine it.

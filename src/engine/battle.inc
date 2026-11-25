@@ -77,6 +77,9 @@ int eng_cp_autoskip;                   /* tests: dialogs skip themselves (build/
 static void cp_advance(void);
 static void bm_open(const char *how);
 int sd_active(void); void sd_mouse(int x, int y, int down); void sd_key(int key); void sd_draw(Painter *pt);   /* sdialog.inc (T43) */
+static int g_mg_on; static char g_mg_class[48];   /* minigame.inc (T43 step 2): a mini-game runs instead of the battle */
+int eng_minigame_update(double dt); void eng_minigame_draw(Painter *pt); void eng_minigame_mouse(int x, int y, int button, int down);
+void eng_minigame_mouse_move(int x, int y); void eng_minigame_key(int key); static void minigame_reset(void);
 static int a_DoGenericDialog(VM *Lx, Value *a, int n); static int a_DoYesNoDialog(VM *Lx, Value *a, int n);
 static void quit_to_main_menu(const char *from);
 extern int eng_resume_pending; static void profile_fresh_battle(void);     /* T42: engine.c */
@@ -158,7 +161,7 @@ static int a_StartLoadChapterResources(VM *Lx, Value *a, int n) {
         }
         eng_log("load: %d entries: %d pam(s) loaded, %d resource group(s) (images load on first use)", cnt, pams, groups);
     }
-    if (global_v("gBoard").t == T_NIL) {
+    if (global_v("gBoard").t == T_NIL && !g_mg_on) {
         g_board_c = new_cobj("Board");
         table_sets(L, L->registry, "eng_board_c", g_board_c);
         create_linked("Board", g_board_c);
@@ -802,7 +805,7 @@ static void do_attack(void) {
     Value args[2] = {vnum(g_nword), wv};
     call_global_m("gBattleEngine", "SubmitTiles", args, 2, NULL);
 }
-void eng_battle_mouse_move(int x, int y) { if (eng_options_active()) { eng_options_mouse(x, y, -1); return; } g_mx = x; g_my = y; g_cur_pad = 0; set_hover(hit_grid(x, y)); }
+void eng_battle_mouse_move(int x, int y) { if (g_mg_on) { eng_minigame_mouse_move(x, y); return; } if (eng_options_active()) { eng_options_mouse(x, y, -1); return; } g_mx = x; g_my = y; g_cur_pad = 0; set_hover(hit_grid(x, y)); }
 int eng_battle_cursor(void) { return g_cursor; }
 /* tests: spell some valid 3-letter word from the tiles on the board (the first found in reading order), as clicks would. Returns the tiles added, 0 if none. */
 /* tests: the current riddle's answer ("" when the enemy has none) */
@@ -854,8 +857,9 @@ void eng_battle_board(char out[GRID_N * GRID_N + 1]) {
     out[GRID_N * GRID_N] = 0;
 }
 void eng_battle_mouse(int x, int y, int button, int down) {
+    if (g_mg_on) { eng_minigame_mouse(x, y, button, down); return; }
     g_mx = x; g_my = y;
-    if (global_v("gBattleEngine").t != T_TABLE) return;
+    if (global_v("gBattleEngine").t != T_TABLE && !g_map) return;     /* after a mini-game the map runs without a BattleEngine (T43) */
     if (g_cp_active) { if (button == 1 && !down) cp_advance(); return; }      /* T26: the conversation panel takes the clicks */
     if (sd_active()) { if (button == 1) sd_mouse(x, y, down); return; }      /* T43: a script dialog (DoGenericDialog / DoYesNoDialog) */
     if (eng_options_active()) { if (button == 1) eng_options_mouse(x, y, down); return; }   /* T36: over the battle menu or the map */
@@ -867,7 +871,7 @@ void eng_battle_mouse(int x, int y, int button, int down) {
          * the chapter's end ("click anywhere to continue"), skipping an enemy's intro, the items. The grid and the buttons stay ours (below). */
         Value args[4] = {vnum(x), vnum(y), vnum(button), vnum(1)};
         call_global_m("gLuaBoard", down ? "MouseDown" : "MouseUp", args, 4, NULL);
-        if (global_v("gBattleEngine").t != T_TABLE) return;
+        if (global_v("gBattleEngine").t != T_TABLE && !g_map) return;     /* after a mini-game the map runs without a BattleEngine (T43) */
     }
     if (button == 1 && !down) { g_attack_down = 0; return; }
     if (!down) return;
@@ -1103,7 +1107,8 @@ static void focus_activate(void) {
     else if (g_focus == GC_FOCUS_MENU) bm_open("X on Menu");
 }
 void eng_battle_key(int key) {
-    if (global_v("gBattleEngine").t != T_TABLE) return;
+    if (g_mg_on) { eng_minigame_key(key); return; }
+    if (global_v("gBattleEngine").t != T_TABLE && !g_map) return;     /* after a mini-game the map runs without a BattleEngine (T43) */
     int n = GRID_N * GRID_N;
     if (g_cp_active) {                              /* T26: Cross (or Square, Enter, Space) is a click on the panel */
         if (key == GFX_KEY_CROSS || key == GFX_KEY_SPACE || key == GFX_KEY_ENTER || key == GFX_KEY_SQUARE) cp_advance();
@@ -1378,6 +1383,7 @@ static int a_true(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return 
 /* the curtain transition (see a_DoCurtainTransition) and the Board's overlay callbacks (c_AddOverlayCallback) */
 #define OVL_MAX 8
 static char g_ovl[OVL_MAX][64]; static int g_novl;
+static char g_curtain_open_cb[64];   /* T43: the callback of an opening asked for while the battle was over (the map runs it) */
 static char g_curtain_cb[64];      /* DoCurtainTransition's callback, called when the curtain is closed */
 /* ReturnToChapterSelect was called: the battle screen is gone in the original (the map screen is not built) */
 int eng_battle_start(void) {
@@ -1522,6 +1528,7 @@ int eng_battle_start(void) {
     eng_resume_pending = 0;      /* T42: a kept battle is used once */
     eng_log("battle 2/4: gBookManager:StartGame()");
     if (call_global_m("gBookManager", "StartGame", NULL, 0, &out) < 0) return -1;
+    if (g_mg_on) { eng_log("battle 4/4: ready (mini-game %s)", g_mg_class); return 0; }       /* T43: StartMiniGame made its own board */
     if (!g_board_made && board_make() < 0) return -1;           /* normally made with the battle screen (StartLoadChapterResources) */
     puzzle_ensure("battle start");
     eng_log("battle 4/4: ready (gBoard %s, gBattleEngine %s)", vm_typename(global_v("gBoard").t), vm_typename(global_v("gBattleEngine").t));
@@ -1772,7 +1779,11 @@ static int a_DoCurtainTransition(VM *Lx, Value *a, int n) {   /* (self, close, c
     (void)Lx;
     int close = n > 1 && a[1].t != T_NIL && !(a[1].t == T_BOOL && !a[1].v.b);
     const char *cb = str_arg(a, n, 2);
-    if (!close && g_battle_over) { eng_log("curtain: stays closed (the battle is over: %s)", g_battle_over == 1 ? "the chapter restarts" : "the map comes up first"); return 0; }
+    if (!close && g_battle_over) {
+        snprintf(g_curtain_open_cb, sizeof g_curtain_open_cb, "%s", cb ? cb : "");     /* T43: the mini-game's "MiniGame.DoConvPanel": run when the map opens it */
+        eng_log("curtain: stays closed (the battle is over: %s)%s%s", g_battle_over == 1 ? "the chapter restarts" : "the map comes up first", g_curtain_open_cb[0] ? "; when it opens: " : "", g_curtain_open_cb);
+        return 0;
+    }
     snprintf(g_curtain_cb, sizeof g_curtain_cb, "%s", close && cb ? cb : "");
     if (close) curtain_close(); else curtain_open();
     eng_log("curtain: %s%s%s", close ? "closing" : "opening", g_curtain_cb[0] ? ", then " : "", g_curtain_cb);
@@ -1891,8 +1902,10 @@ static int c_DoChapterTransition(VM *Lx, Value *a, int n) {    /* the hall slid 
     eng_log("hall: DoChapterTransition");
     return a_DoCSToGameTransition(Lx, a, n);
 }
+static void minigame_leave(void);
 static void map_enter(void) {
     Value args[4]; int n = g_rtcs_n;
+    if (g_mg_on) minigame_leave();          /* T43: the mini-game's Cleanup asked for the map: its tiles go, the map takes the frame */
     Value keep = table_gets(L->registry, "eng_rtcs");
     for (int i = 0; i < n; i++) args[i] = keep.t == T_TABLE ? table_get(keep.v.h, vnum(i)) : NILV;
     mb_init();
@@ -1904,6 +1917,10 @@ static void map_enter(void) {
     Value out = NILV;
     if (call_global_m("gBookManager", "ReturnToChapterSelect", args, n, &out) < 0) eng_log("map: gBookManager:ReturnToChapterSelect FAILED");
     eng_log("map: up (gBookManager:ReturnToChapterSelect: %g chapter(s) open), the curtain opens", out.t == T_NUM ? out.v.n : -1.0);
+    if (g_curtain_open_cb[0]) {        /* T43: e.g. Moxie's "Thanks for stopping by" after a mini-game (MiniGame.DoConvPanel) */
+        char cb[64]; snprintf(cb, sizeof cb, "%s", g_curtain_open_cb); g_curtain_open_cb[0] = 0;
+        eng_log("map: the curtain's callback %s", cb); call_named(cb, NULL, 0);
+    }
     {   /* T25: the book's final chapter won: BookManager:ChapterCompleted moved the profile's CurrentBook on, and the C++ ran gBookManager:DoEndOfBookSequence
          * (an exe string; no script calls it): the stats scene over the map (DrawEndBookScene), then on a click the next book (NextBookCutsceneDone).
          * TODO(verify) the exact moment (here: as the map comes up). */
@@ -2335,7 +2352,7 @@ static void battle_register(void) {
     Value sx = table_gets(L->globals, "sexy");
     if (sx.t == T_TABLE) table_sets(L, sx.v.h, "GetOffsetRectFromImage", vcf(s_GetOffsetRectFromImage));
     /* the tooltip object: every method is a silent no-op until tooltips are drawn (not needed for the first battle) */
-    static const char *const tip_stubs[] = {"SetDisplayDelay", "ClearText", "AddText", "SetXY", "SetActivationRegion", "SetShortText", "SetText", "SetArrowDir", "Disable", "Enable", "GetActivationRegion", "SetX", "SetY",
+    static const char *const tip_stubs[] = {"SetPriority", "SetDisplayDelay", "ClearText", "AddText", "SetXY", "SetActivationRegion", "SetShortText", "SetText", "SetArrowDir", "Disable", "Enable", "GetActivationRegion", "SetX", "SetY",
         "SetEnabled", "SetVisible", "Show", "Hide", "SetBounds", "SetActive", "SlideActivationRegion", NULL};
     new_class("Tooltip", NULL, tip_stubs);
     static const Reg ahm_m[] = {{"AddArrowHint", c_AddArrowHint}, {"GetArrowHintById", c_GetArrowHintById}, {"GetArrowHint", c_GetArrowHintById}, {"RegisterObject", c_noop},
@@ -2387,7 +2404,8 @@ static void battle_state_tick(void) {
 void eng_battle_reset_clock(void) { ticksched_reset(&g_ts); }
 EngBattleStats eng_battle_stats(int reset) { EngBattleStats s = g_bst; if (reset) memset(&g_bst, 0, sizeof g_bst); return s; }
 int eng_battle_update(double dt) {
-    if (global_v("gBattleEngine").t != T_TABLE) return 0;
+    if (g_mg_on) return eng_minigame_update(dt);
+    if (global_v("gBattleEngine").t != T_TABLE && !g_map) return 0;
     battle_curtain_tick(dt);
     eng_audio_tick(dt);
     cp_frame(dt);
@@ -2454,7 +2472,8 @@ int eng_battle_update(double dt) {
  * ui_bottom1 at y 267 (69.6% of its pixels within 12 levels), ui_bottom2 at y 310 (41.9%, the rest is covered by the grid, items and text); it ends at the screen's
  * bottom edge, so y = 309 is used. TODO(verify) the 1 px. */
 void eng_battle_draw(Painter *pt) {
-    if (global_v("gBattleEngine").t != T_TABLE || !pt) return;
+    if (g_mg_on) { eng_minigame_draw(pt); return; }
+    if ((global_v("gBattleEngine").t != T_TABLE && !g_map) || !pt) return;
     Painter *real_pt = pt;                       /* the menu and the curtain are drawn unzoomed */
     static ZoomPainter zpt;
     pt = zoom_wrap(&zpt, pt);                    /* the overkill zoom: the whole battle scaled around the anchor */
@@ -2899,7 +2918,7 @@ static void battle_reset(void) {
     g_attack_fired = 0; g_submitted = 0; g_atk_hp0 = 0; g_atk_word[0] = 0;
     g_cur_dir = g_cur_hidden = g_cur_last = g_cur_pad = 0; g_focus = g_focus_col = 0;
     g_pool_n = 0; g_word_drawn = g_word_behind = 0; g_cur_ticks = 0;
-    g_battle_over = 0; g_curtain_cb[0] = 0; g_novl = 0; g_map = 0; g_rtcs_n = 0;      /* g_chapter stays: the next engine plays it */
+    g_battle_over = 0; g_curtain_cb[0] = 0; g_curtain_open_cb[0] = 0; g_novl = 0; g_map = 0; g_rtcs_n = 0; minigame_reset();      /* g_chapter stays: the next engine plays it */
     memset(g_cp_cb, 0, sizeof g_cp_cb); g_cp_pending = 0;
     memset(&g_bst, 0, sizeof g_bst); g_be_state = -1;
     g_img_log_lazy = 0;

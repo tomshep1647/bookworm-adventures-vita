@@ -10,7 +10,7 @@ ANIMSRC := src/anim/pam.c
 ENGSRC = src/engine/engine.c src/engine/fastpath.c src/engine/ticksched.c src/engine/gridcur.c src/engine/curtain.c src/audio/audio.c $(VMSRC) $(RESSRC) $(GFXSRC) $(ANIMSRC)
 SCRSRC = src/screens/mainmenu.c
 .DEFAULT_GOAL := all
-ENGINC_FILES := src/engine/battle.inc src/engine/options.inc src/engine/reallyquit.inc src/engine/users.inc src/engine/statsbook.inc src/engine/sdialog.inc   # included into engine.c
+ENGINC_FILES := src/engine/battle.inc src/engine/options.inc src/engine/reallyquit.inc src/engine/users.inc src/engine/statsbook.inc src/engine/sdialog.inc src/engine/minigame.inc   # included into engine.c
 src/engine/engine.c: $(ENGINC_FILES)   # an included file changed: engine.c counts as changed, so every binary built from it is rebuilt
 	@touch $@
 ENGINC = -Isrc/audio -Isrc/anim -Isrc/engine -Isrc/vm -Isrc/gfx -Isrc/screens $(RESINC)
