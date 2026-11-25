@@ -319,8 +319,12 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
   takes 3.5 s on the Vita (one frame: the script's list build + the first page's loads); worth a loading cue or a faster build later.
 - T46. Hall of Fame (data/hof_*.xml). Needs: A7.
 - T47. Book 2 -> 3 and Book 3's ending (DoEndGame, Book3End). The owner put intro.swf, Book2Intro.swf, Book3Intro.swf, Book3End.swf in input/ (2026-11-25):
-  Flash 7, 640x480, vector only (shapes, morph shapes, sprites, text; no bitmaps, no sound tags), 30-60 fps, 512-1920 frames. Plan: render them on the PC
-  into the overlay (never git), play the frames on the Vita.
+  Flash 7, 640x480, vector only (shapes, morph shapes, sprites, text; no bitmaps, no sound tags), 30-60 fps, 512-1920 frames. [built 2026-11-25]
+  Our renderer tools/swfrender.c (the sandbox refused installing Rust/Java for Ruffle) -> make cutscenes: H.264 640x480 at 30 fps (the Vita's player
+  showed 45 fps at 30) + scene labels + a copy of the .swf in the overlay (never git). Engine: gCApp:PlayCutScene -> host -> the scripts' callback; the
+  intro before a new adventure (TODO(verify) when the original played it); DoEndGame -> the main menu (credits not built). Vita: SceAvPlayer -> NV12
+  texture, 800x600; Cross/tap = next scene, Circle = skip. Ran on the Vita (driven by the agent): intro.mp4 on a new adventure, 21.3 s, then the battle;
+  the owner: "intro looks great". Book 2/3 intros and Book 3's end are not yet seen on the device.
 - T48. The PC window [done 2026-11-23]: `make game` now runs the Vita app's own loop (menuapp: intro, menu, dialogs, battle, curtain) on the SDL backend
   with sound (audio_sdl + the effect prefetch); user data in build/pcdata. --selftest keeps the old scripted menu check. Smoke-tested headless (SDL dummy
   video and audio): boot, users, options, sound device, intro, menu loop; not yet played in a real window.

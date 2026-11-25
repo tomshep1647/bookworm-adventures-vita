@@ -1641,7 +1641,7 @@ static int g_DrawImageBox(VM *Lx, Value *a, int n) {
 /* WriteWordWrapped(text, x, y, width, height, lineSpacing, justification [, measureOnly]) with the current font and colour. Justification: the call sites that
  * must be centred (chapter title in a 272 px box, "You have completed Book n!" over the full width) pass 0, so 0 = centred, -1 = left, 1 = right (SexyApp's
  * convention); TODO(verify) full justification (2). The first baseline is y + ascent. Numbers are formatted like tostring. Returns the height used. */
-typedef struct { EGfx *gx; GState *st; const Font *f; const char *fid; Rgba col; } WWCtx;     /* col: the colour so far (colour codes change it) */
+typedef struct { EGfx *gx; GState *st; const Font *f; const char *fid; Rgba col; const char *limit; } WWCtx;     /* col: the colour so far (colour codes change it); limit: draw only the text before it (the dialogs' typing, laid out as the whole) */
 static void ww_run(WWCtx *c, const char *buf, int px, int y) {
     if (gx_screen(c->gx) && g_pt) {
         PTextCtx t = {g_pt, c->col, c->fid, c->f};
@@ -1655,6 +1655,7 @@ static void ww_run(WWCtx *c, const char *buf, int px, int y) {
 }
 static void ww_line(WWCtx *c, const char *s, int len, int x, int y, int width, int just) {
     int w = text_width(c->f, s, len), px = just < 0 ? x : just == 0 ? x + (width - w) / 2 : x + width - w;
+    if (c->limit) { if (s >= c->limit) return; if (s + len > c->limit) len = (int)(c->limit - s); }
     char buf[300]; int k = 0;
     for (int i = 0; i <= len; ) {
         Rgba nc = c->col; int cc = i < len ? color_code(s + i, &nc) : 0;
@@ -1716,7 +1717,7 @@ static int g_WriteWordWrapped(VM *Lx, Value *a, int n) {
     int sp = (int)num_arg(a, n, 6, -1), just = (int)num_arg(a, n, 7, -1);
     int centre = n > 8 && a[8].t == T_BOOL && a[8].v.b;
     if (sp < 0) sp = font_line_spacing(&f->font);
-    WWCtx c = {gx, st, &f->font, g_man.res[f->res].id, st->color};
+    WWCtx c = {gx, st, &f->font, g_man.res[f->res].id, st->color, NULL};
     int lines = ww_layout(&c, s, x, y, width, sp, just, 0);
     int th = ww_height(&f->font, lines, sp);
     if (centre) y += (height - th) / 2;
@@ -2191,6 +2192,11 @@ static int a_BreakupString(VM *Lx, Value *a, int n) {
 #define CP_PAGES 12
 typedef struct { int dir; Rgba inner, cont; int has_img; char *page[CP_PAGES]; int npage; } CPanel;
 static CPanel g_cpp[CP_PANELS]; static int g_ncp, g_cp_cur, g_cp_page; static double g_cp_t;
+/* the owner (2026-11-25): the text appears as it is read, not all at once; Cross (a click) shows the rest of the page, the next one goes on. The speed is ours,
+ * TODO(verify) against the original. */
+#define CP_CPS 40.0
+static int g_cp_all;              /* the page is shown whole (Cross pressed while it typed) */
+static int cp_page_done(void) { if (g_cp_all || g_cp_cur >= g_ncp || g_cp_page >= g_cpp[g_cp_cur].npage) return 1; return g_cp_t * CP_CPS >= (double)strlen(g_cpp[g_cp_cur].page[g_cp_page]); }
 static char g_cp_cb[3][96]; static int g_cp_pending;
 static char g_cp_upd[96], g_cp_drw[96], g_cp_start[96], g_cp_disap[96];
 static Rgba g_cp_screen; static int g_cp_has_screen, g_cp_yoff;
@@ -2270,7 +2276,7 @@ static int cp_Activate(VM *Lx, Value *a, int n) {
         if (g_cp_page >= g_cpp[g_cp_cur].npage) g_cp_page = g_cpp[g_cp_cur].npage - 1;
         return 0;
     }
-    g_cp_active = 1; g_cp_cur = 0; g_cp_page = 0; g_cp_t = 0;
+    g_cp_active = 1; g_cp_cur = 0; g_cp_page = 0; g_cp_t = 0; g_cp_all = 0;
     while (g_cp_cur < g_ncp && g_cpp[g_cp_cur].npage == 0) g_cp_cur++;
     eng_log("dialog: %d panel(s), %d page(s): \"%.60s\"", g_ncp, pages, g_cpp[g_cp_cur].page[0]);
     if (g_cp_start[0]) { char cb[96]; snprintf(cb, sizeof cb, "%s", g_cp_start); call_named(cb, NULL, 0); }
@@ -2278,7 +2284,8 @@ static int cp_Activate(VM *Lx, Value *a, int n) {
 }
 static void cp_advance(void) {           /* a click: the next page, panel, or the end */
     if (!g_cp_active || g_cp_t < 0.25) return;            /* a click right as it opens is not a read */
-    g_cp_t = 0;
+    if (!cp_page_done()) { g_cp_all = 1; return; }        /* still typing: the whole page first */
+    g_cp_t = 0; g_cp_all = 0;
     if (++g_cp_page < g_cpp[g_cp_cur].npage) return;
     g_cp_page = 0;
     do g_cp_cur++; while (g_cp_cur < g_ncp && g_cpp[g_cp_cur].npage == 0);
@@ -2333,7 +2340,9 @@ static void cp_draw(Painter *pt, Value g) {
         c.gx = gx; c.st = &gx->st[gx->depth]; c.f = &f->font; c.fid = g_man.res[f->res].id;
         int sp = font_line_spacing(&f->font), lines = ww_count(&f->font, p->page[g_cp_page], tw);
         int th = ww_height(&f->font, lines, sp), ty = 230 + dy + (140 - th) / 2;
-        cp_text_outlined(&c, p->page[g_cp_page], tx, ty, tw, sp);
+        const char *pg = p->page[g_cp_page]; size_t pl = strlen(pg), shown = g_cp_all ? pl : (size_t)(g_cp_t * CP_CPS);
+        c.limit = shown < pl ? pg + shown : NULL;
+        cp_text_outlined(&c, pg, tx, ty, tw, sp);
     }
     Value fm = global_v("FONT_MEDIUM"); EFont *f2 = fm.t == T_TABLE ? font_get(hidden_id(fm, "__font")) : NULL;
     if (f2) {

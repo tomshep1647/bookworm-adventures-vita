@@ -24,6 +24,9 @@ GfxTexture *gfx_texture_create(int w, int h, const unsigned char *rgba);
 /* replace the whole texture's pixels (same size as created), e.g. a canvas every frame */
 void gfx_texture_update(GfxTexture *t, const unsigned char *rgba);
 void gfx_texture_destroy(GfxTexture *t);
+/* T47: a video frame texture (NV12: the Y plane, then interleaved U V at half size); drawn with gfx_draw like any texture. NULL where unsupported (software). */
+GfxTexture *gfx_video_texture(int w, int h);
+void gfx_video_update(GfxTexture *t, const unsigned char *y, int ypitch, const unsigned char *uv, int uvpitch);
 
 void gfx_clear(unsigned char r, unsigned char g, unsigned char b);
 void gfx_fill_rect(int x, int y, int w, int h, unsigned char r, unsigned char g, unsigned char b, unsigned char a);

@@ -13,6 +13,7 @@
 #include "swfb.h"
 #include "mainmenu.h"
 #include "audio.h"
+#include "vplayer.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -263,6 +264,52 @@ static void vw_frame(VWord *v, double up, int ran, int frameno) {
 
 /* one frame of the loading screen: the closed curtain, the banner and the bar at `progress` (drawn between the blocking load steps) */
 static GfxPainter *g_lgp; static GfxTexture *g_llab;
+/* ---- T47: a cutscene (images/cutscenes/NAME.swf in the game's terms: ours plays NAME.mp4 from the overlay, made by make cutscenes). Its own frame loop: the
+ * video stretched over the game's 800x600 (the films are 640x480: x1.25); Cross or a tap jumps to the next scene (the film's "...start" labels, NAME.labels),
+ * Circle skips the rest. TODO(verify): how the original's player let the player skip, and whether it drew the cinematic bars and the book's title. ---- */
+static void play_cutscene(const char *swf) {
+    const char *ovl = fs_overlay_path(), *dot = strrchr(swf, '.');
+    char base[256], mp4[300], lab[300], err[200];
+    snprintf(base, sizeof base, "%s/%.*s", ovl ? ovl : "", dot ? (int)(dot - swf) : (int)strlen(swf), swf);
+    snprintf(mp4, sizeof mp4, "%s.mp4", base); snprintf(lab, sizeof lab, "%s.labels", base);
+    double starts[32]; int ns = 0;
+    FILE *lf = fopen(lab, "r");
+    if (lf) { char line[128]; double t; char name[64]; while (ns < 32 && fgets(line, sizeof line, lf)) if (sscanf(line, "%lf %63s", &t, name) == 2 && strstr(name, "start") && t > 0.05) starts[ns++] = t; fclose(lf); }
+    VPlayer *v = vplayer_open(mp4, err, sizeof err);
+    if (!v) { log_line("cutscene: %s not played: %s", swf, err); return; }
+    log_line("cutscene: playing %s (%d scene starts)", mp4, ns);
+    double t0 = g_cfg->now(), last = t0, nowt = t0;
+    int skipped = 0, nexts = 0;
+    for (;;) {
+        if (g_cfg->poll) g_cfg->poll();
+        GfxEvent ev; int next = 0, stop = 0;
+        while (gfx_poll(&ev) != GFX_EV_NONE) {
+            if (ev.type == GFX_EV_QUIT) { g_quit = 1; stop = 1; }
+            else if (ev.type == GFX_EV_MOUSE_DOWN && (ev.touch || ev.button == 1)) next = 1;
+            else if (ev.type == GFX_EV_KEY && (ev.key == GFX_KEY_CROSS || ev.key == GFX_KEY_ENTER || ev.key == GFX_KEY_SPACE)) next = 1;
+            else if (ev.type == GFX_EV_KEY && (ev.key == GFX_KEY_CIRCLE || ev.key == GFX_KEY_ESCAPE)) stop = 1;
+        }
+        if (stop) { skipped = 1; break; }
+        if (next) {
+            double t = vplayer_time(v); int i = 0;
+            while (i < ns && starts[i] <= t + 0.3) i++;
+            nexts++;
+            if (i >= ns) { log_line("cutscene: Cross at %.1f s: the last scene, the film ends", t); skipped = 1; break; }
+            log_line("cutscene: Cross at %.1f s: on to the scene at %.1f s", t, starts[i]);
+            vplayer_seek(v, starts[i]);
+        }
+        GfxTexture *tex = NULL; int w = 0, h = 0;
+        if (!vplayer_frame(v, &tex, &w, &h)) break;
+        nowt = g_cfg->now(); eng_audio_tick(nowt - last); last = nowt;
+        gfx_clear(0, 0, 0);
+        if (tex) gfx_draw(tex, 0, 0, w, h, 0, 0, 800, 600);
+        gfx_end_canvas();
+        gfx_present();
+        if (nowt - t0 > 900) break;          /* a safety net */
+    }
+    vplayer_close(v);
+    log_line("cutscene: %s after %.1f s (%d skip(s))", skipped ? "stopped" : "over", g_cfg->now() - t0, nexts);
+}
 static void loading_frame(double progress) {
     if (!g_lgp) return;
     curtain_set_closed();
@@ -464,6 +511,15 @@ int menuapp_run(const MenuAppCfg *cfg) {
         double t_poll = cfg->now();
         GfxEvent ev;
         if (in_battle) {
+            char cs[200];
+            if (eng_cutscene_take(cs, sizeof cs)) {      /* T47: a film the scripts asked for (a book's end): played, then their callback */
+                log_flush("cutscene");
+                play_cutscene(cs);
+                eng_cutscene_done();
+                frame_start = cfg->now(); last_anim = frame_start;
+                pres_prev = pres_prev2 = cfg->now();
+                continue;
+            }
             while (gfx_poll(&ev) != GFX_EV_NONE) {
                 if (ev.type == GFX_EV_QUIT) g_quit = 1;
                 else if (ev.type == GFX_EV_MOUSE_MOVE) eng_battle_mouse_move(ev.x, ev.y);
@@ -476,6 +532,9 @@ int menuapp_run(const MenuAppCfg *cfg) {
         if (g_quit) break;
         if (g_want_battle && !in_battle && curtain_state() == CURTAIN_CLOSED) {
             g_want_battle = 0;
+            {   char cs[200];                           /* T47: a film owed before the adventure (a new adventure's intro, or a book's intro not seen yet) */
+                if (eng_intro_cutscene(cs, sizeof cs)) { log_flush("cutscene"); play_cutscene(cs); }
+            }
             loading_frame(0.0);
             double bs = cfg->now();
             log_line("battle: starting (menu textures are dropped, scene 'battle')");

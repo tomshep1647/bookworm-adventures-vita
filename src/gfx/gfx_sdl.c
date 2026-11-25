@@ -89,6 +89,15 @@ GfxTexture *gfx_texture_create(int w, int h, const unsigned char *rgba) {
     return t;
 }
 void gfx_texture_update(GfxTexture *t, const unsigned char *rgba) { if (t) SDL_UpdateTexture(t->tex, NULL, rgba, t->w * 4); }
+GfxTexture *gfx_video_texture(int w, int h) {
+    GfxTexture *t = (GfxTexture *)SDL_calloc(1, sizeof *t);
+    if (!t) return NULL;
+    t->tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_NV12, SDL_TEXTUREACCESS_STREAMING, w, h);
+    if (!t->tex) { fprintf(stderr, "SDL_CreateTexture NV12 %dx%d: %s\n", w, h, SDL_GetError()); SDL_free(t); return NULL; }
+    t->w = w; t->h = h;
+    return t;
+}
+void gfx_video_update(GfxTexture *t, const unsigned char *y, int ypitch, const unsigned char *uv, int uvpitch) { if (t) SDL_UpdateNVTexture(t->tex, NULL, y, ypitch, uv, uvpitch); }
 void gfx_texture_destroy(GfxTexture *t) { if (t) { SDL_DestroyTexture(t->tex); SDL_free(t); } }
 
 void gfx_clear(unsigned char r, unsigned char g, unsigned char b) {

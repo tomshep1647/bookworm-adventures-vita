@@ -106,7 +106,7 @@ menushot: $(B)/menushot
 # the PC game window (SDL2): boot + main menu. make game runs it; --selftest drives it with scripted events
 $(B)/game: $(ENGSRC) $(SCRSRC) $(ENGINC_FILES) src/engine/engine.h src/screens/mainmenu.h src/gfx/gfx.h src/gfx/gfx_util.h src/gfx/gfx_sdl.c src/gfx/painter_gfx.c src/gfx/painter.h src/vita/menuapp.c src/audio/audio_sdl.c src/pc/game.c | $(B)
 	@command -v sdl2-config >/dev/null || { echo "SDL2 not found: sudo apt install libsdl2-dev"; exit 1; }
-	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) -Isrc/vita -I$(VFONT_DIR) $(SDL_CFLAGS) $(ENGSRC) $(SCRSRC) src/gfx/gfx_sdl.c src/gfx/painter_gfx.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/applog.c src/audio/audio_sdl.c src/pc/game.c -o $@ $(SDL_LIBS) -lm -pthread   # T48: the Vita app's menu loop (menuapp) with sound
+	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) -Isrc/vita -I$(VFONT_DIR) $(SDL_CFLAGS) $(ENGSRC) $(SCRSRC) src/gfx/gfx_sdl.c src/gfx/painter_gfx.c src/vita/menuapp.c src/vita/vplayer_none.c src/vita/swfb.c src/vita/font8x8.c src/vita/applog.c src/audio/audio_sdl.c src/pc/game.c -o $@ $(SDL_LIBS) -lm -pthread   # T48: the Vita app's menu loop (menuapp) with sound
 game: $(B)/game
 	$(B)/game
 
@@ -123,7 +123,7 @@ $(B)/menuinput: $(ENGSRC) $(SCRSRC) src/vita/gfx_sw.c src/vita/applog.c tests/me
 
 # the Vita menu mode on PC: touch mapping checks, then the real menu loop on the software backend (tests/vitamenu.c)
 $(B)/vitamenu: $(ENGSRC) $(SCRSRC) src/gfx/painter_gfx.c src/vita/gfx_sw.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/applog.c tests/vitamenu.c $(wildcard src/vita/*.h src/gfx/*.h src/screens/*.h src/engine/*.h) | $(B)
-	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) -Isrc/vita -I$(VFONT_DIR) $(ENGSRC) $(SCRSRC) src/gfx/painter_gfx.c src/vita/gfx_sw.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/applog.c tests/vitamenu.c -o $@ -lm -pthread
+	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE $(ENGINC) -Isrc/vita -I$(VFONT_DIR) $(ENGSRC) $(SCRSRC) src/gfx/painter_gfx.c src/vita/gfx_sw.c src/vita/menuapp.c src/vita/vplayer_none.c src/vita/swfb.c src/vita/font8x8.c src/vita/applog.c tests/vitamenu.c -o $@ -lm -pthread
 
 # the Vita app's line logger, PC backend
 $(B)/fxtest: $(ENGSRC) $(SCRSRC) $(ENGINC_FILES) tests/fxtest.c | $(B)
@@ -207,10 +207,10 @@ BUILD_ID     := $(shell git describe --always --dirty 2>/dev/null || echo nogit)
 VCFLAGS  := -O2 -Wall -Wextra -std=gnu99 -D_DEFAULT_SOURCE -DBUILD_ID='"$(BUILD_ID)"' -DTITLE_ID='"$(VITA_TITLEID)"' \
             -Isrc/vm -Isrc/res -Isrc/vita -Isrc/anim -Isrc/engine -Isrc/audio -Isrc/gfx -Isrc/screens -Ithird_party/stb -I$(VFONT_DIR) \
             -I$(VITASDK)/arm-vita-eabi/include/SDL2
-VITA_SRC := $(VMSRC) $(RESSRC) $(ANIMSRC) src/engine/engine.c src/engine/fastpath.c src/engine/ticksched.c src/engine/gridcur.c src/engine/curtain.c src/audio/audio.c src/audio/audio_sdl.c $(GFXSRC) $(SCRSRC) src/gfx/painter_gfx.c src/gfx/gfx_sdl.c src/vita/menuapp.c src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/applog.c src/vita/texprobe.c src/vita/main.c tests/vmtest.c
+VITA_SRC := $(VMSRC) $(RESSRC) $(ANIMSRC) src/engine/engine.c src/engine/fastpath.c src/engine/ticksched.c src/engine/gridcur.c src/engine/curtain.c src/audio/audio.c src/audio/audio_sdl.c $(GFXSRC) $(SCRSRC) src/gfx/painter_gfx.c src/gfx/gfx_sdl.c src/vita/menuapp.c src/vita/vplayer_vita.c src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/applog.c src/vita/texprobe.c src/vita/main.c tests/vmtest.c
 VITA_OBJ := $(patsubst %.c,$(VB)/obj/%.o,$(VITA_SRC))
 # SDL2 (vdpm install sdl2) with the system stubs it needs (sdl2-config --libs lists them)
-VITA_LIBS := $(shell $(VITASDK)/arm-vita-eabi/bin/sdl2-config --libs 2>/dev/null) -lSceDisplay_stub -lSceCtrl_stub -lSceTouch_stub -lScePower_stub -lSceSysmem_stub -lSceLibKernel_stub -lm
+VITA_LIBS := $(shell $(VITASDK)/arm-vita-eabi/bin/sdl2-config --libs 2>/dev/null) -lSceAvPlayer_stub -lSceDisplay_stub -lSceCtrl_stub -lSceTouch_stub -lScePower_stub -lSceSysmem_stub -lSceLibKernel_stub -lm
 
 # T47: the Flash cutscenes (the owner's input/*.swf) rendered by our tools/swfrender.c and encoded as H.264 into the overlay (never git)
 $(B)/swfrender: tools/swfrender.c | $(B)

@@ -175,8 +175,12 @@ static void tl_scan(Tl *t, size_t p, size_t end) {
         if (l == 63) { l = (u32)(g_swf[q] | (g_swf[q + 1] << 8) | (g_swf[q + 2] << 16) | ((u32)g_swf[q + 3] << 24)); q += 4; }
         if (ty == 0) break;
         if (ty == 1) {
-            if (t->nframes + 1 >= cap) { cap *= 2; t->fstart = xrealloc(t->fstart, sizeof(size_t) * (size_t)cap); t->fend = xrealloc(t->fend, sizeof(size_t) * (size_t)cap); t->labels = xrealloc(t->labels, sizeof(char *) * (size_t)cap); }
-            t->fstart[t->nframes] = fs; t->fend[t->nframes] = q + l; t->labels[t->nframes] = NULL; t->nframes++; fs = q + l;
+            if (t->nframes + 2 >= cap) {
+                int oc = cap; cap *= 2;
+                t->fstart = xrealloc(t->fstart, sizeof(size_t) * (size_t)cap); t->fend = xrealloc(t->fend, sizeof(size_t) * (size_t)cap);
+                t->labels = xrealloc(t->labels, sizeof(char *) * (size_t)cap); memset(t->labels + oc, 0, sizeof(char *) * (size_t)(cap - oc));
+            }
+            t->fstart[t->nframes] = fs; t->fend[t->nframes] = q + l; t->nframes++; fs = q + l;     /* the frame's label (tag 43, before its ShowFrame) stays */
         }
         if (ty == 43 && t->nframes + 1 < cap) t->labels[t->nframes] = (char *)(g_swf + q);
         p = q + l;

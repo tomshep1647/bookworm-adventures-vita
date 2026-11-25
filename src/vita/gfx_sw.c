@@ -205,3 +205,6 @@ void gfxsw_text(const char *utf8) {    /* typed text, as SDL_TEXTINPUT would bri
     if (g_text_on && g_text_len + (int)l < (int)sizeof g_text) { memcpy(g_text + g_text_len, utf8, l); g_text_len += (int)l; g_text[g_text_len] = 0; }
 }
 void gfxsw_quit(void) { gfx_post_quit(); }
+/* T47: no video in the software backend (the PC test app skips the cutscenes) */
+GfxTexture *gfx_video_texture(int w, int h) { (void)w; (void)h; return NULL; }
+void gfx_video_update(GfxTexture *t, const unsigned char *y, int ypitch, const unsigned char *uv, int uvpitch) { (void)t; (void)y; (void)ypitch; (void)uv; (void)uvpitch; }
