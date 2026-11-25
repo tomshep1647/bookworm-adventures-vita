@@ -45,7 +45,8 @@ Options screen, the user list, "Really quit?", the loading curtain, a battle, th
 1. ~~The book shelf~~ (T40): answered: the map's Back goes to the main menu (built). Nothing needed.
 2. **Credits** (T36): a short **clip** (it is animated: data/credits.xml has creatures attacking each name, which then flies back at them). Options itself is built.
 3. **New user** (T38): the screen after NEW in "Select a user" (name entry), and DELETE's confirmation.
-4. **Mini-games** (T43): the mini-games menu once unlocked (the hut), the screen of each game (Letter Rip, Link 'n Spell, Word Master) mid-play, a
+4. **Mini-games** (T43): received 2026-11-25 (thanks); all three games and the hut are built. Still useful: **one screenshot of the hut itself** (the
+   mini-games menu with its game buttons; ours places the buttons by guess) and of the high-score screen after an unlocked game. Was: the mini-games menu once unlocked (the hut), the screen of each game (Letter Rip, Link 'n Spell, Word Master) mid-play, a
    game's end/prize screen (the cha-ching). Also the map with a mini-game unlocked (the arrow/icon on it).
 5. **Arena** (T44): its menu/intro, a timed battle mid-fight, the checkpoint screen between bosses, the end screen.
 6. **Tome of Knowledge** (T45): its first page and a creature page (and how you page through it).

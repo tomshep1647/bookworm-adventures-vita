@@ -56,6 +56,15 @@ second row comes pre-filled with the letters the first guess got right in place)
 (seven tiles silver) -> the clock out -> "Nice Try!" with one potion -> the map. No missing native, no script error.
 Not yet: the hint's pulse glow; bonus text (unlocked mode); the pad on the tiles; Word Master and Link 'n Spell (next); the hut (unlocked mode).
 
+## Step 6 (done 2026-11-25): the hut and unlocked mode
+src/engine/hut.inc: the main menu's tent (profile UnlockedMiniGames) opens the hut, laid out from data/layout_minihut.xml (background, Lex, Moxie, the box,
+IMAGE_MINIMENU_TITLE, "Welcome back, <user>!", "Choose a mini-game to continue!"); one button per main.MINIGAME_REG_TABLE entry plus Main Menu, in a 2 x 2 grid in
+the background's lower panel (ours, TODO(verify): no frame of the original's hut yet). A game: the curtain, a fresh engine, main.StartMinigameFromMainMenu(class)
+(unlocked mode: the "helpful tooltips?" question, score and multipliers); its end: gCApp:UnlockedMiniGameComplete -> the curtain -> gMiniGame:Cleanup ->
+gCApp:DoHighScoreScreenFromMG (the high-score screen is not built) -> the hut again. Debug mode (Select) + Square on the main menu unlocks it (device tests).
+Ran on the Vita (driven by the agent, scripts/vita_agent_test.sh --hut): the hut, Letter Rip from it (STROLLING, ROLLINGS for 800 points), the clock out, a tap,
+the hut again. attack_test 2v5. Not built: the floating bonus text (AddBonusText), the high-score screen.
+
 ## Plan (one step per commit, PC test first, then the Vita)
 1. [done 2026-11-24, PC] The map picks a mini-game node (pad: the mini-game nodes join the Left/Right cycle with is_minigame = true) and the restart keeps the flag.
 2. [done 2026-11-25, PC] gCApp:StartMiniGame + gBoard:InitMiniGame: Letter Rip comes up (board, pool, Submit); missing natives logged, not guessed.

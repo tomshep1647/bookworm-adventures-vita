@@ -21,7 +21,7 @@ sleep 3
 START=""; GEM=""; prev=""; for a in "$@"; do [ "$prev" = "--start" ] && START="$a"; [ "$prev" = "--gem" ] && GEM="$a"; prev="$a"; done   # T51: --gem NAME: every tile that gem
 # T43: --minigame and --fresh-profile start from a new profile (the owner: the Vita's save is disposable, 2026-11-25); a mini-game's saved progress (used tiles,
 # the clock, hints seen) would otherwise carry into the next run. The game is closed first so it cannot write the old profile back.
-case " $* " in *" --minigame "*|*" --fresh-profile "*)
+case " $* " in *" --minigame "*|*" --fresh-profile "*|*" --hut "*)
     "$VA" app close BKWM00001 > /dev/null 2>&1; sleep 2
     "$VA" fs trash ux0:data/bookworm/profile.dat --yes > /dev/null 2>&1 && echo "profile: a fresh one (the old went to the trash)";;
 esac
@@ -51,6 +51,11 @@ phase() { "$VA" run status > "$OUT/run_status.json"; python3 -c "import json,sys
 while :; do p=$(phase); case "$p" in completed|failed|cancelled|connection_lost|none) break;; esac; sleep 2; done
 [ "$p" = completed ] || { echo "run ended '$p': $OUT/run_status.json"; exit 1; }
 "$VA" screen capture --output "$OUT/menu.jpg" > /dev/null
+# T43: --hut: the mini-games menu instead of a battle (scripts/vita_agent/hut_run.py), then stop
+case " $* " in *" --hut "*)
+    PYTHONPATH=scripts/vita_agent python3 scripts/vita_agent/hut_run.py || echo "hut run did not finish: see $OUT/battle_run.txt"
+    cat "$OUT/battle_run.txt"; getlog; exit 0;;
+esac
 # 2. Cross on the menu's default focus (Adventure) starts the first battle; wait for it (the battle logs 'battle 4/4: ready')
 "$VA" input submit scripts/vita_agent/press_cross.json > /dev/null
 # with nothing selected on the menu the first Cross only selects Adventure (2026-11-22: a run sat on the menu): Cross again unless the log shows it activated
