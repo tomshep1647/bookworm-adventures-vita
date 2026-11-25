@@ -317,7 +317,12 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
   scripts/vita_agent/tome_check.sh): tapped from the menu, 162 lines, Down picked Alexander (pam, hearts, skill, lore), Right paged to the Chimera,
   Circle back to the menu. Opens with row 0 highlighted and the right page empty (the script's SelectIndex(0) only; TODO(verify) with A6). Opening
   takes 3.5 s on the Vita (one frame: the script's list build + the first page's loads); worth a loading cue or a faster build later.
-- T46. Hall of Fame (data/hof_*.xml: adventure / arena / mini-games tabs). Needs: A7 (the owner, 2026-11-25: screenshots coming; none in reference/native yet).
+- T46. Hall of Fame [built 2026-11-25, PC]: src/engine/hof.inc from the owner's frames (reference/native/Hall of Fame/), data/hof_*.xml and the exe (the
+  real program is a PE inside BookwormAdventures.exe at 0x911a1): every user's TopWordsEverSpelled with the exe's ten defaults; the power rating
+  (avg word length * 100 + XPLevel - 10 * TotalDeaths, grades F..A+++ at 100/200/300 then every 50; written to HOFPower) with the exe's defaults;
+  the arena pages from TM_Top10Times / TM_Top10Bonuses and their defaults (the arena itself is left out); the mini-games' Best<Class>Score with ten
+  "Adventurer" defaults. From the main menu's podium, and after a game from the hut (Main Menu / Play Again). Side by side with the owner's frames:
+  same rows, columns and grades to a pixel or two. attack_test T46. TODO(verify): tie order, Main Menu after a game (ours: the main menu).
 - T44 is left out (the owner, 2026-11-25: "leave the arena").
 - T47. Book 2 -> 3 and Book 3's ending (DoEndGame, Book3End). The owner put intro.swf, Book2Intro.swf, Book3Intro.swf, Book3End.swf in input/ (2026-11-25):
   Flash 7, 640x480, vector only (shapes, morph shapes, sprites, text; no bitmaps, no sound tags), 30-60 fps, 512-1920 frames. [built 2026-11-25]

@@ -734,6 +734,8 @@ static int a_GetImage(VM *Lx, Value *a, int n) {
  * Get(key [, flag [, copy]]): arg 2 is NOT a default (a missing key reads as nil: see p_Get; 90 sites pass false, 3 pass true), TODO(verify) its meaning; arg 3 = true
  * only for table values ("Treasures"), read as "return a copy". */
 static Table *store(void) { return reg("profile_store"); }
+#define PROF_MAGIC "BWVITA-PROFILE 1\n"         /* the profile file's header line (eng_profile_write; the Hall of Fame reads the other users' files) */
+static int pv_undump(const char **pp, const char *end, Value *out, int depth);
 static int g_prof_ok;          /* T8: the profile file was read, or there was none (see eng_profile_read) */
 static Value copy_table(Value v) {
     if (v.t != T_TABLE) return v;
@@ -1292,6 +1294,7 @@ int eng_call(const char *path, Value *out) {
 #include "minigame.inc"
 #include "hut.inc"
 #include "cutscene.inc"
+#include "hof.inc"
 
 int eng_boot(void) {
     int failed = 0;
@@ -1467,7 +1470,6 @@ int eng_profile_load(const char *data, size_t len) {
  * eng_profile_dump's bytes. Written whole to NAME.tmp, then renamed over NAME (the old file stays whole until the rename). Read at the end of eng_boot;
  * the keys of a battle in progress are dropped (the battle restarts from the chapter's first enemy) and Lex starts with full health. ---- */
 const char *eng_profile_file;
-#define PROF_MAGIC "BWVITA-PROFILE 1\n"
 /* T42 (the owner, 2026-11-25: quitting mid-chapter resumes at the same enemy): a battle quit from the battle menu, or a saved profile whose InGame is true,
  * keeps the keys of the battle in progress once: the scripts' own saved game (BattleEngine sets CurrentChapter/CurrentStage/InGame at each enemy,
  * main.SaveUserData adds Lex's health and the enemy's; main.LoadLexData and Book:LoadChapterResources read them back, as the debug start does). The

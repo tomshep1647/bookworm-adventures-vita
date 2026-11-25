@@ -13,6 +13,7 @@
 #define HUT_MAXG 4
 static struct { int open, n, sel, down, picked; char cls[HUT_MAXG][32], img[HUT_MAXG][48]; PamAnim *lex, *moxie; } g_hut;
 static int g_back_to_hut;
+static char g_hof_after_cls[32];         /* T46: the game whose Hall of Fame page follows (hof.inc) */
 int eng_hut_active(void) { return g_hut.open; }
 #define HUT_BOX_Y 114          /* the owner's frame (the layout file: 130) */
 #define HUT_BOX_H 382          /* the layout's 202, grown to hold the buttons: its bottom edge under Main Menu (the owner's frame, side by side) */
@@ -116,7 +117,8 @@ static int a_UnlockedMiniGameComplete(VM *Lx, Value *a, int n) {   /* the end sc
 static int a_DoHighScoreScreenFromMG(VM *Lx, Value *a, int n) {   /* Cleanup in unlocked mode: the high-score screen (not built), then back to the hut */
     (void)Lx;
     const char *cls = str_arg(a, n, 1);
-    eng_log("mini-game: DoHighScoreScreenFromMG(%s): the high-score screen is not built; back to the hut", cls ? cls : "?");
+    eng_log("mini-game: DoHighScoreScreenFromMG(%s): the Hall of Fame's Mini-Games page next (T46)", cls ? cls : "?");
+    snprintf(g_hof_after_cls, sizeof g_hof_after_cls, "%s", cls ? cls : "");
     for (int i = 0; i < g_mgn; i++) mg_delete(i);
     minigame_reset();
     g_back_to_hut = 1;

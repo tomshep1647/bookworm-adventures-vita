@@ -421,6 +421,17 @@ check(m43 is not None and int(m43.group(1)) > 0, "T43: the prize reached the pro
 check(re.search(r"^map: DoCSToGameTransition: chapter 4", out43c, re.M) is not None and re.search(r"mEnemyPtr\.mName => \w", out43c.split("chapter 4")[-1]) is not None,
       "T43: Cross on the map: chapter 4 starts")
 check(re.search(r"MISSING native|^FAIL", out43c, re.M) is None, "T43: no missing native or script error through Letter Rip")
+# T46. The Hall of Fame: SECTION spelled and attacked (the scripts record it in TopWordsEverSpelled and WordLengthsEverSpelled), then the Hall of Fame: Lex's
+#      word heads the Top 10 Words over the exe's defaults (ROBOTS 6 the longest); the power rating by the exe's formula (avg length * 100 + XPLevel
+#      - 10 * TotalDeaths: 700 + 3 - 10 = 693, grade cel 10 = A++) heads the ratings over Tysen's 600 and is written to HOFPower; the pages by the pad.
+cl46, _ = clicks("DESCRIPTIONAMLKU", "SECTION")
+out46 = run("DESCRIPTIONAMLKU", "eval gBattleEngine.mEnemyPtr:SetHealth(40, 40);" + cl46 + ";key enter;wait 6;eval profile.Set('XPLevel', 3);eval profile.Set('TotalDeaths', 1);"
+            "hof;hofkey right;hofkey r;eval return profile.Get('HOFPower');hofkey circle")
+check(re.search(r"^hof: 10 top words \(first \w+ SECTION\), 10 power ratings \(first \w+ 693\), 3 mini-games", out46, re.M) is not None, "T46: Lex's SECTION heads the Top 10 Words, his 693 the power ratings")
+check(re.search(r"^hof: \w+'s power rating 693 \(grade cel 10\)", out46, re.M) is not None and "Get('HOFPower') => 693" in out46, "T46: the power rating by the exe's formula (A++), written to HOFPower")
+check(re.search(r"^hof: the Arena page", out46, re.M) is not None and re.search(r"^hof: the Mini-Games page", out46, re.M) is not None and re.search(r"^hof: Main Menu", out46, re.M) is not None,
+      "T46: Right and R turn the pages, Circle is Main Menu")
+check(re.search(r"MISSING native|^FAIL", out46, re.M) is None, "T46: no missing native or script error")
 # 2v6. The pad in a mini-game (ours; the owner asked for the D-pad): Letter Rip on PATIENTS from a debug start. Cross takes the welcome and the three hints,
 #      Right twice = the cursor on A, Cross picks A (the cursor moves off the greyed tile), Right + Cross = T, Cross = I: ATI; Circle takes back I; Triangle
 #      (the original's right click) clears the word; Down from the pool reaches Menu (Submit is grey); Up comes back to a tile.
@@ -461,10 +472,14 @@ check(re.search(r"MISSING native|^FAIL", out43e, re.M) is None, "T43: no missing
 PROF43f = "build/t43f_profile.dat"
 for f in (PROF43f, PROF43f + ".tmp"):
     if os.path.exists(f): os.remove(f)
-out43f = run("DESCRIPTIONAMLKU", "hut;hutclick 390 355;wait 3;key circle;wait 66;eval return gMiniGame.mEndGameState;wait 6;click 400 300;wait 6", ["--profile", PROF43f])
+out43f = run("DESCRIPTIONAMLKU", "hut;hutclick 390 355;wait 3;key circle;wait 66;eval return gMiniGame.mEndGameState;wait 6;click 400 300;wait 6;"
+             "eval return table.getn(profile.Get('BestLetterRipScore'));hofkey cross;wait 3;eval return gMiniGame.mClassName", ["--profile", PROF43f])
 check(re.search(r"^hut: open \(3 mini-games\)", out43f, re.M) is not None, "T43: the hut lists the three mini-games")
 check(re.search(r"^battle: unlocked mini-game LetterRip", out43f, re.M) is not None and 'DoYesNoDialog "WELCOME!"' in out43f, "T43: Letter Rip from the hut runs in unlocked mode")
-check("mEndGameState => 2" in out43f and re.search(r"^hut: back from the mini-game: open", out43f, re.M) is not None, "T43: its end goes back to the hut")
+check("mEndGameState => 2" in out43f and re.search(r"^hof: back from the mini-game: open", out43f, re.M) is not None and
+      re.search(r"^hof: after LetterRip: the Mini-Games page", out43f, re.M) is not None, "T46: its end shows the Hall of Fame's Mini-Games page")
+check("getn(profile.Get('BestLetterRipScore')) => 1" in out43f, "T46: the game's score is in the profile (BestLetterRipScore)")
+check(re.search(r"^hof: Play Again: the mini-game started", out43f, re.M) is not None and "mClassName => LetterRip" in out43f, "T46: Play Again (Cross) starts Letter Rip again")
 check(re.search(r"MISSING native|^FAIL", out43f, re.M) is None, "T43: no missing native or script error through the hut and unlocked Letter Rip")
 out43b = run("DESCRIPTIONAMLKU", "eval gBattleEngine.mPlayerPtr:SetHealth(500, 500);" + ";".join([w43] * 3) + ";wait 2;key enter;wait 6;key cross;wait 2;key circle;wait 6",
              ["--start", "3:6", "--prior-done", "--profile", PROF43 + "b"])

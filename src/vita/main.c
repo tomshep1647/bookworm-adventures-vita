@@ -209,6 +209,7 @@ static void poll_input(void) {
     if (pressed & SCE_CTRL_TRIANGLE) { if (menuapp_debug_on()) menuapp_debug_low_health(); else gfx_post_key(GFX_KEY_TRIANGLE); }   /* debug mode (Select): Lex to a quarter heart (testing a defeat) */
     if (pressed & SCE_CTRL_SQUARE) { if (menuapp_debug_on() && !eng_hut_active()) menuapp_debug_unlock_minigames(); else gfx_post_key(GFX_KEY_SQUARE); }   /* debug mode: unlock the mini-games, open the hut (T43) */
     if (pressed & SCE_CTRL_LTRIGGER) gfx_post_key(GFX_KEY_L);
+    if (pressed & SCE_CTRL_RTRIGGER) gfx_post_key(GFX_KEY_R);       /* the Hall of Fame: the next page */
 }
 
 /* maximum clocks: ARM 444 MHz, bus 222, GPU 222, GPU crossbar 166 (the SDK's documented maxima) */

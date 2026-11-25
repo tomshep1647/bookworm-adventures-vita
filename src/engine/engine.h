@@ -133,6 +133,10 @@ int eng_eval(const char *code, char *out, int outsz);
  * plays it and then calls eng_cutscene_done (the scripts' callback). eng_intro_cutscene: before the main menu's Adventure starts the battle, a film owed first. */
 int eng_cutscene_take(char *swf, int n); int eng_cutscene_pending(void); void eng_cutscene_done(void); int eng_intro_cutscene(char *swf, int n);
 int eng_hut_open(void); int eng_hut_active(void); void eng_hut_update(double dt); void eng_hut_draw(struct Painter *pt); void eng_hut_mouse(int x, int y, int down);
+/* T46: the Hall of Fame (hof.inc): from the main menu, or after an unlocked mini-game (eng_hof_after_game: the Mini-Games page with Play Again; then
+ * eng_hof_picked() says to start the game again as the hut does) */
+int eng_hof_open(void); int eng_hof_after_game(void); int eng_hof_active(void); void eng_hof_draw(struct Painter *pt); void eng_hof_mouse(int x, int y, int down);
+void eng_hof_key(int key); int eng_hof_picked(void);
 void eng_hut_key(int key); int eng_hut_picked(void); int eng_minigame_back_to_hut(void); int eng_minigame_active(void);   /* debugging: run a Lua chunk, first result as text */
 typedef struct { unsigned long frames, ticks, dropped, snapped; double tick_s, tick_worst_s, update_s; } EngBattleStats;   /* since the last reset; times need vm_gc_clock; snapped: frames counted as whole 60 Hz frames (ticksched.h) */
 int eng_battle_preload(struct Painter *pt);        /* decode and upload the scene's images, one frame, one collection; call after eng_battle_start, before the loop */

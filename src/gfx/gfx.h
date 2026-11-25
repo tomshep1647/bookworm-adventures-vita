@@ -66,7 +66,7 @@ void gfx_present(void);
 enum { GFX_EV_NONE, GFX_EV_QUIT, GFX_EV_KEY, GFX_EV_MOUSE_MOVE, GFX_EV_MOUSE_DOWN, GFX_EV_MOUSE_UP };
 enum { GFX_KEY_OTHER, GFX_KEY_LEFT, GFX_KEY_RIGHT, GFX_KEY_UP, GFX_KEY_DOWN, GFX_KEY_ESCAPE, GFX_KEY_SPACE,
        GFX_KEY_ENTER, GFX_KEY_TAB,
-       GFX_KEY_BACKSPACE, GFX_KEY_4, GFX_KEY_CROSS, GFX_KEY_CIRCLE, GFX_KEY_TRIANGLE, GFX_KEY_SQUARE, GFX_KEY_L };   /* the last seven: battle input (PC: Backspace, 4; Vita pad buttons) */
+       GFX_KEY_BACKSPACE, GFX_KEY_4, GFX_KEY_CROSS, GFX_KEY_CIRCLE, GFX_KEY_TRIANGLE, GFX_KEY_SQUARE, GFX_KEY_L, GFX_KEY_R };   /* the last seven: battle input (PC: Backspace, 4; Vita pad buttons) */
 typedef struct { int type, key, x, y, button, touch; } GfxEvent;   /* button: 1 left, 2 middle, 3 right.
  * touch = 1 for events made from a finger: x,y are game pixels NOT clamped to the canvas (a finger in a letterbox bar maps to
  * x < 0 or x >= 800, so the menu can snap to an item next to the bar); the move after a lift has x = y = GFX_TOUCH_NONE. */

@@ -22,7 +22,7 @@ static void maybe_restart(void) {
     char swf[160];
     if (eng_cutscene_take(swf, sizeof swf)) { printf("cutscene: %s (the PC driver does not play it: over at once)\n", swf); eng_cutscene_done(); }
     if (eng_battle_quit_wanted() && eng_minigame_back_to_hut()) {   /* T43: an unlocked mini-game ended: the hut again (the Vita app shows the menu, then the hut) */
-        curtain_open(); printf("hut: back from the mini-game: %s\n", eng_hut_open() == 0 ? "open" : "FAILED"); eng_battle_quit_reset(); return;
+        curtain_open(); printf("hof: back from the mini-game: %s\n", eng_hof_after_game() == 0 ? "open" : "FAILED"); eng_battle_quit_reset(); return;   /* T46 */
     }
     if (eng_battle_quit_wanted()) printf("quit: back to the main menu (T9); Adventure again: a fresh engine\n");   /* the Vita app shows the main menu here */
     else if (!eng_battle_restart_wanted()) return;
@@ -145,6 +145,17 @@ int main(int argc, char **argv) {
                     eng_set_painter(&cp.base); eng_battle_preload(&cp.base); curtain_open();
                     printf("hut: the mini-game started\n");
                 } else printf("hut: open %d\n", eng_hut_active());
+            }
+            else if (!strcmp(cmd + strspn(cmd, " "), "hof")) printf("hof: open %s\n", eng_hof_open() == 0 ? "ok" : "FAILED");   /* T46: the Hall of Fame */
+            else if (sscanf(cmd, " hofpng %31s", nm) == 1) { canvas_clear(&c, (Rgba){0, 0, 0, 255}); eng_hof_draw(&cp.base); canvas_write_png(&c, nm); printf("hofpng: %s\n", nm); }
+            else if (sscanf(cmd, " hofkey %31s", nm) == 1 || sscanf(cmd, " hofclick %d %d", &x, &y) == 2) {
+                if (!strncmp(cmd + strspn(cmd, " "), "hofkey", 6)) eng_hof_key(!strcmp(nm, "right") ? GFX_KEY_RIGHT : !strcmp(nm, "left") ? GFX_KEY_LEFT : !strcmp(nm, "down") ? GFX_KEY_DOWN : !strcmp(nm, "up") ? GFX_KEY_UP : !strcmp(nm, "cross") ? GFX_KEY_CROSS : !strcmp(nm, "circle") ? GFX_KEY_CIRCLE : !strcmp(nm, "r") ? GFX_KEY_R : !strcmp(nm, "l") ? GFX_KEY_L : GFX_KEY_OTHER);
+                else { eng_hof_mouse(x, y, 1); eng_hof_mouse(x, y, 0); }
+                if (eng_hof_picked()) {      /* Play Again: as the hut's pick */
+                    if (eng_restart(g_data, NULL, err, sizeof err) != 0) { printf("hof: the game's start FAILED: %s\n", err); exit(1); }
+                    eng_set_painter(&cp.base); eng_battle_preload(&cp.base); curtain_open();
+                    printf("hof: Play Again: the mini-game started\n");
+                } else printf("hof: open %d\n", eng_hof_active());
             }
             else if (sscanf(cmd, " tomepng %31s", nm) == 1) { for (int k = 0; k < 30; k++) eng_tome_update(); canvas_clear(&c, (Rgba){0, 0, 0, 255}); eng_tome_draw(&cp.base); canvas_write_png(&c, nm); printf("tomepng: %s\n", nm); }
             else if (sscanf(cmd, " tomekey %31s", nm) == 1) { eng_tome_key(!strcmp(nm, "down") ? GFX_KEY_DOWN : !strcmp(nm, "up") ? GFX_KEY_UP : !strcmp(nm, "right") ? GFX_KEY_RIGHT : !strcmp(nm, "circle") ? GFX_KEY_CIRCLE : GFX_KEY_OTHER); printf("tomekey: %s (open %d)\n", nm, eng_tome_active()); }
