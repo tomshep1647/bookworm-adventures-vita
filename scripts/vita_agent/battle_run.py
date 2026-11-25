@@ -342,7 +342,12 @@ def minigame_run(words, txt):
     time.sleep(4)                           # the countdown before play (tiles cannot be picked during it)
     if cls == "WordMaster":
         tries = [w for w in words if len(w) == 5 and w[0] == secret[:1] and w != secret][:1] + [secret]
-        guesses = [w[1:] for w in tries]    # the first letter is given
+        # the first letter is given, and a later row comes pre-filled with the letters an earlier guess got right in place (seen on the Vita: TABBY then
+        # T _ B _ _): type only the other slots
+        guesses, known = [], {0}
+        for w in tries:
+            guesses.append("".join(w[k] for k in range(5) if k not in known))
+            known |= {k for k in range(5) if w[k] == secret[k]}
     else:
         have = Counter(pool.replace("Q", ""))
         cands = [w for w in words if 3 <= len(w) <= 7 and "Q" not in w and not (Counter(w) - have)]
@@ -365,8 +370,9 @@ def minigame_run(words, txt):
         tap(100, 250); time.sleep(1)
     wait = 100 if cls == "LinkNSpell" else 70 if cls == "LetterRip" else 12
     say("minigame: waiting for the end (%d s)" % wait); time.sleep(wait); shot("mg_end")
-    mark = len(log_text()); tap(400, 300)
-    m3, txt = wait_for(r"mini-game: \w+ over, back to the map.*", mark, 40)
+    txt = log_text()
+    if not re.search(r"mini-game: \w+ over, back to the map", txt): tap(400, 300)     # a hint tap after a winning guess may already have ended it
+    m3, txt = wait_for(r"mini-game: \w+ over, back to the map.*", 0, 40)
     say("minigame: %s" % (m3.group(0) if m3 else "no 'back to the map' line within 40 s"))
     time.sleep(4); shot("mg_map")
     for l in re.findall(r"^.*(?:MISSING native|FAIL|mini-game: ).*$", txt, re.M): say("  log: " + l.split("] ", 1)[-1][:200])

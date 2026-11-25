@@ -51,6 +51,9 @@ leaves mini-game mode), then the opening's callback MiniGame.DoConvPanel (Moxie'
 Ran on the Vita (driven by the agent, 2026-11-25, scripts/vita_agent_test.sh --start 100:1 --minigame, a fresh profile): Letter Rip on PLANETS, the welcome, three hints
 closed by taps, the countdown, LATENS tapped in and submitted with Square (listed, the first prize lit, the clock at 36), the clock run out, "Well Done!" with two
 potions, a tap, the map with Moxie's line. Found there: the clock ran below zero when the debug start skipped enabling the mini-game (fixed: the debug start enables it).
+Word Master and Link 'n Spell ran on the Vita too (driven by the agent, 2026-11-25, --start 1:200:1 / 1:300:1 --minigame): Word Master TABER then SHINY (the
+second row comes pre-filled with the letters the first guess got right in place) -> "Well Done!", the mystery word, five prizes -> the map; Link 'n Spell AFFIXAL
+(seven tiles silver) -> the clock out -> "Nice Try!" with one potion -> the map. No missing native, no script error.
 Not yet: the hint's pulse glow; bonus text (unlocked mode); the pad on the tiles; Word Master and Link 'n Spell (next); the hut (unlocked mode).
 
 ## Plan (one step per commit, PC test first, then the Vita)
