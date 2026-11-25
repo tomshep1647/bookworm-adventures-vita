@@ -353,5 +353,25 @@ check("riddle: the answer is now SKY" in outs and len(set(ans)) >= 5, "T28: the 
 check(re.search(r"ReturnToChapterSelect\(Lex won\)", outs) is not None, "T28: answering the riddles wins the fight")
 check(re.search(r"MISSING native|^FAIL", outs, re.M) is None, "T28: no missing native or script error through the riddles")
 
+# 2v. (T43 step 1) mini-games from the map: chapter 3's end enables Letter Rip (Book 1's mini-game 1, numbered 100); on the map the pad's Right selects it
+#     (Book:ClickedChapter, as a click), Cross warps Lex, DoCSToGameTransition keeps the mini-game flag, the engine restarts on it. Then gCApp:StartMiniGame
+#     (step 2, not built yet). Also gCApp:DoYesNoDialog: Continue on chapter 4 while the mini-game waits asks "skip Moxie's mini-game?".
+PROF43 = "build/t43_profile.dat"
+for f in (PROF43, PROF43 + ".tmp"):
+    if os.path.exists(f): os.remove(f)
+w43 = "eval gBattleEngine.mEnemyPtr:SetHealth(0.25, 1);autoword;wait 0.6;key enter;wait 12"
+out43 = run("DESCRIPTIONAMLKU", "eval gBattleEngine.mPlayerPtr:SetHealth(500, 500);" + ";".join([w43] * 3) +
+            ";wait 2;key enter;wait 6;key right;wait 3;eval return gBookManager:GetSelectedChapter().mMiniGameClass;key cross;wait 8",
+            ["--start", "3:6", "--prior-done", "--profile", PROF43])
+check(re.search(r"^eval: return gBookManager:GetSelectedChapter\(\)\.mMiniGameClass => LetterRip$", out43, re.M) is not None, "T43: Right on the map selects Letter Rip")
+check(re.search(r"^map: DoCSToGameTransition: mini-game 100 \(LetterRip\)", out43, re.M) is not None and re.search(r"^battle: mini-game 100$", out43, re.M) is not None,
+      "T43: Cross starts the mini-game behind the curtain (the restart keeps the flag)")
+check(len(re.findall(r"MISSING native|^FAIL", out43.split("battle: mini-game 100")[0], re.M)) == 0, "T43: no missing native or script error up to the mini-game's start")
+out43b = run("DESCRIPTIONAMLKU", "eval gBattleEngine.mPlayerPtr:SetHealth(500, 500);" + ";".join([w43] * 3) + ";wait 2;key enter;wait 6;key cross;wait 2;key circle;wait 6",
+             ["--start", "3:6", "--prior-done", "--profile", PROF43 + "b"])
+check(re.search(r'^dialog: DoYesNoDialog "Mini-game" \(callback gBookManager:MiniGamePromptCallback\)$', out43b, re.M) is not None and
+      re.search(r"^dialog: NO pressed$", out43b, re.M) is not None, "T43: Continue past a waiting mini-game asks to skip it; Circle answers NO")
+check(re.search(r"MISSING native|^FAIL", out43b.split("dialog: NO pressed")[0], re.M) is None, "T43: no missing native or script error up to the answer")
+
 print("attack_test: %d failed" % fails)
 sys.exit(fails)

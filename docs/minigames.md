@@ -6,14 +6,17 @@ is read from the call sites below; anything not seen there is marked TODO(verify
 ## Two ways in
 - **Adventure: map nodes.** Each book registers its mini-games as chapters of the map (Book1: `t:AddMiniGame(1, "LetterRip", 276, 206, ...)`,
   2 WordMaster, 3 LinkNSpell; header and map text, and the five prizes, e.g. Letter Rip: HealthItem x5). They share `Book.mChapters` with the
-  real chapters (mIsMiniGame = true) and their numbers clash with chapter numbers (mini-game 1 vs chapter 1): `Book:GetChapter(n)` finds the first,
-  so ours must look a mini-game up by number *and* flag. A won chapter enables the mini-game it names (`mEnablesMiniGame`, BattleEngine,
+  real chapters (mIsMiniGame = true; mChapterNumber 100 + n: Letter Rip is 100 in Book 1, seen in a PC run). A click on a node is
+  `Book:ClickedChapter(chapter)` (Book:MouseUp; a mini-game only when mMiniGameEnabled), which warps Lex there at once. The pad (ours) only moves the
+  selection: it clears every chapter's mSelected (SelectChapter never does; Book:SetupChapter does after it) and calls SelectChapter(num, is_minigame);
+  Cross is Continue, which warps straight into a selected mini-game. A won chapter enables the mini-game it names (`mEnablesMiniGame`, BattleEngine,
   profile EnabledMiniGames); playing it disables it again (BookManager:ChapterCompleted).
 - **Main menu: the hut** ("unlocked mode", after Book 2): main.StartMinigameFromMainMenu, MINIGAME_REG_TABLE (book1_init: class + menu button image),
   laid out by data/layout_minihut.xml (Lex, Moxie, a dialog box with IMAGE_MINIMENU_TITLE, "Welcome back, <name>!", "Choose a mini-game to continue!").
 
 ## The chain from the map
-`BookManager:ContinueButtonPressed` -> for a mini-game `Book:PromptToPlayMiniGame()` (a dialog) -> the Lex warp -> `SetupChapter` ->
+`BookManager:ContinueButtonPressed` -> for a mini-game the Lex warp at once (for a real chapter while a mini-game waits, first
+`Book:PromptToPlayMiniGame()`: DoYesNoDialog "skip Moxie's mini-game?", profile MiniGamePrompting) -> `SetupChapter` ->
 `gCApp:DoCSToGameTransition()` (ours: curtain, eng_restart) -> `BookManager:StartGame` -> `Book:StartGame(chapter)` -> for a mini-game:
 **`gCApp:StartMiniGame(class, pool_x, pool_y, pool_dx, pool_dy, cols, rows, default_pool, hide_tiles_on_pause)`** (values from the class's
 `GetSetupData()`, kept in chapter.mMiniGameParamTable; Word Master: 75, 437, 0, 0, 13, 2, "A..Z", false). The C++ then made the board with that
@@ -30,8 +33,14 @@ tile pool and called **`gBoard:InitMiniGame(class)`** (Board.lua: `gMiniGame = <
 - prizes: the end scene (MiniGame:DoEndGameScene: banners "Well done" / "Nice try" / "Winnings", stars) awards the chapter's prizes; gem prizes go
   through profile MiniGameGemAwards (TileEngine:AwardMiniGameGems puts them on the next battle's board).
 
+## Step 1 (done on PC): the scripts' dialogs and the map
+src/engine/sdialog.inc: gCApp:DoGenericDialog / DoYesNoDialog (IMAGE_DIALOG box sized to the text, colour codes, OK or YES/NO, the pad); the map's pad cycles
+the open chapters and the enabled mini-games (selection only; Cross = Continue); DoCSToGameTransition keeps the mini-game flag (g_minigame) for the restart.
+PC run (attack_test T43): chapter 3 won -> the map -> Right selects Letter Rip (100) -> Cross -> the curtain -> "battle: mini-game 100" ->
+MISSING App:StartMiniGame (step 2).
+
 ## Plan (one step per commit, PC test first, then the Vita)
-1. The map picks a mini-game node (pad: the mini-game nodes join the Left/Right cycle with is_minigame = true) and the restart keeps the flag.
+1. [done 2026-11-24, PC] The map picks a mini-game node (pad: the mini-game nodes join the Left/Right cycle with is_minigame = true) and the restart keeps the flag.
 2. gCApp:StartMiniGame + gBoard:InitMiniGame: Letter Rip comes up (board, pool, Submit); missing natives logged, not guessed.
 3. Letter Rip playable: tiles, words, timer, end scene, prize, back to the map. attack_test case.
 4. Word Master, then Link 'n Spell.

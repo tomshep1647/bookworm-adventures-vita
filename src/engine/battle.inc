@@ -62,11 +62,13 @@ static Value new_cobj(const char *kind) {
 
 /* ---- the battle ---- */
 static Value g_bm_c, g_board_c, g_te_c, g_be_c;
-static int g_map, g_chapter;           /* the map between chapters (T10, see "the map between chapters") */
+static int g_map, g_chapter, g_minigame;   /* g_minigame: g_chapter is a mini-game's number (T43; Book:AddMiniGame numbers them from 100) */           /* the map between chapters (T10, see "the map between chapters") */
 static void mb_init(void);
 static void map_mouse(int x, int y, int button, int down);
 static void map_key(int key);
 static int map_open_chapters(int *nums, int max);
+static int map_open_choices(int *nums, int max);
+static Value book_chapter(int num, int minigame);
 static int g_be_state;                 /* the BattleEngine state (defined with the state names below) */
 static int g_battle_over;              /* ReturnToChapterSelect was called (see below) */
 static int g_bmenu, g_quitting;        /* T9: the battle menu (see "the battle menu") */
@@ -74,6 +76,8 @@ static int g_cp_active;                /* T26: the conversation panel is up (see
 int eng_cp_autoskip;                   /* tests: dialogs skip themselves (build/battle without --dialogs) */
 static void cp_advance(void);
 static void bm_open(const char *how);
+int sd_active(void); void sd_mouse(int x, int y, int down); void sd_key(int key); void sd_draw(Painter *pt);   /* sdialog.inc (T43) */
+static int a_DoGenericDialog(VM *Lx, Value *a, int n); static int a_DoYesNoDialog(VM *Lx, Value *a, int n);
 static void quit_to_main_menu(const char *from);
 static int c_CanShowTilePips(VM *Lx, Value *a, int n);   /* T36: options.inc */
 void eng_options_draw(struct Painter *pt); void eng_options_mouse(int x, int y, int down); void eng_options_key(int key); int eng_options_active(void); void eng_options_open(const char *from);
@@ -852,6 +856,7 @@ void eng_battle_mouse(int x, int y, int button, int down) {
     g_mx = x; g_my = y;
     if (global_v("gBattleEngine").t != T_TABLE) return;
     if (g_cp_active) { if (button == 1 && !down) cp_advance(); return; }      /* T26: the conversation panel takes the clicks */
+    if (sd_active()) { if (button == 1) sd_mouse(x, y, down); return; }      /* T43: a script dialog (DoGenericDialog / DoYesNoDialog) */
     if (eng_options_active()) { if (button == 1) eng_options_mouse(x, y, down); return; }   /* T36: over the battle menu or the map */
     if (g_map) { map_mouse(x, y, button, down); return; }
     if (g_bmenu) { if (button == 1) bm_mouse(x, y, down); return; }
@@ -1100,6 +1105,7 @@ void eng_battle_key(int key) {
         return;
     }
     if (eng_options_active()) { eng_options_key(key); return; }
+    if (sd_active()) { sd_key(key); return; }       /* T43: a script dialog */
     if (g_map) { map_key(key); return; }
     if (g_bmenu) { bm_key(key); return; }
     if (g_quitting) return;
@@ -1479,16 +1485,20 @@ int eng_battle_start(void) {
             if (k > 0) { eng_log("battle: book %d has no open chapter: book %d", g_book, b); g_book = b; }
         }
         if (k == 0) { Value a3[3] = {vnum(g_book), vbool(1), vbool(0)}; call_global_m("gBookManager", "SelectBookNumber", a3, 3, NULL); }
-        if (eng_debug_chapter > 0) { g_chapter = eng_debug_chapter; eng_debug_chapter = 0; have = 1; eng_log("battle: DEBUG start: chapter %d", g_chapter); }
+        if (eng_debug_chapter > 0) { g_chapter = eng_debug_chapter; eng_debug_chapter = 0; g_minigame = 0; have = 1; eng_log("battle: DEBUG start: chapter %d", g_chapter); }
+        if (g_minigame && book_chapter(g_chapter, 1).t == T_TABLE) have = 1;      /* T43: a mini-game from the map */
+        else g_minigame = 0;
         for (int i = 0; i < k; i++) if (nums[i] == g_chapter) have = 1;
         if (!have && k > 0) { eng_log("battle: chapter %d is done or not open: chapter %d (the first open one)", g_chapter, nums[0]); g_chapter = nums[0]; }
     }
     {   /* the chapter the map click would select (Book:SelectChapter also moves the map's arrows, which need the map screen): mark chapter 1 selected */
         Value book = idx_get(global_v("gBookManager"), "mSelectedBook"), ch;
         args[0] = vnum(g_chapter);
-        if (book.t != T_TABLE || call_m(book, "GetChapter", args, 1, &ch) < 0 || ch.t != T_TABLE) { eng_log("FAIL: Book:GetChapter(%d)", g_chapter); return -1; }
+        if (g_minigame) ch = book_chapter(g_chapter, 1);
+        else if (book.t != T_TABLE || call_m(book, "GetChapter", args, 1, &ch) < 0) ch = NILV;
+        if (ch.t != T_TABLE) { eng_log("FAIL: Book:GetChapter(%d)", g_chapter); return -1; }
         table_sets(L, ch.v.h, "mSelected", vbool(1));
-        eng_log("battle: chapter %d", g_chapter);
+        if (g_minigame) eng_log("battle: mini-game %d", g_chapter); else eng_log("battle: chapter %d", g_chapter);
     }
     if (eng_debug_stage > 1) {
         table_sets(L, store(), "CurrentStage", vnum(eng_debug_stage)); table_sets(L, store(), "InGame", vbool(1));
@@ -1853,11 +1863,13 @@ static int a_DoCSToGameTransition(VM *Lx, Value *a, int n) {   /* the map's chap
     (void)Lx; (void)a; (void)n;
     Value bm = global_v("gBookManager"), ch = NILV;
     if (bm.t == T_TABLE) call_m(bm, "GetSelectedChapter", NULL, 0, &ch);
-    Value num = ch.t == T_TABLE ? idx_get(ch, "mChapterNumber") : NILV;
-    if (num.t == T_NUM) g_chapter = (int)num.v.n;
+    Value num = ch.t == T_TABLE ? idx_get(ch, "mChapterNumber") : NILV, mg = ch.t == T_TABLE ? idx_get(ch, "mIsMiniGame") : NILV;
+    if (num.t == T_NUM) { g_chapter = (int)num.v.n; g_minigame = mg.t == T_BOOL && mg.v.b; }
     g_map = 2;
     curtain_close();
-    eng_log("map: DoCSToGameTransition: chapter %d, the curtain closes", g_chapter);
+    Value cls = g_minigame ? idx_get(ch, "mMiniGameClass") : NILV;     /* mini-games share Book.mChapters (numbered from 100) */
+    if (g_minigame) eng_log("map: DoCSToGameTransition: mini-game %d (%s), the curtain closes", g_chapter, cls.t == T_STR ? cls.v.s->s : "?");
+    else eng_log("map: DoCSToGameTransition: chapter %d, the curtain closes", g_chapter);
     return 0;
 }
 static int c_DoChapterTransition(VM *Lx, Value *a, int n) {    /* the hall slid out: the chapter starts, as from the map */
@@ -1922,6 +1934,29 @@ static int map_open_chapters(int *nums, int max) {
         if (open) nums[k++] = (int)num.v.n;
     }
     return k;
+}
+/* T43: the pad's choices on the map: the open chapters, then the enabled mini-games as -number (Book:MouseUp lets a click pick a mini-game when
+ * mMiniGameEnabled, and SelectChapter takes is_minigame) */
+static int map_open_choices(int *nums, int max) {
+    int k = map_open_chapters(nums, max);
+    Value book = idx_get(global_v("gBookManager"), "mSelectedBook");
+    Value chs = book.t == T_TABLE ? idx_get(book, "mChapters") : NILV;
+    for (int i = 0; chs.t == T_TABLE && i < table_len(chs.v.h) && k < max; i++) {
+        Value c = table_get(chs.v.h, vnum(i));
+        Value mg = idx_get(c, "mIsMiniGame"), en = idx_get(c, "mMiniGameEnabled"), num = idx_get(c, "mChapterNumber");
+        if (mg.t == T_BOOL && mg.v.b && en.t == T_BOOL && en.v.b && num.t == T_NUM) nums[k++] = -(int)num.v.n;
+    }
+    return k;
+}
+/* the chapter (or mini-game: mChapterNumber 100 + n, mIsMiniGame) with this number and kind */
+static Value book_chapter(int num, int minigame) {
+    Value book = idx_get(global_v("gBookManager"), "mSelectedBook");
+    Value chs = book.t == T_TABLE ? idx_get(book, "mChapters") : NILV;
+    for (int i = 0; chs.t == T_TABLE && i < table_len(chs.v.h); i++) {
+        Value c = table_get(chs.v.h, vnum(i)), mg = idx_get(c, "mIsMiniGame"), n = idx_get(c, "mChapterNumber");
+        if (n.t == T_NUM && (int)n.v.n == num && ((mg.t == T_BOOL && mg.v.b) != 0) == (minigame != 0)) return c;
+    }
+    return NILV;
 }
 static int map_update(double dt) {
     int run = ticksched_advance(&g_ts, dt, 3);       /* BATTLE_MAX_TICKS (defined below) */
@@ -2020,15 +2055,22 @@ static void map_key(int key) {
     if (g_map != 1 || curtain_state() != CURTAIN_OPEN) return;
     if (key == GFX_KEY_CIRCLE) { quit_to_main_menu("map: Back (Circle)"); return; }   /* T40, ours on the pad */
     if (key == GFX_KEY_LEFT || key == GFX_KEY_RIGHT) {      /* the pad: step through the open chapters */
-        int nums[32], k = map_open_chapters(nums, 32);
+        int nums[32], k = map_open_choices(nums, 32);
         if (k == 0) return;
-        Value ch = NILV, cur = NILV; call_global_m("gBookManager", "GetSelectedChapter", NULL, 0, &ch);
-        if (ch.t == T_TABLE) cur = idx_get(ch, "mChapterNumber");
-        int at = -1; for (int i = 0; i < k; i++) if (cur.t == T_NUM && nums[i] == (int)cur.v.n) at = i;
+        Value ch = NILV, cur = NILV, curmg = NILV; call_global_m("gBookManager", "GetSelectedChapter", NULL, 0, &ch);
+        if (ch.t == T_TABLE) { cur = idx_get(ch, "mChapterNumber"); curmg = idx_get(ch, "mIsMiniGame"); }
+        int curv = cur.t == T_NUM ? ((curmg.t == T_BOOL && curmg.v.b) ? -(int)cur.v.n : (int)cur.v.n) : 0;
+        int at = -1; for (int i = 0; i < k; i++) if (cur.t == T_NUM && nums[i] == curv) at = i;
         at = at < 0 ? 0 : (at + (key == GFX_KEY_RIGHT ? 1 : k - 1)) % k;
-        Value args[3] = {vnum(nums[at]), vbool(0), vbool(1)};
+        int num = nums[at] < 0 ? -nums[at] : nums[at];
+        Value book = idx_get(global_v("gBookManager"), "mSelectedBook"), chs = idx_get(book, "mChapters");
+        if (chs.t != T_TABLE) return;
+        /* only the selection (a click on a node, Book:ClickedChapter, also warps Lex there at once; on the pad Cross = Continue does that). SelectChapter
+         * never clears the previous chapter's mSelected (Book:SetupChapter does, after it): without this, Continue still saw the old one (T43). */
+        for (int i = 0; i < table_len(chs.v.h); i++) { Value c = table_get(chs.v.h, vnum(i)); if (c.t == T_TABLE) table_sets(L, c.v.h, "mSelected", vbool(0)); }
+        Value args[3] = {vnum(num), vbool(nums[at] < 0), vbool(1)};
         call_global_m("gBookManager", "SelectChapter", args, 3, NULL);
-        eng_log("map: chapter %d selected", nums[at]);
+        eng_log("map: %s %d selected", nums[at] < 0 ? "mini-game" : "chapter", num);
     } else if (key == GFX_KEY_CROSS || key == GFX_KEY_ENTER || key == GFX_KEY_SPACE) {
         Value eb = idx_get(global_v("gBookManager"), "mDoingEndBookScene");
         if (eb.t == T_BOOL && eb.v.b) {      /* T25: the end-of-book scene waits for a click anywhere (BookManager:MouseUp); the pad has none */
@@ -2246,7 +2288,7 @@ static void cp_draw(Painter *pt, Value g) {
 static void battle_register(void) {
     static const Reg app_b[] = {
         {"MakeTooltip", a_MakeTooltip}, {"BreakupString", a_BreakupString}, {"GetWordWrappedHeight", a_GetWordWrappedHeight}, {"RemoveTooltip", c_noop}, {"EnableTooltips", c_noop}, {"CloseCutScene", c_noop}, {"ClearUpdateBacklog", c_noop},
-        {"CanShowTilePips", c_CanShowTilePips}, {"SmoothScrolling", a_true}, {"Is3DAccelerated", a_true}, {"DoingCurtainTransition", a_DoingCurtainTransition}, {"DoCurtainTransition", a_DoCurtainTransition}, {"ReturnToChapterSelect", a_ReturnToChapterSelect}, {"DoCSToGameTransition", a_DoCSToGameTransition},
+        {"CanShowTilePips", c_CanShowTilePips}, {"SmoothScrolling", a_true}, {"Is3DAccelerated", a_true}, {"DoingCurtainTransition", a_DoingCurtainTransition}, {"DoCurtainTransition", a_DoCurtainTransition}, {"ReturnToChapterSelect", a_ReturnToChapterSelect}, {"DoCSToGameTransition", a_DoCSToGameTransition}, {"DoGenericDialog", a_DoGenericDialog}, {"DoYesNoDialog", a_DoYesNoDialog},
         {"ShowingConversationPanel", a_false}, {"ShowingStatsBook", a_false}, {"RegistryRead", a_RegistryRead}, {"RegistryWrite", c_noop}, {NULL, NULL}};
     add_methods("App", app_b);
     {   /* convpanel.*: the conversation panel (speech boxes with portraits) is C++ in the exe (27 names in its strings, 25 called by the scripts). Not built yet:
@@ -2408,7 +2450,7 @@ void eng_battle_draw(Painter *pt) {
     gx->depth = 0; memset(&gx->st[0], 0, sizeof gx->st[0]);
     gx->st[0].color = (Rgba){255, 255, 255, 255}; gx->st[0].font = -1;
     Value g = g_screen_g;
-    if (g_map) { map_draw(pt, g); cp_draw(real_pt, g); eng_options_draw(real_pt); curtain_draw(real_pt); return; }
+    if (g_map) { map_draw(pt, g); cp_draw(real_pt, g); sd_draw(real_pt); eng_options_draw(real_pt); curtain_draw(real_pt); return; }
     double ph[12]; int np = 0;                       /* T3: phase times, logged when the draw is slow */
 #define PH() (ph[np < 12 ? np++ : 11] = vm_gc_clock ? vm_gc_clock() : 0)
     PH();
@@ -2443,6 +2485,7 @@ void eng_battle_draw(Painter *pt) {
     if (g_levelup_mode && idx_get(global_v("gBattleEngine"), "mLevelupEffect").t == T_TABLE)
         call_global_m("gBattleEngine", "DrawLevelupOverlay", &g, 1, NULL);     /* the level-up screen over the battle (exe string gBattleEngine:DrawLevelupOverlay) */
     cp_draw(real_pt, g);          /* T26: the conversation panel */
+    sd_draw(real_pt);             /* T43: a script dialog */
     bm_draw(real_pt);             /* T9: the battle menu over the paused game */
     eng_options_draw(real_pt);    /* T36: Options over the battle menu */
     curtain_draw(real_pt);        /* the curtain transition, over everything */
