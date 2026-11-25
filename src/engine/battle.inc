@@ -79,6 +79,7 @@ static void bm_open(const char *how);
 int sd_active(void); void sd_mouse(int x, int y, int down); void sd_key(int key); void sd_draw(Painter *pt);   /* sdialog.inc (T43) */
 static int a_DoGenericDialog(VM *Lx, Value *a, int n); static int a_DoYesNoDialog(VM *Lx, Value *a, int n);
 static void quit_to_main_menu(const char *from);
+extern int eng_resume_pending; static void profile_fresh_battle(void);     /* T42: engine.c */
 static int c_CanShowTilePips(VM *Lx, Value *a, int n);   /* T36: options.inc */
 void eng_options_draw(struct Painter *pt); void eng_options_mouse(int x, int y, int down); void eng_options_key(int key); int eng_options_active(void); void eng_options_open(const char *from);
 static void bm_mouse(int x, int y, int down);
@@ -1012,8 +1013,6 @@ static void bm_activate(int i) {
     g_bmenu = BM_CLOSED;
     quit_to_main_menu("battle menu");
 }
-extern int eng_resume_pending;
-static void profile_fresh_battle(void);
 static void quit_to_main_menu(const char *from) {      /* T9 / T40: the profile saved, the curtain closes, the host shows the main menu (eng_battle_quit_wanted) */
     g_quitting = 1;
     /* T42: quit in the middle of a chapter: the scripts' saved game (InGame, CurrentStage, ...) stays and the next Adventure resumes there; from the map or
@@ -1491,11 +1490,20 @@ int eng_battle_start(void) {
             if (k > 0) { eng_log("battle: book %d has no open chapter: book %d", g_book, b); g_book = b; }
         }
         if (k == 0) { Value a3[3] = {vnum(g_book), vbool(1), vbool(0)}; call_global_m("gBookManager", "SelectBookNumber", a3, 3, NULL); }
-        if (eng_debug_chapter > 0) { g_chapter = eng_debug_chapter; eng_debug_chapter = 0; g_minigame = 0; have = 1; eng_log("battle: DEBUG start: chapter %d", g_chapter); }
+        if (eng_debug_chapter > 0) {
+            g_chapter = eng_debug_chapter; eng_debug_chapter = 0; g_minigame = 0; have = 1; eng_log("battle: DEBUG start: chapter %d", g_chapter);
+            if (eng_resume_pending) { eng_resume_pending = 0; profile_fresh_battle(); }     /* T42: a saved battle in progress does not apply to the debug chapter */
+        }
         if (g_minigame && book_chapter(g_chapter, 1).t == T_TABLE) have = 1;      /* T43: a mini-game from the map */
         else g_minigame = 0;
         for (int i = 0; i < k; i++) if (nums[i] == g_chapter) have = 1;
-        if (!have && k > 0) { eng_log("battle: chapter %d is done or not open: chapter %d (the first open one)", g_chapter, nums[0]); g_chapter = nums[0]; }
+        if (!have && k > 0) {
+            eng_log("battle: chapter %d is done or not open: chapter %d (the first open one)", g_chapter, nums[0]); g_chapter = nums[0];
+            if (eng_resume_pending) {       /* T42 */
+                eng_resume_pending = 0; profile_fresh_battle(); eng_log("battle: the saved battle in progress is dropped (not this chapter's)");
+                if (eng_profile_file) eng_profile_write();
+            }
+        }
     }
     {   /* the chapter the map click would select (Book:SelectChapter also moves the map's arrows, which need the map screen): mark chapter 1 selected */
         Value book = idx_get(global_v("gBookManager"), "mSelectedBook"), ch;

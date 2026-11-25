@@ -290,6 +290,7 @@ def tap(gx, gy):
 def menu_run(txt):
     """T9: tap Menu, screenshot; Circle closes it; tap Menu, Up (Quit), Cross, screenshot of 'are you sure?', Up (YES), Cross; the main menu comes back;
     Cross (Adventure) starts a fresh engine and the battle"""
+    time.sleep(6); txt = clear_dialog()       # a chapter's intro dialog (chapter 2's tutorial) would take the taps (2026-11-25)
     mark = len(txt)
     def shot(name): agent("screen", "capture", "--output", "%s/%s.jpg" % (OUT, name), check=False)
     tap(650, 582); time.sleep(1); shot("menu_open")
@@ -306,22 +307,33 @@ def menu_run(txt):
     m2, txt = wait_for(r"battle: start ok.*$|fresh engine FAILED.*$", mark2, 90)
     say("adventure again: %s" % (m2.group(0).split("] ", 1)[-1] if m2 else "no battle start within 90 s"))
     if m2: time.sleep(4); shot("menu_battle_again")
+    r = re.search(r"profile: resuming chapter .*$|saved battle in progress is dropped.*$", txt[mark2:], re.M)     # T42: the next Adventure resumes mid-chapter
+    say("resume: %s" % (r.group(0) if r else "no resume line (the quit was not mid-chapter, or it did not resume)"))
     for l in re.findall(r"^.*(?:MISSING native|FAIL).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
     return 0 if m2 and "start ok" in m2.group(0) else 1
 
 def defeat(board, words, txt):
-    """--defeat: Select (debug mode), Triangle (Lex to a quarter heart), Select again; one short word so the enemy answers; screenshots of the curtain closing,
-    the loading screen and the curtain opening on the restarted chapter"""
+    """--defeat: Select (debug mode), Triangle (Lex to a quarter heart), Select again; one short word so the enemy answers; repeated (up to 5 times: the
+    owner's Lex has defensive treasures, one reply does not always kill him, 2026-11-25) until Lex dies; screenshots of the curtain and the map"""
     mark = len(txt)
-    press("SELECT"); time.sleep(0.5); press("TRIANGLE"); time.sleep(0.5); press("SELECT"); time.sleep(0.5)
-    m, txt = wait_for(r"debug: Lex set to a quarter heart.*", mark, 15)
-    say("defeat: %s" % (m.group(0).split("] ", 1)[-1] if m else "no 'Lex set to a quarter heart' line"))
-    if not m: return 1
-    b = best_word(board, words)
-    val, word, cells = b
-    say("defeat: %s at cells %s" % (word, cells))
-    tap_cells(cells); time.sleep(1.5); press("SQUARE")
-    shots = captures("defeat", 30, 0.4)      # from Square: Lex's attack, the enemy's reply, Lex's death, the curtain closing (the log arrives every 5 s, too late to time this)
+    def shot(name): agent("screen", "capture", "--output", "%s/%s.jpg" % (OUT, name), check=False)
+    for attempt in range(1, 6):
+        m0 = len(txt)
+        press("SELECT"); time.sleep(0.5); press("TRIANGLE"); time.sleep(0.5); press("SELECT"); time.sleep(0.5)
+        m, txt = wait_for(r"debug: Lex set to a quarter heart.*", m0, 15)
+        if not m: say("defeat: no 'Lex set to a quarter heart' line"); return 1
+        val, word, cells = best_word(board, words)
+        say("defeat %d: %s at cells %s" % (attempt, word, cells))
+        tap_cells(cells); time.sleep(1.5); press("SQUARE")
+        ma, txt = wait_for(r"attack over: .*", m0, 40)
+        rb = re.findall(r"refilled: ([A-Z]{16})", txt[m0:])
+        if rb: board = rb[-1]
+        ml, txt = wait_for(r"ReturnToChapterSelect\(Lex lost\)", m0, 20)     # Lex's death runs to the curtain and ReturnToChapterSelect (an enemy's death just moves on)
+        if ml: break
+        say("defeat %d: Lex survived the reply" % attempt)
+    else:
+        say("defeat: Lex survived 5 replies"); return 1
+    shots = captures("defeat", 6, 0.5)       # the curtain over the lost battle, then the map behind it
     m1, txt = wait_for(r"map: up .*", mark, 60)       # the owner (2026-11-25): a defeat goes to the map with the chapter still to pick
     say("defeat: %s" % (m1.group(0).split("] ", 1)[-1] if m1 else "no 'map: up' line within 60 s"))
     if not m1: return 1

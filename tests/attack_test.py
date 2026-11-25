@@ -309,7 +309,11 @@ check(re.search(r"^profile: resuming chapter 1 at enemy 2", after, re.M) is not 
 check(len(ea) == 3 and ea[2] != "3", "T42: Lex's health is kept, not refilled (%s)" % ea[2:])
 outr2 = run("DESCRIPTIONAMLKU", "wait 1;eval return gBattleEngine.mStageNum;eval return gBattleEngine.mEnemyPtr.mName", ["--profile", PROF42])
 check(re.search(r"mStageNum => 2$", outr2, re.M) is not None and "mName => Trojan Warrior" in outr2, "T42: a new start from the saved file is on the Warrior too")
-check(re.search(r"MISSING native|^FAIL", outr + outr2, re.M) is None, "T42: no missing native or script error through the resume")
+outr3 = run("DESCRIPTIONAMLKU", "wait 1;eval profile.Set('CurrentChapter', 6)", ["--profile", PROF42])      # a stale save (found on the Vita: a debug run's chapter 6)
+outr4 = run("DESCRIPTIONAMLKU", "wait 1;eval return gBattleEngine.mStageNum;eval return gBattleEngine.mEnemyPtr.mName", ["--profile", PROF42])
+check("saved battle in progress is dropped" in outr4 and re.search(r"mStageNum => 1$", outr4, re.M) and "mName => Trojan Spearman" in outr4,
+      "T42: a saved battle in a chapter that is not open is dropped: chapter 1 from its first enemy")
+check(re.search(r"MISSING native|^FAIL", outr + outr2 + outr3 + outr4, re.M) is None, "T42: no missing native or script error through the resume")
 
 # 2o2. (T40) the map: Triangle opens Options over it (T36), Circle closes that; Circle (the map's Back, the owner: to the main menu) quits to the main menu
 outb = run("DESCRIPTIONAMLKU", "eval gBattleEngine.mEnemyPtr:SetHealth(0.25, 0.25);autoword;wait 0.6;key enter;wait 12;key cross;wait 6;key triangle;wait 0.2;key circle;wait 0.2;key circle;wait 3",
