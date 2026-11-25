@@ -13,7 +13,7 @@ def main():
     br.say("hut: %s" % (m.group(0).split("] ", 1)[-1] if m else "no 'mini-games unlocked' line"))
     if not m: return 1
     time.sleep(2); shot("hut")
-    mark = len(txt); br.tap(560, 464)
+    mark = len(txt); br.tap(390, 355)
     m, txt = br.wait_for(r"battle: start (ok|FAILED).*", mark, 90)
     br.say("hut: Letter Rip: %s" % (m.group(0) if m else "no battle start line"))
     if not m or "FAILED" in m.group(0): return 1

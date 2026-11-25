@@ -442,7 +442,7 @@ check(re.search(r"MISSING native|^FAIL", out43e, re.M) is None, "T43: no missing
 PROF43f = "build/t43f_profile.dat"
 for f in (PROF43f, PROF43f + ".tmp"):
     if os.path.exists(f): os.remove(f)
-out43f = run("DESCRIPTIONAMLKU", "hut;hutclick 560 464;wait 3;key circle;wait 66;eval return gMiniGame.mEndGameState;wait 6;click 400 300;wait 6", ["--profile", PROF43f])
+out43f = run("DESCRIPTIONAMLKU", "hut;hutclick 390 355;wait 3;key circle;wait 66;eval return gMiniGame.mEndGameState;wait 6;click 400 300;wait 6", ["--profile", PROF43f])
 check(re.search(r"^hut: open \(3 mini-games\)", out43f, re.M) is not None, "T43: the hut lists the three mini-games")
 check(re.search(r"^battle: unlocked mini-game LetterRip", out43f, re.M) is not None and 'DoYesNoDialog "WELCOME!"' in out43f, "T43: Letter Rip from the hut runs in unlocked mode")
 check("mEndGameState => 2" in out43f and re.search(r"^hut: back from the mini-game: open", out43f, re.M) is not None, "T43: its end goes back to the hut")

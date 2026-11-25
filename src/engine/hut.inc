@@ -3,8 +3,10 @@
  * (the same places MiniGame:DrawAboveTiles uses); a box (IMAGE_DIALOG nine-sliced) at 204,130 380x202 with IMAGE_MINIMENU_TITLE at (-25, -60) from it,
  * "Welcome back, <name>!" (FONT_LARGE, red) at the box's y + 70 and "Choose a mini-game to continue!" (FONT_MEDIUM, black) under it, both centred.
  * The buttons are not in the layout: one per main.MINIGAME_REG_TABLE entry (book1_init: Word Master, Letter Rip, Link 'n Spell; mImageStr, 3 cels) and
- * IMAGE_MINIMENU_BTN_MAINMENU (4 cels). Ours, TODO(verify) against a frame of the original: a 2 x 2 grid in the background's lower panel (y 415..590):
- * two games on top, the third and Main Menu under them.
+ * IMAGE_MINIMENU_BTN_MAINMENU (4 cels). Placed from the owner's frame (reference/native/Minigames/TentMenu.jpg, the whole 800x600 screen at 0.8 in a 640x480
+ * video thumbnail: the background and the box's sides line up there), measured on the buttons' orange and the title's edges: the box and its contents sit 16 px
+ * higher than the layout file says (box top 114, title 54), the box grows to y ~465; the games are stacked at x 248, tops 257 / 323 / 389 (step 66, from the buttons' bottom edges); Main
+ * Menu is centred across the box's bottom edge (top 470). TODO(verify) to a pixel against a full-size frame.
  * A game: main.StartMinigameFromMainMenu(class) in a fresh engine behind the curtain (the host's Adventure path: eng_hut_picked, then eng_battle_start runs it);
  * its end: gCApp:UnlockedMiniGameComplete -> the curtain closes -> gMiniGame:Cleanup -> gCApp:DoHighScoreScreenFromMG (the high-score screen is not built:
  * logged) -> back to the hut (eng_minigame_back_to_hut). */
@@ -12,12 +14,11 @@
 static struct { int open, n, sel, down, picked; char cls[HUT_MAXG][32], img[HUT_MAXG][48]; PamAnim *lex, *moxie; } g_hut;
 static int g_back_to_hut;
 int eng_hut_active(void) { return g_hut.open; }
+#define HUT_BOX_Y 114          /* the owner's frame (the layout file: 130) */
+#define HUT_BOX_H 352          /* the layout's 202, grown to hold the buttons (the owner's frame) */
 static void hut_btn_rect(int i, int *x, int *y, int *w, int *h) {
-    *w = 290; *h = 64;
-    if (i == g_hut.n) { *w = 244; *h = 52; }                       /* Main Menu */
-    int col = i % 2, row = i / 2;
-    *x = col == 0 ? 95 : 415; *y = 432 + row * 78;
-    if (i == g_hut.n) { *x = 415 + (290 - 244) / 2; *y = 432 + 78 + 6; }
+    if (i == g_hut.n) { *w = 244; *h = 52; *x = 400 - 122; *y = 470; return; }   /* Main Menu */
+    *w = 290; *h = 64; *x = 248; *y = 257 + 66 * i;
 }
 static void hut_anims(void) {
     char err[200];
@@ -50,12 +51,12 @@ void eng_hut_draw(Painter *pt) {
     if (bg) pt->blit(pt, "IMAGE_MINIMENU_PLAIN_BG", bg, 0, 0, bg->w, bg->h, 0, 0, NULL);
     if (g_hut.lex) pam_anim_draw(g_hut.lex, pt, -165, -20, NULL);
     if (g_hut.moxie) pam_anim_draw(g_hut.moxie, pt, 570, 100, NULL);
-    draw_nine(pt, "IMAGE_DIALOG", 204, 130, 380, 202);
+    draw_nine(pt, "IMAGE_DIALOG", 204, HUT_BOX_Y, 380, HUT_BOX_H);
     const Image *ti = eng_image("IMAGE_MINIMENU_TITLE", NULL, NULL);
-    if (ti) pt->blit(pt, "IMAGE_MINIMENU_TITLE", ti, 0, 0, ti->w, ti->h, 204 - 25, 130 - 60, NULL);
+    if (ti) pt->blit(pt, "IMAGE_MINIMENU_TITLE", ti, 0, 0, ti->w, ti->h, 204 - 25, HUT_BOX_Y - 60, NULL);
     char w[64]; snprintf(w, sizeof w, "Welcome back, %s!", g_um_cur >= 0 ? g_um[g_um_cur].name : "Lex");
-    bm_text(pt, "FONT_LARGE", w, 400, 130 + 70 + 10, (Rgba){255, 0, 0, 255});
-    bm_text(pt, "FONT_MEDIUM", "Choose a mini-game to continue!", 400, 130 + 70 + 50, (Rgba){0, 0, 0, 255});
+    bm_text(pt, "FONT_LARGE", w, 400, 191, (Rgba){255, 0, 0, 255});
+    bm_text(pt, "FONT_MEDIUM", "Choose a mini-game to continue!", 400, 215, (Rgba){0, 0, 0, 255});
     for (int i = 0; i <= g_hut.n; i++) {
         int x, y, bw, bh; hut_btn_rect(i, &x, &y, &bw, &bh);
         int over = i == g_hut.sel || (g_mx >= x && g_mx < x + bw && g_my >= y && g_my < y + bh);
