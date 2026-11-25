@@ -1012,8 +1012,14 @@ static void bm_activate(int i) {
     g_bmenu = BM_CLOSED;
     quit_to_main_menu("battle menu");
 }
+extern int eng_resume_pending;
+static void profile_fresh_battle(void);
 static void quit_to_main_menu(const char *from) {      /* T9 / T40: the profile saved, the curtain closes, the host shows the main menu (eng_battle_quit_wanted) */
     g_quitting = 1;
+    /* T42: quit in the middle of a chapter: the scripts' saved game (InGame, CurrentStage, ...) stays and the next Adventure resumes there; from the map or
+     * after the battle ended it goes (the next Adventure starts the chapter picked by the scripts) */
+    if (!g_map && !g_battle_over) eng_resume_pending = 1;
+    else { eng_resume_pending = 0; profile_fresh_battle(); }
     int rc = eng_profile_file ? eng_profile_write() : 0;
     eng_log("%s: quit to the main menu (profile %s); the curtain closes", from, eng_profile_file ? (rc == 0 ? "saved" : "NOT saved") : "in memory only");
     curtain_close();
@@ -1505,6 +1511,7 @@ int eng_battle_start(void) {
         eng_log("battle: DEBUG start: enemy %d of the chapter (CurrentStage %d, InGame true)", eng_debug_stage, eng_debug_stage);
     }
     eng_debug_stage = 0;
+    eng_resume_pending = 0;      /* T42: a kept battle is used once */
     eng_log("battle 2/4: gBookManager:StartGame()");
     if (call_global_m("gBookManager", "StartGame", NULL, 0, &out) < 0) return -1;
     if (!g_board_made && board_make() < 0) return -1;           /* normally made with the battle screen (StartLoadChapterResources) */
@@ -1765,9 +1772,9 @@ static int a_DoCurtainTransition(VM *Lx, Value *a, int n) {   /* (self, close, c
 }
 static int a_DoingCurtainTransition(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(curtain_state() != CURTAIN_OPEN)); }
 /* gCApp:ReturnToChapterSelect(lexWon, fromOptions, dontPlayMusic, returningFromMM): the C++ swapped the battle screen for the map (BookManager's widget) and
- * called gBookManager:ReturnToChapterSelect with the same arguments. A loss restarts the chapter behind the closed curtain (the owner, 2026-11-20: the
- * host sees eng_battle_restart_wanted, restarts the engine and opens the curtain on the chapter's first enemy). A win goes to the map (the owner,
- * 2026-11-21: the map, the hall of treasure, the next chapter; TASKS.md T10): map_enter, once the curtain is closed. */
+ * called gBookManager:ReturnToChapterSelect with the same arguments. Both a win and a loss go to the map (map_enter, once the curtain is closed). A win
+ * (the owner, 2026-11-21): the map, the hall of treasure, the next chapter (TASKS.md T10). A loss (the owner, 2026-11-25, replacing the restart of
+ * 2026-11-20): the map with the lost chapter still the one to pick (the script's ChapterCompleted(lex_won = false) leaves it open), then the hall. */
 static int g_rtcs_n;
 static void map_reenter(Value *args, int nargs);
 static int a_ReturnToChapterSelect(VM *Lx, Value *a, int n) {
@@ -1777,11 +1784,11 @@ static int a_ReturnToChapterSelect(VM *Lx, Value *a, int n) {
         map_reenter(n > 1 ? a + 1 : NULL, n > 1 ? (n - 1 > 4 ? 4 : n - 1) : 0);
         return 0;
     }
-    g_battle_over = won ? 2 : 1;
+    g_battle_over = 2;      /* a loss too: the map with the chapter still selected, Continue, the hall (the owner, 2026-11-25) */
     g_rtcs_n = 0;
     Table *keep = vm_newtable(); table_sets(L, L->registry, "eng_rtcs", vtab(keep));     /* the arguments, rooted until map_enter */
     for (int i = 1; i < n && i <= 4; i++) table_set(L, keep, vnum(g_rtcs_n++), a[i]);
-    eng_log("battle over: ReturnToChapterSelect(%s): %s", won ? "Lex won" : "Lex lost", won ? "the map comes up behind the curtain" : "the chapter restarts behind the curtain");
+    eng_log("battle over: ReturnToChapterSelect(%s): %s", won ? "Lex won" : "Lex lost", "the map comes up behind the curtain");
     return 0;
 }
 

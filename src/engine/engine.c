@@ -1462,8 +1462,22 @@ int eng_profile_load(const char *data, size_t len) {
  * the keys of a battle in progress are dropped (the battle restarts from the chapter's first enemy) and Lex starts with full health. ---- */
 const char *eng_profile_file;
 #define PROF_MAGIC "BWVITA-PROFILE 1\n"
+/* T42 (the owner, 2026-11-25: quitting mid-chapter resumes at the same enemy): a battle quit from the battle menu, or a saved profile whose InGame is true,
+ * keeps the keys of the battle in progress once: the scripts' own saved game (BattleEngine sets CurrentChapter/CurrentStage/InGame at each enemy,
+ * main.SaveUserData adds Lex's health and the enemy's; main.LoadLexData and Book:LoadChapterResources read them back, as the debug start does). The
+ * chapter comes from CurrentChapter. Not for a mini-game (InMiniGame). The quit from the map, a defeat and the map's Continue start fresh. */
+int eng_resume_pending;       /* set by the profile file's load and the battle menu's quit; cleared when a battle starts (eng_battle_start) */
+static int profile_resume(void) {
+    Value ig = table_gets(store(), "InGame"), ch = table_gets(store(), "CurrentChapter"), mg = table_gets(store(), "InMiniGame");
+    if (!eng_resume_pending || !(ig.t == T_BOOL && ig.v.b) || ch.t != T_NUM || (mg.t == T_BOOL && mg.v.b)) return 0;
+    Value st = table_gets(store(), "CurrentStage");
+    eng_log("profile: resuming chapter %d at enemy %g (the saved game: InGame true)", (int)ch.v.n, st.t == T_NUM ? st.v.n : 1.0);
+    g_chapter = (int)ch.v.n; g_minigame = 0;
+    return 1;
+}
 static void profile_fresh_battle(void) {
     static const char *const drop[] = {"CurrentStage", "InGame", "GridState", "PreHPHealth", NULL};
+    if (profile_resume()) return;          /* T42: the battle in progress stays, with Lex's saved health */
     for (int i = 0; drop[i]; i++) table_sets(L, store(), drop[i], NILV);
     Value mh = table_gets(store(), "MaxHealth");
     if (mh.t == T_NUM && mh.v.n > 0) table_sets(L, store(), "Health", mh);
@@ -1505,6 +1519,7 @@ int eng_profile_read(void) {
         return -1;
     }
     free(d);
+    eng_resume_pending = 1;          /* T42: a battle left in progress (InGame) resumes; otherwise the keys go */
     profile_fresh_battle();
     g_prof_ok = 1;
     eng_log("profile: loaded %s (%lu bytes)", eng_profile_file, (unsigned long)len);

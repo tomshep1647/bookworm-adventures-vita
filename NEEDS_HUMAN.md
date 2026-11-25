@@ -52,7 +52,7 @@ Options screen, the user list, "Really quit?", the loading curtain, a battle, th
    Mine now runs on the Vita (build/device/tome_2_open.jpg, tome_3_down2.jpg). One question for your screenshot: when the Tome opens, is the first
    creature's page already filled in, or is the right page empty until you pick one? Mine opens empty (the script only highlights row 0).
 7. **Hall of Fame** (T46): each of its pages (adventure, arena, mini-games).
-8. **Book 3's ending** (T47): it plays a Flash movie, images/cutscenes/Book3End.swf, which is not in main.pak (nor Book2Intro.swf). Please look in
+8. ~~**Book 3's ending**~~ (T47): received 2026-11-25 (four .swf in input/). Was: it plays a Flash movie, images/cutscenes/Book3End.swf, which is not in main.pak (nor Book2Intro.swf). Please look in
    your PC install's images/cutscenes folder for .swf files and copy any into input/. A clip of the ending still helps.
 
 ## B. Clips (short phone videos are fine)
@@ -60,9 +60,9 @@ Options screen, the user list, "Really quit?", the loading curtain, a battle, th
 10. **An overkill** (T23): optional now (your description is in), a clip would confirm the speeds.
 
 ## C. Questions
-11. After chapter 1, did the hall of treasure come up, or chapter 2 straight away? (T29; the scripts say only with more than 3 treasures.)
-12. Quitting in the middle of a chapter and coming back: did the original resume at the same enemy? (T42)
-13. The app's name and icon on the Vita home screen (T49): keep "Bookworm Adventures Deluxe"? Use the game's own logo for the icon/LiveArea?
+11. Answered 2026-11-25 (on a defeat: the map, the same location, then the hall to pick 3). Still open: after chapter 1, did the hall of treasure come up, or chapter 2 straight away? (T29; the scripts say only with more than 3 treasures.)
+12. ~~Answered 2026-11-25: yes, the same enemy (T42 built).~~ Quitting in the middle of a chapter and coming back: did the original resume at the same enemy? (T42)
+13. ~~Answered 2026-11-25: yes, the game's name and logo (T49).~~ The app's name and icon on the Vita home screen (T49): keep "Bookworm Adventures Deluxe"? Use the game's own logo for the icon/LiveArea?
 
 ## D. On the Vita, when it is charged (your eyes and ears)
 14. The intro (Lex eating LOADING), a story dialog, the battle menu, an overkill, the new letters: anything off?

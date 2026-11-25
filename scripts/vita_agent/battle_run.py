@@ -179,8 +179,8 @@ def main():
         board = rb[-1]
         if re.search(r"battle state: ATTACK -> DYING", txt[mark:]):
             m_l, txt = wait_for(r"ReturnToChapterSelect\(Lex lost\)|RESTART_BATTLE -> (IDLE|END_CHAPTER)", mark, 20)
-            if m_l and "Lex lost" in m_l.group(0):          # DYING is Lex's death too: the chapter restarts behind the curtain
-                say("turn %d: Lex died (the chapter restarts)" % turn); return 1
+            if m_l and "Lex lost" in m_l.group(0):          # DYING is Lex's death too: the map comes up behind the curtain
+                say("turn %d: Lex died (the map comes up)" % turn); return 1
             dead += 1
             say("turn %d: the enemy died (%d of %d); capturing the stage change" % (turn, dead, ENEMIES))
             shots = captures("stage%s" % ("" if dead == 1 else "%d" % dead), 16, 0.6)
@@ -321,10 +321,16 @@ def defeat(board, words, txt):
     val, word, cells = b
     say("defeat: %s at cells %s" % (word, cells))
     tap_cells(cells); time.sleep(1.5); press("SQUARE")
-    shots = captures("defeat", 40, 0.4)      # from Square: Lex's attack, the enemy's reply, Lex's death, the curtain, the loading screen, the opening (the log arrives every 5 s, too late to time this)
-    m2, txt = wait_for(r"battle: chapter restarted.*", mark, 60)
-    say("defeat: %s; %d screenshots" % (m2.group(0).split("] ", 1)[-1] if m2 else "no 'chapter restarted' line within 60 s", len(shots)))
-    for l in re.findall(r"^.*(?:battle over|restart|MISSING native|FAIL).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
+    shots = captures("defeat", 30, 0.4)      # from Square: Lex's attack, the enemy's reply, Lex's death, the curtain closing (the log arrives every 5 s, too late to time this)
+    m1, txt = wait_for(r"map: up .*", mark, 60)       # the owner (2026-11-25): a defeat goes to the map with the chapter still to pick
+    say("defeat: %s" % (m1.group(0).split("] ", 1)[-1] if m1 else "no 'map: up' line within 60 s"))
+    if not m1: return 1
+    time.sleep(3); shot("defeat_map")
+    mark2 = len(txt)
+    press("CROSS")                            # Continue: Lex warps, the curtain, the chapter again (the hall first with more than 3 treasures)
+    m2, txt = wait_for(r"battle: chapter restarted.*", mark2, 90)
+    say("defeat: %s; %d screenshots" % (m2.group(0).split("] ", 1)[-1] if m2 else "no 'chapter restarted' line within 90 s", len(shots)))
+    for l in re.findall(r"^.*(?:battle over|map: |restart|MISSING native|FAIL).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
     time.sleep(2)
     captures("after_restart", 3, 0.5)
     return 0 if m2 else 1

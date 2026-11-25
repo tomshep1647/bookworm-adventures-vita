@@ -127,14 +127,16 @@ check(re.search(r"^curtain: closing, then gBattleEngine:CurtainCallbackRTCS", ou
 check(re.search(r"^battle over: ReturnToChapterSelect\(Lex lost\)", out, re.M) is not None, "T4: the callback runs ReturnToChapterSelect for a loss and the battle stops")
 check(re.search(r"MISSING native", out) is None, "T4: no MISSING native reached through Lex's death")
 
-# 2f'. (the owner, 2026-11-20) a defeat restarts the chapter: the curtain stays closed, the engine restarts behind it, the curtain opens on stage 1 with Lex at
-#      full hearts, and the restarted battle plays (one attack)
-out = run("DSBTUBRRAOJUUTIA", "eval gBattleEngine.mPlayerPtr:SetHealth(0.25, 3);wait 0.3;" + cl + ";wait 0.5;key enter;wait 10;eval return gBattleEngine.mStageNum;"
-          "eval return gBattleEngine.mEnemyPtr.mName;" + H + ";autoword;wait 0.6;key enter;wait 10")
+# 2f'. (the owner, 2026-11-25; replaces the restart of 2026-11-20) a defeat goes to the map: the curtain opens on the map with chapter 1 still the one to
+#      pick, Cross = Continue warps Lex, the engine restarts on chapter 1 (the hall only with more than 3 treasures), stage 1, Lex at full hearts, and it plays
+out = run("DSBTUBRRAOJUUTIA", "eval gBattleEngine.mPlayerPtr:SetHealth(0.25, 3);wait 0.3;" + cl + ";wait 0.5;key enter;wait 10;key cross;wait 10;"
+          "eval return gBattleEngine.mStageNum;eval return gBattleEngine.mEnemyPtr.mName;" + H + ";autoword;wait 0.6;key enter;wait 10")
 ev = re.findall(r"^eval: return .* => (.*)$", out, re.M)
-check(re.search(r"^restart: the chapter restarted, the curtain opens", out, re.M) is not None, "restart: Lex's defeat restarts the chapter behind the curtain")
-check(ev[-3:] == ["1", "Trojan Spearman", "3"], "restart: stage 1, the Spearman, Lex at 3 hearts: %s" % ev[-3:])
-check(len(re.findall(r"^attack over: ", out, re.M)) == 2, "restart: the restarted battle plays (an attack after the restart ends)")
+check(re.search(r"^map: up \(gBookManager:ReturnToChapterSelect: 1 chapter\(s\) open\)", out, re.M) is not None, "defeat: the map comes up with chapter 1 open")
+check(re.search(r"^map: DoCSToGameTransition: chapter 1, the curtain closes", out, re.M) is not None, "defeat: Continue on the map picks chapter 1 again")
+check(ev[-3:] == ["1", "Trojan Spearman", "3"], "defeat: stage 1, the Spearman, Lex at 3 hearts: %s" % ev[-3:])
+check(len(re.findall(r"^attack over: ", out, re.M)) == 2, "defeat: the chapter plays again (an attack after the map ends)")
+check(re.search(r"MISSING native|^FAIL", out, re.M) is None, "defeat: no MISSING native or script error through the map")
 
 # 2g. (T5) Spearman then Warrior to the end, played naturally (the best 3-letter word each turn, no health set): after the Spearman's death the arena moves on
 #     to the Warrior (stage 2), whose death brings stage 3. Found this way: Attack stayed grey for the whole second stage (Purify disables it after a win when
@@ -288,6 +290,26 @@ mt = re.search(r"^tome: open \((\d+) lines, row (\d+) selected\)", outt, re.M)
 check(mt is not None and int(mt.group(1)) > 100, "T45: the Tome opens with the bestiary's lines (%s)" % (mt.group(1) if mt else None))
 check("tome: layout data/layout_bestiary.xml" in outt and "tome: closed" in outt and "tomekey: circle (open 0)" in outt, "T45: the bestiary layout; Circle closes it")
 check(re.search(r"MISSING native|^FAIL", outt, re.M) is None and os.path.exists("build/tome_test.png"), "T45: no missing native or script error; a frame drawn")
+
+# 2o3. (T42, the owner 2026-11-25: quitting mid-chapter resumes at the same enemy) the Spearman beaten, the Warrior up, Quit To Main Menu: the next Adventure
+#      (a fresh engine) is on the Warrior, and so is a new start from the saved file; Lex keeps his health. A quit from the map does not resume (2o2).
+PROF42 = "build/t42_profile.dat"
+for f in (PROF42, PROF42 + ".tmp"):
+    if os.path.exists(f): os.remove(f)
+T = "autoword;wait 0.6;key enter;wait 12;eval return gBattleEngine.mEnemyPtr.mName"
+outr = run("DESCRIPTIONAMLKU", "eval gBattleEngine.mPlayerPtr:SetHealth(2.5, 3);eval gBattleEngine.mEnemyPtr:SetHealth(0.25);" + T + ";" + T + ";eval return gBattleEngine.mStageNum;"
+           "click 650 582;key up;key cross;key up;wait 0.2;key cross;wait 3;eval return gBattleEngine.mStageNum;eval return gBattleEngine.mEnemyPtr.mName;" + H,
+           ["--profile", PROF42])
+evr = re.findall(r"^eval: return (gBattleEngine\.\S+) => (.*)$", outr, re.M)
+after = outr.split("quit: back to the main menu")[-1] if "quit: back to the main menu" in outr else ""
+ea = re.findall(r"^eval: return gBattleEngine\.\S+ => (.*)$", after, re.M)
+check(("gBattleEngine.mStageNum", "2") in evr, "T42: the Spearman beaten, stage 2 before the quit (%s)" % evr[:4])
+check(re.search(r"^profile: resuming chapter 1 at enemy 2", after, re.M) is not None and ea[:2] == ["2", "Trojan Warrior"],
+      "T42: after Quit To Main Menu the next Adventure resumes on the Warrior (%s)" % ea)
+check(len(ea) == 3 and ea[2] != "3", "T42: Lex's health is kept, not refilled (%s)" % ea[2:])
+outr2 = run("DESCRIPTIONAMLKU", "wait 1;eval return gBattleEngine.mStageNum;eval return gBattleEngine.mEnemyPtr.mName", ["--profile", PROF42])
+check(re.search(r"mStageNum => 2$", outr2, re.M) is not None and "mName => Trojan Warrior" in outr2, "T42: a new start from the saved file is on the Warrior too")
+check(re.search(r"MISSING native|^FAIL", outr + outr2, re.M) is None, "T42: no missing native or script error through the resume")
 
 # 2o2. (T40) the map: Triangle opens Options over it (T36), Circle closes that; Circle (the map's Back, the owner: to the main menu) quits to the main menu
 outb = run("DESCRIPTIONAMLKU", "eval gBattleEngine.mEnemyPtr:SetHealth(0.25, 0.25);autoword;wait 0.6;key enter;wait 12;key cross;wait 6;key triangle;wait 0.2;key circle;wait 0.2;key circle;wait 3",
