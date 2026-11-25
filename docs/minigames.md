@@ -79,3 +79,6 @@ minigame.inc "the pad in a mini-game": a cursor over the live tiles moved by pos
 Up back. Cross: dialog / hint / the end scene's click anywhere / the button / a click on the tile; Circle: the word's last letter clicked away
 (mSelectedTiles, Word Master's current line); Triangle: the original's right click (MouseDown click_count -1, every game clears the word); Square: Submit.
 Greyed tiles (mDisabled) are skipped; the first press lands on the pool, not Word Master's given letter. attack_test 2v6.
+Ran on the Vita (driven by the agent, 2026-11-25, `scripts/vita_agent_test.sh --start 1:100:1 --minigame --pad`, buttons only): Letter Rip on SELECTION, Cross on
+the welcome and the three hints, Right/Cross picked S L E (the frame moved off each greyed letter), Circle took back E, Triangle cleared, Down to Menu
+(Submit grey), Up back, the clock out, Cross on the end scene -> the map.

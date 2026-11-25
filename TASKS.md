@@ -317,7 +317,8 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
   scripts/vita_agent/tome_check.sh): tapped from the menu, 162 lines, Down picked Alexander (pam, hearts, skill, lore), Right paged to the Chimera,
   Circle back to the menu. Opens with row 0 highlighted and the right page empty (the script's SelectIndex(0) only; TODO(verify) with A6). Opening
   takes 3.5 s on the Vita (one frame: the script's list build + the first page's loads); worth a loading cue or a faster build later.
-- T46. Hall of Fame (data/hof_*.xml). Needs: A7.
+- T46. Hall of Fame (data/hof_*.xml: adventure / arena / mini-games tabs). Needs: A7 (the owner, 2026-11-25: screenshots coming; none in reference/native yet).
+- T44 is left out (the owner, 2026-11-25: "leave the arena").
 - T47. Book 2 -> 3 and Book 3's ending (DoEndGame, Book3End). The owner put intro.swf, Book2Intro.swf, Book3Intro.swf, Book3End.swf in input/ (2026-11-25):
   Flash 7, 640x480, vector only (shapes, morph shapes, sprites, text; no bitmaps, no sound tags), 30-60 fps, 512-1920 frames. [built 2026-11-25]
   Our renderer tools/swfrender.c (the sandbox refused installing Rust/Java for Ruffle) -> make cutscenes: H.264 640x480 at 30 fps (the Vita's player
