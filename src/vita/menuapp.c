@@ -35,6 +35,7 @@ int menuapp_battle_enabled = 1;   /* tests/vitamenu.c turns it off: it taps Adve
 static double g_quit_at;      /* T30: quit once "Don't leave me!" has played (or after 3 s) */
 static int g_want_battle;     /* Adventure was activated: the next frame starts the first battle (map and loading screen skipped) */
 static int g_engine_used;
+static int g_in_battle;      /* T43: mirrors the loop's in_battle (the debug Square works on the main menu only) */
 static char g_debug_gem[32];  /* T51: the debug start's gem for the whole board */     /* T9: a battle ran and was quit to the main menu: the next Adventure starts a fresh engine (eng_restart) */
 static void activate(int b) {
     if (b < 0) return;
@@ -42,6 +43,11 @@ static void activate(int b) {
     if (b == MM_OPTIONS) { eng_options_open("the main menu"); return; }   /* T36 */
     if (b == MM_CHANGE_USER) { eng_users_open(); return; }               /* T38 */
     if (b == MM_TOME) { if (eng_tome_open() != 0) log_line("tome: could not open"); return; }   /* T45 */
+    if (b == MM_MINIGAMES) {      /* T43: the hut once Book 2 is done (profile UnlockedMiniGames); locked, the menu's own scroll says so */
+        char o[64]; eng_eval("return profile.Get('UnlockedMiniGames', false)", o, sizeof o);
+        if (!strcmp(o, "true")) { if (eng_hut_open() != 0) log_line("hut: could not open"); } else log_line("mini-games: locked (UnlockedMiniGames is %s)", o);
+        return;
+    }
     if (b == MM_QUIT) { eng_reallyquit_open(); return; }   /* T37: "Really Quit?" first */
     if (b == MM_ADVENTURE && menuapp_battle_enabled && !g_want_battle) { g_want_battle = 1; curtain_close(); }   /* the battle loads once the curtain is closed */
 }
@@ -54,6 +60,12 @@ void menuapp_debug_weak_enemy(void) {     /* T15: debug mode, Circle: the enemy 
     char o[200];
     int r = eng_eval("gBattleEngine.mEnemyPtr:SetHealth(0.25, gBattleEngine.mEnemyPtr.mMaxHealth)", o, sizeof o);
     log_line("debug: the enemy set to a quarter heart%s%s", r == 0 ? "" : ": ", r == 0 ? "" : o);
+}
+void menuapp_debug_unlock_minigames(void) {     /* debug mode, Square on the main menu: the mini-games unlocked (profile UnlockedMiniGames) and the hut open (T43) */
+    char o[200];
+    if (g_in_battle || g_want_battle) { gfx_post_key(GFX_KEY_SQUARE); return; }   /* in a battle Square stays Attack */
+    int r = eng_eval("profile.Set('UnlockedMiniGames', true)", o, sizeof o);
+    log_line("debug: mini-games unlocked%s%s; the hut: %s", r == 0 ? "" : ": ", r == 0 ? "" : o, eng_hut_open() == 0 ? "open" : "could not open");
 }
 void menuapp_debug_low_health(void) {
     char o[200];
@@ -460,7 +472,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
                 else if (ev.type == GFX_EV_KEY) eng_battle_key(ev.key);
             }
         }
-        else while (gfx_poll(&ev) != GFX_EV_NONE) { if (ev.type == GFX_EV_QUIT) g_quit = 1; else if (eng_tome_active()) modal_event(&ev, eng_tome_mouse, eng_tome_key); else if (eng_users_active()) modal_event(&ev, eng_users_mouse, eng_users_key); else if (eng_reallyquit_active()) modal_event(&ev, eng_reallyquit_mouse, eng_reallyquit_key); else if (eng_options_active()) modal_event(&ev, eng_options_mouse, eng_options_key); else if (!g_want_battle) activate(handle(&m, &ev)); }   /* no menu input while the curtain closes */
+        else while (gfx_poll(&ev) != GFX_EV_NONE) { if (ev.type == GFX_EV_QUIT) g_quit = 1; else if (eng_hut_active()) modal_event(&ev, eng_hut_mouse, eng_hut_key); else if (eng_tome_active()) modal_event(&ev, eng_tome_mouse, eng_tome_key); else if (eng_users_active()) modal_event(&ev, eng_users_mouse, eng_users_key); else if (eng_reallyquit_active()) modal_event(&ev, eng_reallyquit_mouse, eng_reallyquit_key); else if (eng_options_active()) modal_event(&ev, eng_options_mouse, eng_options_key); else if (!g_want_battle) activate(handle(&m, &ev)); }   /* no menu input while the curtain closes */
         if (g_quit) break;
         if (g_want_battle && !in_battle && curtain_state() == CURTAIN_CLOSED) {
             g_want_battle = 0;
@@ -520,7 +532,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
             }
             loading_frame(1.0);
             curtain_open();             /* opens onto the fight (the battle draws and moves it from here) */
-            in_battle = 1;
+            in_battle = 1; g_in_battle = 1;
             log_flush("battle start");
             log_set_buffered(5.0);
             bw_reset(&bw);
@@ -542,10 +554,11 @@ int menuapp_run(const MenuAppCfg *cfg) {
             if (eng_battle_quit_wanted()) {         /* T9: Quit To Main Menu was confirmed and the curtain is closed: the main menu, the curtain opens on it */
                 log_line("battle: quit to the main menu after %d battle frames", bframes);
                 log_flush("quit to menu");
-                in_battle = 0; g_engine_used = 1; pf.valid = 0;
+                in_battle = 0; g_in_battle = 0; g_engine_used = 1; pf.valid = 0;
                 gfx_painter_scene(&gp, "mainmenu", TEX_BUDGET);     /* the battle's textures go; the menu's upload again */
                 eng_cursor_overlay = 0;
                 m.focus = mm_default_focus(&m);
+                if (eng_minigame_back_to_hut()) { eng_battle_quit_reset(); if (eng_hut_open() != 0) log_line("hut: could not open"); }   /* T43: after an unlocked mini-game */
                 curtain_open();
                 log_set_buffered(5.0);
                 frame_start = cfg->now(); last_anim = frame_start;
@@ -612,7 +625,9 @@ int menuapp_run(const MenuAppCfg *cfg) {
         gfx_painter_frame(&gp);
         gfx_clear(0, 0, 0);
         if (eng_tome_active()) { eng_tome_update(); eng_tome_draw(&gp.base); }   /* T45: the Tome over the whole screen */
+        else if (eng_hut_active()) { eng_hut_update(1.0 / 60); eng_hut_draw(&gp.base); }   /* T43: the mini-games menu */
         else mm_paint(&m, &gp.base);
+        if (eng_hut_picked() && !g_want_battle) { g_want_battle = 1; curtain_close(); }   /* T43: a game from the hut: the battle path starts it (unlocked mode) */
         eng_options_draw(&gp.base);      /* T36 */
         eng_reallyquit_draw(&gp.base);   /* T37 */
         eng_users_tick(); eng_users_draw(&gp.base);   /* T38 */

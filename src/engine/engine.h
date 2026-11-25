@@ -67,6 +67,7 @@ void eng_audio_tick(double dt);
 void eng_seed_random(unsigned long seed);            /* T32: the letters and sexy.NextRand; the tests keep the fixed default */
 int eng_play_sound(const char *global);             /* T30: a SOUND_* by name (the C++ screens); 1 if it plays */
 int eng_sound_playing(const char *global);                     /* T30: delayed/chained sounds and the music queue; every frame */
+void eng_battle_quit_reset(void);
 int eng_battle_quit_wanted(void);                   /* T9: the battle menu's Quit To Main Menu was confirmed and the curtain is closed: the host shows the main menu; the next
                                                      * Adventure needs a fresh engine (eng_restart) */
 int eng_battle_menu_open(void);                     /* T9: 0 closed, 1 the menu, 2 "are you sure?" */
@@ -125,7 +126,11 @@ void eng_battle_fix_board(const char *letters16);   /* tests and screenshots: us
 int eng_battle_word(char *out, int outsz, int *valid, int *attack_lit);
 int eng_dict_check(const char *word);               /* 1 if the word (3+ letters) is in data/compressed.txt */
 int eng_dump_data(const char *path);      /* tools/battle_data.py: creatures, effects, items, treasures, constants as JSON */
-int eng_eval(const char *code, char *out, int outsz);   /* debugging: run a Lua chunk, first result as text */
+int eng_eval(const char *code, char *out, int outsz);
+/* T43: the mini-games menu (the hut, over the main menu) and unlocked mode: eng_hut_picked() once a game is chosen (the host closes the curtain and starts the
+ * battle path, which runs it); after the game the quit path is taken and eng_minigame_back_to_hut() says to open the hut again */
+int eng_hut_open(void); int eng_hut_active(void); void eng_hut_update(double dt); void eng_hut_draw(struct Painter *pt); void eng_hut_mouse(int x, int y, int down);
+void eng_hut_key(int key); int eng_hut_picked(void); int eng_minigame_back_to_hut(void); int eng_minigame_active(void);   /* debugging: run a Lua chunk, first result as text */
 typedef struct { unsigned long frames, ticks, dropped, snapped; double tick_s, tick_worst_s, update_s; } EngBattleStats;   /* since the last reset; times need vm_gc_clock; snapped: frames counted as whole 60 Hz frames (ticksched.h) */
 int eng_battle_preload(struct Painter *pt);        /* decode and upload the scene's images, one frame, one collection; call after eng_battle_start, before the loop */
 void eng_battle_reset_clock(void);                 /* after loading: forget owed time */

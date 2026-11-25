@@ -1015,7 +1015,7 @@ static int c_SetState(VM *Lx, Value *a, int n);
 static int c_GetState(VM *Lx, Value *a, int n);
 static int c_GetWidget(VM *Lx, Value *a, int n);
 static int c_noop(VM *Lx, Value *a, int n);
-static void battle_register(void); static void minigame_register(void);
+static void battle_register(void); static void minigame_register(void); static void hut_register(void);
 static int g_SetScale(VM *Lx, Value *a, int n);
 static int g_DrawImageTiled(VM *Lx, Value *a, int n);
 static int g_DrawImageBox(VM *Lx, Value *a, int n);
@@ -1156,6 +1156,7 @@ static void register_all(void) {
 
     battle_register();
     minigame_register();
+    hut_register();
     eng_log("resources: %d IMAGE_, %d FONT_, %d SOUND_ globals from resources.xml", ni, nf, ns);
 }
 
@@ -1288,6 +1289,7 @@ int eng_call(const char *path, Value *out) {
 #include "statsbook.inc"
 #include "sdialog.inc"
 #include "minigame.inc"
+#include "hut.inc"
 
 int eng_boot(void) {
     int failed = 0;

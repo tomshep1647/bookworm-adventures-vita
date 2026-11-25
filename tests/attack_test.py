@@ -436,6 +436,17 @@ check(re.search(r"^mini-game: StartMiniGame\(LinkNSpell\): 5 x 5 tiles", out43e,
 check("GetWordFromTiles() => BAD" in out43e and "mNumWordsSpelled => 1" in out43e and "mTiles[1][3].mLevel => 1" in out43e, "T43: BAD submitted, its tiles turn silver")
 check("mEndGameState => 2" in out43e and re.search(r"^mini-game: LinkNSpell over, back to the map", out43e, re.M) is not None, "T43: the time runs out, a click: the map")
 check(re.search(r"MISSING native|^FAIL", out43e, re.M) is None, "T43: no missing native or script error through Link 'n Spell")
+# 2v5. (T43 step 6) the hut (the main menu's mini-games): its three games from main.MINIGAME_REG_TABLE; Letter Rip picked: a fresh engine runs it in unlocked
+#       mode (main.StartMinigameFromMainMenu: the "helpful tooltips?" question, Circle = NO, score and multipliers instead of prizes); the time runs out, a click:
+#       UnlockedMiniGameComplete -> the curtain -> gMiniGame:Cleanup -> DoHighScoreScreenFromMG (not built) -> the hut again.
+PROF43f = "build/t43f_profile.dat"
+for f in (PROF43f, PROF43f + ".tmp"):
+    if os.path.exists(f): os.remove(f)
+out43f = run("DESCRIPTIONAMLKU", "hut;hutclick 560 464;wait 3;key circle;wait 66;eval return gMiniGame.mEndGameState;wait 6;click 400 300;wait 6", ["--profile", PROF43f])
+check(re.search(r"^hut: open \(3 mini-games\)", out43f, re.M) is not None, "T43: the hut lists the three mini-games")
+check(re.search(r"^battle: unlocked mini-game LetterRip", out43f, re.M) is not None and 'DoYesNoDialog "WELCOME!"' in out43f, "T43: Letter Rip from the hut runs in unlocked mode")
+check("mEndGameState => 2" in out43f and re.search(r"^hut: back from the mini-game: open", out43f, re.M) is not None, "T43: its end goes back to the hut")
+check(re.search(r"MISSING native|^FAIL", out43f, re.M) is None, "T43: no missing native or script error through the hut and unlocked Letter Rip")
 out43b = run("DESCRIPTIONAMLKU", "eval gBattleEngine.mPlayerPtr:SetHealth(500, 500);" + ";".join([w43] * 3) + ";wait 2;key enter;wait 6;key cross;wait 2;key circle;wait 6",
              ["--start", "3:6", "--prior-done", "--profile", PROF43 + "b"])
 check(re.search(r'^dialog: DoYesNoDialog "Mini-game" \(callback gBookManager:MiniGamePromptCallback\)$', out43b, re.M) is not None and

@@ -25,6 +25,7 @@ int menuapp_run(const MenuAppCfg *cfg);
 void menuapp_toggle_debug(void);
 int menuapp_debug_on(void);
 void menuapp_debug_low_health(void);
+void menuapp_debug_unlock_minigames(void);
 void menuapp_debug_weak_enemy(void);     /* debug mode, Circle: the enemy to a quarter heart (T15: a quick kill) */     /* debug mode, Triangle: Lex to a quarter heart (testing a defeat) */
 
 #endif

@@ -77,7 +77,8 @@ int eng_cp_autoskip;                   /* tests: dialogs skip themselves (build/
 static void cp_advance(void);
 static void bm_open(const char *how);
 int sd_active(void); void sd_mouse(int x, int y, int down); void sd_key(int key); void sd_draw(Painter *pt);   /* sdialog.inc (T43) */
-static int g_mg_on; static char g_mg_class[48]; static Value mg_pool_tile(int col, int row);   /* minigame.inc (T43 step 2): a mini-game runs instead of the battle */
+static int g_mg_on; static char g_mg_class[48]; static Value mg_pool_tile(int col, int row);
+static char g_unlocked_class[32]; static int hut_start_unlocked(void);   /* hut.inc */   /* minigame.inc (T43 step 2): a mini-game runs instead of the battle */
 int eng_minigame_update(double dt); void eng_minigame_draw(Painter *pt); void eng_minigame_mouse(int x, int y, int button, int down);
 void eng_minigame_mouse_move(int x, int y); void eng_minigame_key(int key); static void minigame_reset(void);
 static int a_DoGenericDialog(VM *Lx, Value *a, int n); static int a_DoYesNoDialog(VM *Lx, Value *a, int n);
@@ -1029,6 +1030,7 @@ static void quit_to_main_menu(const char *from) {      /* T9 / T40: the profile 
     curtain_close();
 }
 int eng_battle_quit_wanted(void) { return g_quitting && curtain_state() == CURTAIN_CLOSED; }
+void eng_battle_quit_reset(void) { g_quitting = 0; }      /* T43: the host took the quit (back to the hut) */
 int eng_battle_menu_open(void) { return g_bmenu; }
 static void bm_mouse(int x, int y, int down) {
     int i = bm_hit(x, y);
@@ -1425,6 +1427,7 @@ int eng_battle_start(void) {
         if (table_gets(store(), "AllowHealthBar").t == T_NIL) table_sets(L, store(), "AllowHealthBar", vbool(1));
         eng_log("profile default: SeenStageDialog = chapter 1 stage 0 of book 1, NeedsIntroTileHelp = false, AllowHealthBar = true (the tutorial is skipped)");
     }
+    if (g_unlocked_class[0]) return hut_start_unlocked();     /* T43: a mini-game from the hut (unlocked mode: no BookManager, main.StartMinigameFromMainMenu) */
     eng_log("battle 1/4: gBookManager (BookManager.NewCObject), LoadBookScripts, select book %d and the chapter (eng_battle_chapter)", g_book);
     g_bm_c = new_cobj("BookManager");
     table_sets(L, L->registry, "eng_bm_c", g_bm_c);
@@ -1801,6 +1804,7 @@ static int a_DoCurtainTransition(VM *Lx, Value *a, int n) {   /* (self, close, c
     (void)Lx;
     int close = n > 1 && a[1].t != T_NIL && !(a[1].t == T_BOOL && !a[1].v.b);
     const char *cb = str_arg(a, n, 2);
+    if (!close && g_quitting) { eng_log("curtain: stays closed (quitting to the main menu)"); return 0; }
     if (!close && g_battle_over) {
         snprintf(g_curtain_open_cb, sizeof g_curtain_open_cb, "%s", cb ? cb : "");     /* T43: the mini-game's "MiniGame.DoConvPanel": run when the map opens it */
         eng_log("curtain: stays closed (the battle is over: %s)%s%s", g_battle_over == 1 ? "the chapter restarts" : "the map comes up first", g_curtain_open_cb[0] ? "; when it opens: " : "", g_curtain_open_cb);

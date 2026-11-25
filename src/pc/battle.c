@@ -19,6 +19,9 @@ static void restart_progress(double p) {
 }
 /* Lex lost: the chapter restarts behind the closed curtain (as the Vita app does), then the curtain opens */
 static void maybe_restart(void) {
+    if (eng_battle_quit_wanted() && eng_minigame_back_to_hut()) {   /* T43: an unlocked mini-game ended: the hut again (the Vita app shows the menu, then the hut) */
+        curtain_open(); printf("hut: back from the mini-game: %s\n", eng_hut_open() == 0 ? "open" : "FAILED"); eng_battle_quit_reset(); return;
+    }
     if (eng_battle_quit_wanted()) printf("quit: back to the main menu (T9); Adventure again: a fresh engine\n");   /* the Vita app shows the main menu here */
     else if (!eng_battle_restart_wanted()) return;
     char err[400];
@@ -130,6 +133,17 @@ int main(int argc, char **argv) {
             } else if (!strncmp(cmd + strspn(cmd, " "), "fx", 2)) { int f, st, nf; if (eng_attack_fx_state(&f, &st, &nf)) printf("fx: frame %d of %d stopped %d\n", f, nf, st); else printf("fx: none\n");
             } else if (sscanf(cmd, " dict %31s", nm) == 1) printf("dict: %s => %d\n", nm, eng_dict_check(nm));
             else if (!strcmp(cmd + strspn(cmd, " "), "tome")) printf("tome: open %s\n", eng_tome_open() == 0 ? "ok" : "FAILED");   /* T45: the Tome over the engine */
+            else if (!strcmp(cmd + strspn(cmd, " "), "hut")) printf("hut: open %s\n", eng_hut_open() == 0 ? "ok" : "FAILED");   /* T43: the mini-games menu */
+            else if (sscanf(cmd, " hutpng %31s", nm) == 1) { eng_hut_update(0.5); canvas_clear(&c, (Rgba){0, 0, 0, 255}); eng_hut_draw(&cp.base); canvas_write_png(&c, nm); printf("hutpng: %s\n", nm); }
+            else if (sscanf(cmd, " hutkey %31s", nm) == 1 || sscanf(cmd, " hutclick %d %d", &x, &y) == 2) {
+                if (!strncmp(cmd + strspn(cmd, " "), "hutkey", 6)) eng_hut_key(!strcmp(nm, "right") ? GFX_KEY_RIGHT : !strcmp(nm, "down") ? GFX_KEY_DOWN : !strcmp(nm, "cross") ? GFX_KEY_CROSS : !strcmp(nm, "circle") ? GFX_KEY_CIRCLE : GFX_KEY_OTHER);
+                else { eng_hut_mouse(x, y, 1); eng_hut_mouse(x, y, 0); }
+                if (eng_hut_picked()) {      /* the host's part: the curtain, then a fresh engine runs the game */
+                    if (eng_restart(g_data, NULL, err, sizeof err) != 0) { printf("hut: the game's start FAILED: %s\n", err); exit(1); }
+                    eng_set_painter(&cp.base); eng_battle_preload(&cp.base); curtain_open();
+                    printf("hut: the mini-game started\n");
+                } else printf("hut: open %d\n", eng_hut_active());
+            }
             else if (sscanf(cmd, " tomepng %31s", nm) == 1) { for (int k = 0; k < 30; k++) eng_tome_update(); canvas_clear(&c, (Rgba){0, 0, 0, 255}); eng_tome_draw(&cp.base); canvas_write_png(&c, nm); printf("tomepng: %s\n", nm); }
             else if (sscanf(cmd, " tomekey %31s", nm) == 1) { eng_tome_key(!strcmp(nm, "down") ? GFX_KEY_DOWN : !strcmp(nm, "up") ? GFX_KEY_UP : !strcmp(nm, "right") ? GFX_KEY_RIGHT : !strcmp(nm, "circle") ? GFX_KEY_CIRCLE : GFX_KEY_OTHER); printf("tomekey: %s (open %d)\n", nm, eng_tome_active()); }
             else if (sscanf(cmd, " tomeclick %d %d", &x, &y) == 2) { eng_tome_mouse(x, y, 1); eng_tome_mouse(x, y, 0); printf("tomeclick: %d %d\n", x, y); }
