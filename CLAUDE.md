@@ -16,6 +16,8 @@ buttons, taps the screen, takes screenshots and reads the log itself. The owner'
   extracted from the pak or the exe (string dumps, text, layouts), nor anything under `reference/` (the owner's video
   frames). Docs may cite names and counts as evidence, never bulk text. Only our own code goes in git. This is for the
   owner's personal use on their own device.
+  **One exception (the owner, 2026-11-25):** the locally built VPK may carry the app's icon and LiveArea made from the owner's copy at build time
+  (`tools/vita_livearea.sh`: the exe's own icon, the main menu's background and logo, into `build/vita/sce_sys/`). Still never in git or uploaded anywhere.
 - **No disassembly of the exe** unless the owner asks. Evidence from it so far comes from string dumps only.
 - **Say what is verified.** Distinguish "ran on PC", "ran in the test suite", "ran on the Vita (driven by the agent)" (what Claude Code saw
   through vita-agent-use: screenshots, the log) and "ran on the Vita" as the owner reports it. Never claim more than was seen: a screenshot

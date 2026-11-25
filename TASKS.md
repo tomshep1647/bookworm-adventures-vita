@@ -324,7 +324,9 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
 - T48. The PC window [done 2026-11-23]: `make game` now runs the Vita app's own loop (menuapp: intro, menu, dialogs, battle, curtain) on the SDL backend
   with sound (audio_sdl + the effect prefetch); user data in build/pcdata. --selftest keeps the old scripted menu check. Smoke-tested headless (SDL dummy
   video and audio): boot, users, options, sound device, intro, menu loop; not yet played in a real window.
-- T49. The VPK for daily use: name, title id, icon, LiveArea. The owner (C13): the name and icon reflect the game ("Bookworm Adventures Deluxe", its logo).
+- T49. The VPK for daily use [done 2026-11-25]: named "Bookworm Adventures Deluxe" (title id BKWM00001 kept: same app and data); icon = the exe's own
+  256x256 Windows icon (Lex in a gold ring) scaled to 128; LiveArea = the main menu's background with the logo over its painted "Welcome Back," bubble, and the
+  logo as the start button (tools/vita_livearea.sh, at build time into build/, never git; the owner allowed the game's art in the local VPK).
 - T50. The scramble animation. Needs: B9.
 - T51. Each gem's effect seen on the Vita [done 2026-11-24]: ran on the Vita (driven by the agent), scripts/vita_agent_test.sh --start 6:1 --gem NAME,
   screenshots in build/device/gems/NAME: Amethyst, Crystal, Diamond, Emerald, Garnet, Ruby, Sapphire (the Griffon iced over, a 3-turn freeze counter,

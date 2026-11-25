@@ -199,7 +199,8 @@ VBIN     := $(VITASDK)/bin
 VCC      := $(VBIN)/arm-vita-eabi-gcc
 VB       := $(B)/vita
 VITA_TITLEID := BKWM00001
-VITA_NAME    := Bookworm Vita Test
+# T49 (the owner, 2026-11-25): the app is named after the game
+VITA_NAME    := Bookworm Adventures Deluxe
 VITA_VER     := 01.00
 VFONT_DIR    := $(VITASDK)/share/gcc-arm-vita-eabi/samples/common
 BUILD_ID     := $(shell git describe --always --dirty 2>/dev/null || echo nogit)
@@ -242,12 +243,27 @@ $(VB)/bookworm.elf: $(VITA_OBJ) scripts/vita_link.sh
 $(VB)/eboot.bin: $(VB)/bookworm.elf
 	$(VBIN)/vita-elf-create $< $(VB)/bookworm.velf
 	$(VBIN)/vita-make-fself -s $(VB)/bookworm.velf $@
-$(VB)/param.sfo:
+$(VB)/name.stamp: FORCE
+	@mkdir -p $(VB); echo '$(VITA_NAME) $(VITA_TITLEID) $(VITA_VER)' | cmp -s - $@ || echo '$(VITA_NAME) $(VITA_TITLEID) $(VITA_VER)' > $@
+$(VB)/param.sfo: $(VB)/name.stamp
 	@mkdir -p $(VB)
 	$(VBIN)/vita-mksfoex -s APP_VER=$(VITA_VER) -s TITLE_ID=$(VITA_TITLEID) "$(VITA_NAME)" $@
-$(VB)/bookworm-test.vpk: $(VB)/eboot.bin $(VB)/param.sfo
+# T49: the icon (the exe's own icon) and the LiveArea (the main menu's background and logo), made from the owner's copy at build time into build/ (never git;
+# the owner allowed the game's art in this locally built VPK, 2026-11-25). Without input/BookwormAdventures.exe or the overlay the VPK has the default look.
+VITA_EXE := input/BookwormAdventures.exe
+VITA_LA  := $(VB)/sce_sys
+VITA_LA_FILES := icon0.png livearea/contents/bg.png livearea/contents/startup.png livearea/contents/template.xml
+ifneq ($(wildcard $(VITA_EXE)),)
+ifneq ($(wildcard build/overlay/images/mainmenu/mainmenu_bg.png),)
+VITA_LA_DEP  := $(VITA_LA)/icon0.png
+VITA_LA_ARGS := $(foreach f,$(VITA_LA_FILES),-a $(VITA_LA)/$(f)=sce_sys/$(f))
+endif
+endif
+$(VITA_LA)/icon0.png: tools/vita_livearea.sh src/vita/livearea/template.xml $(VITA_EXE)
+	sh tools/vita_livearea.sh $(VITA_EXE) build/overlay $(VITA_LA)
+$(VB)/bookworm-test.vpk: $(VB)/eboot.bin $(VB)/param.sfo $(VITA_LA_DEP)
 	rm -f $@
-	$(VBIN)/vita-pack-vpk -s $(VB)/param.sfo -b $(VB)/eboot.bin $@
+	$(VBIN)/vita-pack-vpk -s $(VB)/param.sfo -b $(VB)/eboot.bin $(VITA_LA_ARGS) $@
 
 # The same test screen rendered on PC to build/vita-preview.ppm (check layout without the device)
 vita-preview: $(RESSRC) src/vita/*.c src/vita/*.h | $(B)
