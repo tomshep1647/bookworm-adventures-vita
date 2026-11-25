@@ -19,6 +19,12 @@ make vita
 sleep 3
 # T15: --start CHAPTER:ENEMY (e.g. 1:6 = chapter 1's boss): a debug start file the game reads before its battle; deleted once the battle is up
 START=""; GEM=""; prev=""; for a in "$@"; do [ "$prev" = "--start" ] && START="$a"; [ "$prev" = "--gem" ] && GEM="$a"; prev="$a"; done   # T51: --gem NAME: every tile that gem
+# T43: --minigame and --fresh-profile start from a new profile (the owner: the Vita's save is disposable, 2026-11-25); a mini-game's saved progress (used tiles,
+# the clock, hints seen) would otherwise carry into the next run. The game is closed first so it cannot write the old profile back.
+case " $* " in *" --minigame "*|*" --fresh-profile "*)
+    "$VA" app close BKWM00001 > /dev/null 2>&1; sleep 2
+    "$VA" fs trash ux0:data/bookworm/profile.dat --yes > /dev/null 2>&1 && echo "profile: a fresh one (the old went to the trash)";;
+esac
 if [ -n "$START" ]; then
     # a unique second line: vita-agent treats an upload with the same bytes as an earlier finished transfer as done ("recover", nothing written), and every
     # run deletes the file at the end, so a repeated --start silently did nothing (2026-11-22). The game reads only "C:E" from the first line.

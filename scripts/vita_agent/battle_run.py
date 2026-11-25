@@ -326,6 +326,7 @@ def minigame_run(words, txt):
     press("CROSS"); time.sleep(1.5)
     for k in range(3):                      # the hints: a tap anywhere closes each
         shot("mg_hint_%d" % k); tap(400, 250); time.sleep(1.2)
+    time.sleep(4)                           # the countdown before play (tiles cannot be picked during it: LetterRip:CanSelectTile, mCountdownState)
     from collections import Counter
     have = Counter(word)
     cands = [w for w in words if 3 <= len(w) < len(word) and not (Counter(w) - have)]
@@ -333,8 +334,9 @@ def minigame_run(words, txt):
     say("minigame: spelling %s" % pick)
     used = set()
     for ch in pick:
-        i = next(j for j in range(len(word)) if word[j] == ch and j not in used); used.add(j if False else i)
-        tap(x0 + 25 + 50 * i, y0 + 25); time.sleep(0.5)
+        i = next(k for k in range(len(word)) if word[k] == ch and k not in used)
+        used.add(i)
+        tap(x0 + 25 + 50 * i, y0 + 25); time.sleep(1.0)     # the clone slides out of the pool first (a tap on it would send it back)
     time.sleep(0.8); shot("mg_word")
     mark = len(log_text()); press("SQUARE")
     m2, txt = wait_for(r"mini-game: Submit.*", mark, 15)
