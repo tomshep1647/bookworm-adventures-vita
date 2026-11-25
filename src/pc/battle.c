@@ -19,6 +19,8 @@ static void restart_progress(double p) {
 }
 /* Lex lost: the chapter restarts behind the closed curtain (as the Vita app does), then the curtain opens */
 static void maybe_restart(void) {
+    char swf[160];
+    if (eng_cutscene_take(swf, sizeof swf)) { printf("cutscene: %s (the PC driver does not play it: over at once)\n", swf); eng_cutscene_done(); }
     if (eng_battle_quit_wanted() && eng_minigame_back_to_hut()) {   /* T43: an unlocked mini-game ended: the hut again (the Vita app shows the menu, then the hut) */
         curtain_open(); printf("hut: back from the mini-game: %s\n", eng_hut_open() == 0 ? "open" : "FAILED"); eng_battle_quit_reset(); return;
     }

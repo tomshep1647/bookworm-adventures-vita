@@ -129,6 +129,9 @@ int eng_dump_data(const char *path);      /* tools/battle_data.py: creatures, ef
 int eng_eval(const char *code, char *out, int outsz);
 /* T43: the mini-games menu (the hut, over the main menu) and unlocked mode: eng_hut_picked() once a game is chosen (the host closes the curtain and starts the
  * battle path, which runs it); after the game the quit path is taken and eng_minigame_back_to_hut() says to open the hut again */
+/* T47: the cutscenes. eng_cutscene_take: a film the scripts asked for (images/cutscenes/NAME.swf; ours plays NAME.mp4 from the overlay), once; the host
+ * plays it and then calls eng_cutscene_done (the scripts' callback). eng_intro_cutscene: before the main menu's Adventure starts the battle, a film owed first. */
+int eng_cutscene_take(char *swf, int n); int eng_cutscene_pending(void); void eng_cutscene_done(void); int eng_intro_cutscene(char *swf, int n);
 int eng_hut_open(void); int eng_hut_active(void); void eng_hut_update(double dt); void eng_hut_draw(struct Painter *pt); void eng_hut_mouse(int x, int y, int down);
 void eng_hut_key(int key); int eng_hut_picked(void); int eng_minigame_back_to_hut(void); int eng_minigame_active(void);   /* debugging: run a Lua chunk, first result as text */
 typedef struct { unsigned long frames, ticks, dropped, snapped; double tick_s, tick_worst_s, update_s; } EngBattleStats;   /* since the last reset; times need vm_gc_clock; snapped: frames counted as whole 60 Hz frames (ticksched.h) */

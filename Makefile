@@ -10,7 +10,7 @@ ANIMSRC := src/anim/pam.c
 ENGSRC = src/engine/engine.c src/engine/fastpath.c src/engine/ticksched.c src/engine/gridcur.c src/engine/curtain.c src/audio/audio.c $(VMSRC) $(RESSRC) $(GFXSRC) $(ANIMSRC)
 SCRSRC = src/screens/mainmenu.c
 .DEFAULT_GOAL := all
-ENGINC_FILES := src/engine/battle.inc src/engine/options.inc src/engine/reallyquit.inc src/engine/users.inc src/engine/statsbook.inc src/engine/sdialog.inc src/engine/minigame.inc src/engine/hut.inc   # included into engine.c
+ENGINC_FILES := src/engine/battle.inc src/engine/options.inc src/engine/reallyquit.inc src/engine/users.inc src/engine/statsbook.inc src/engine/sdialog.inc src/engine/minigame.inc src/engine/hut.inc src/engine/cutscene.inc   # included into engine.c
 src/engine/engine.c: $(ENGINC_FILES)   # an included file changed: engine.c counts as changed, so every binary built from it is rebuilt
 	@touch $@
 ENGINC = -Isrc/audio -Isrc/anim -Isrc/engine -Isrc/vm -Isrc/gfx -Isrc/screens $(RESINC)
@@ -211,6 +211,13 @@ VITA_SRC := $(VMSRC) $(RESSRC) $(ANIMSRC) src/engine/engine.c src/engine/fastpat
 VITA_OBJ := $(patsubst %.c,$(VB)/obj/%.o,$(VITA_SRC))
 # SDL2 (vdpm install sdl2) with the system stubs it needs (sdl2-config --libs lists them)
 VITA_LIBS := $(shell $(VITASDK)/arm-vita-eabi/bin/sdl2-config --libs 2>/dev/null) -lSceDisplay_stub -lSceCtrl_stub -lSceTouch_stub -lScePower_stub -lSceSysmem_stub -lSceLibKernel_stub -lm
+
+# T47: the Flash cutscenes (the owner's input/*.swf) rendered by our tools/swfrender.c and encoded as H.264 into the overlay (never git)
+$(B)/swfrender: tools/swfrender.c | $(B)
+	$(CC) -O2 -Wall -Wextra -std=c99 -D_DEFAULT_SOURCE $< -o $@ -lm
+.PHONY: cutscenes
+cutscenes: $(B)/swfrender
+	sh tools/cutscenes.sh input build/overlay
 
 .PHONY: vita vita-preview
 vita: $(VB)/bookworm-test.vpk

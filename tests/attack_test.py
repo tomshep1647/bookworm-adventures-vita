@@ -355,7 +355,10 @@ check(len(yy) == 2 and yy[0] == yy[1] and yy[0] != "nil", "T24: `my` reads mY (%
 cl11b = ";".join("click %d %d" % (301 + (i % 4) * 50 + 25, 309 + (i // 4) * 50 + 25) for i in range(11))
 outb = run("DESCRIPTIONAMLKU", "wait 3;eval gBattleEngine.mPlayerPtr:SetHealth(40, 40);eval gBattleEngine.mEnemyPtr:SetHealth(0.25, 0.25);" + cl11b + ";wait 0.5;key enter" + ";wait 5;key cross" * 9 + ";wait 12;eval return gBattleEngine.mEnemyPtr.mName", ["--start", "10:6", "--prior-done"])
 for want, what in (("CueCassCutscenePart3", "the cutscene reaches its third part"), ("map: book 1 is complete (CurrentBook 2): gBookManager:DoEndOfBookSequence", "the book-complete scene"),
-                   ("map: book 2's map", "Book 2's map after the scene"), ("mEnemyPtr.mName => Cutthroat", "Book 2's first enemy")):
+                   ("map: book 2's map", "Book 2's map after the scene"), ("mEnemyPtr.mName => Cutthroat", "Book 2's first enemy"),
+                   ("cutscene: PlayCutScene(images/cutscenes/Book2Intro.swf, then gBookManager:NextBookCutsceneDone)", "T47: Book 2's intro film is asked for (make cutscenes)"),
+                   ("cutscene: over, then gBookManager:NextBookCutsceneDone", "T47: after it the scripts go on to Book 2")):
+    if want.startswith("cutscene:") and not os.path.exists("build/overlay/images/cutscenes/Book2Intro.swf"): continue   # T47: only after make cutscenes
     check(want in outb, "T25: %s (%s)" % (what, want))
 check(re.search(r"MISSING native|^FAIL|not a function", outb, re.M) is None, "T25: no missing native, script error or unresolved callback through Book 1's end")
 
