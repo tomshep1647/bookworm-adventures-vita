@@ -77,6 +77,7 @@ int eng_cp_autoskip;                   /* tests: dialogs skip themselves (build/
 static void cp_advance(void);
 static void bm_open(const char *how);
 int sd_active(void); void sd_mouse(int x, int y, int down); void sd_key(int key); void sd_draw(Painter *pt);   /* sdialog.inc (T43) */
+static int g_item_focus; static int item_hit(int mx, int my); static void item_use(int i, const char *how);   /* potions (below) */
 static int g_cr_on, g_cr_closing; static int credits_update(double dt); static void credits_draw(Painter *pt); static void credits_input(void);   /* T36: the credits (credits.inc) */
 static int g_mg_on; static char g_mg_class[48]; static Value mg_pool_tile(int col, int row);
 static char g_unlocked_class[32]; static int hut_start_unlocked(void);   /* hut.inc */   /* minigame.inc (T43 step 2): a mini-game runs instead of the battle */
@@ -877,6 +878,7 @@ void eng_battle_mouse(int x, int y, int button, int down) {
         call_global_m("gLuaBoard", down ? "MouseDown" : "MouseUp", args, 4, NULL);
         if (global_v("gBattleEngine").t != T_TABLE && !g_map) return;     /* after a mini-game the map runs without a BattleEngine (T43) */
     }
+    if (button == 1 && down && !g_submitted && !g_levelup_mode) { int it = item_hit(x, y); if (it >= 0) { g_item_focus = -1; item_use(it, "a click"); return; } }   /* potions */
     if (button == 1 && !down) { g_attack_down = 0; return; }
     if (!down) return;
     if (g_levelup_mode) return;                                         /* the level-up screen: the click was the scripts' (it dismisses it) */
@@ -1104,6 +1106,33 @@ static int menu_button_hit(int x, int y) {
     return x >= 571 && x < 571 + w && y >= 564 && y < 564 + h;
 }
 /* X on a focused button (T2). Attack does what a click does (nothing while it is grey); Scramble as L; Menu opens the battle menu (T9). */
+/* ---- potions (the owner, 2026-11-26: "no potion functionality"). The C++ Board called gBattleEngine:CheckIfClickedItem / CoordOverItemCPP / UseItem (exe
+ * strings); the readme: potions = 1 health, 2 power-up, 3 purify, and a potion does not end the turn. Lex's three item slots (mItemSlots, 0-based) stand on
+ * their pedestals at mDisplayAnim.mXOff/mYOff, 65 x 65 (BattleEngine:CoordOverItemCPP). A click or tap on a slot with a potion: gBattleEngine:UseItem(slot)
+ * (which checks CanClickItems: Lex's turn, idle). The pad (ours): Left from the grid's left column moves the focus onto the potions, Left/Right among the
+ * slots that hold one, Cross drinks, Right from the last slot, Up or Down go back to the grid. ---- */
+static int g_item_focus = -1;
+static int item_slot(int i, int *x, int *y) {              /* 1 if slot i holds a potion; its place */
+    Value lex = idx_get(global_v("gBattleEngine"), "mPlayerPtr"), slots = idx_get(lex, "mItemSlots");
+    Value sl = slots.t == T_TABLE ? table_get(slots.v.h, vnum(i)) : NILV, an = idx_get(sl, "mDisplayAnim"), na = idx_get(sl, "mNumActive");
+    Value xo = idx_get(an, "mXOff"), yo = idx_get(an, "mYOff");
+    if (xo.t != T_NUM || yo.t != T_NUM) return 0;
+    *x = (int)xo.v.n; *y = (int)yo.v.n;
+    return na.t == T_NUM && na.v.n > 0;
+}
+static int item_hit(int mx, int my) { for (int i = 0; i < 3; i++) { int x, y; if (item_slot(i, &x, &y) && mx >= x && mx < x + 65 && my >= y && my < y + 65) return i; } return -1; }
+static void item_use(int i, const char *how) {
+    int x, y;
+    if (i < 0 || !item_slot(i, &x, &y)) return;
+    Value a = vnum(i);
+    eng_log("potion: slot %d (%s): gBattleEngine:UseItem", i + 1, how);
+    call_global_m("gBattleEngine", "UseItem", &a, 1, NULL);
+    if (g_item_focus >= 0 && !item_slot(g_item_focus, &x, &y)) {         /* the focused slot is empty now: another, or back to the grid */
+        int j = -1; for (int k = 2; k >= 0; k--) if (item_slot(k, &x, &y)) { j = k; break; }
+        g_item_focus = j;
+    }
+}
+static int item_next(int from, int step) { int x, y; for (int i = from + step; i >= 0 && i < 3; i += step) if (item_slot(i, &x, &y)) return i; return -1; }
 static void focus_activate(void) {
     if (g_focus == GC_FOCUS_ATTACK) {
         if (!attack_lit()) { eng_log("focus: X on Attack while it is grey (%s): nothing happens", g_submitted ? "the word is out" : g_valid ? "attack disabled" : "no valid word"); return; }
@@ -1144,6 +1173,14 @@ void eng_battle_key(int key) {
         board_occ(occ);
         int dir = key == GFX_KEY_LEFT ? GC_LEFT : key == GFX_KEY_RIGHT ? GC_RIGHT : key == GFX_KEY_UP ? GC_UP : GC_DOWN;
         g_cur_pad = 1;
+        if (g_item_focus >= 0) {                              /* on the potions: along them, or back to the grid */
+            int j = dir == GC_LEFT ? item_next(g_item_focus, -1) : dir == GC_RIGHT ? item_next(g_item_focus, 1) : -1;
+            if (dir == GC_LEFT && j < 0) break;               /* the first one: stay */
+            if (j >= 0) { g_item_focus = j; break; }
+            g_item_focus = -1;
+            if (g_cursor >= 0) set_hover(g_cursor);
+            break;
+        }
         if (g_focus) {                                        /* on a button: along the buttons, or Up back into the grid (gridcur_focus_move) */
             int f = gridcur_focus_move(occ, GRID_N, GRID_N, g_focus, dir, &g_focus_col, focus_en());
             if (f >= 0) { g_focus = 0; g_cur_hidden = 0; g_cur_dir = dir; g_cursor = f; set_hover(f); }
@@ -1159,6 +1196,10 @@ void eng_battle_key(int key) {
             }
             g_cur_hidden = 0; g_cursor = c;
         } else {
+            if (dir == GC_LEFT && g_cursor % GRID_N == 0 && !g_submitted) {   /* Left from the left column: the potions, if Lex has one */
+                int j = item_next(3, -1);
+                if (j >= 0) { g_item_focus = j; set_hover(-1); break; }
+            }
             int f = gridcur_focus_move(occ, GRID_N, GRID_N, g_cursor, dir, &g_focus_col, focus_en());
             if (f < 0) { g_focus = f; set_hover(-1); break; }   /* Down from the bottom row: Attack, or the enabled button on that side */
             g_cur_dir = dir;
@@ -1167,6 +1208,7 @@ void eng_battle_key(int key) {
         set_hover(g_cursor);
         break; }
     case GFX_KEY_CROSS: case GFX_KEY_SPACE:
+        if (g_item_focus >= 0) { g_cur_pad = 1; item_use(g_item_focus, "Cross"); break; }
         if (g_focus) { g_cur_pad = 1; focus_activate(); break; }
         if (g_be_state == 2 && player_stunned()) { stun_dismiss("Cross"); break; }
         if (g_cursor >= 0 && on_board(g_cursor) && !g_submitted) { g_cur_pad = 1; select_tile(g_cursor); (void)n; }
@@ -1353,6 +1395,7 @@ static void button_rect(int focus, int *x, int *y, int *w, int *h) {
 }
 static void cursor_draw(Painter *pt) {
     if (!eng_cursor_overlay) return;
+    if (g_item_focus >= 0) { int x, y; if (item_slot(g_item_focus, &x, &y)) focus_frame(pt, x, y, 65, 65); else g_item_focus = -1; return; }   /* a potion */
     if (g_focus) { int x, y, w, h; button_rect(g_focus, &x, &y, &w, &h); focus_frame(pt, x, y, w, h); return; }
     if (g_cursor < 0 || !on_board(g_cursor)) return;
     focus_frame(pt, (int)floor(g_tm[g_cursor].x + 0.5), (int)floor(g_tm[g_cursor].y + 0.5), CUR_TILE, CUR_TILE);

@@ -439,6 +439,16 @@ check("credits: 14 pages from data/credits.xml" in out36 and "credits: start (mu
 check('credits: page 2 "PROGRAMMER/ROBOT"' in out36, "T36: the first page's names fade in, the creatures fight, page 2 follows")
 check(re.search(r"^credits: skipped \(a click\); back to the main menu", out36, re.M) is not None and re.search(r"^the credits: quit to the main menu", out36, re.M) is not None, "T36: Cross skips to the main menu")
 check(re.search(r"MISSING native|^FAIL|Unable to load", out36, re.M) is None, "T36: no missing native, script error or missing pam")
+# Potions (the owner, 2026-11-26: "no potion functionality"): a click on a potion's pedestal drinks it (gBattleEngine:UseItem, as the C++ Board called it);
+# the pad: Left from the grid's left column onto the potion, Cross drinks. Each heals Lex from 1 heart back to 3.
+outpot = run("DESCRIPTIONAMLKU", "wait 3;eval gBattleEngine.mPlayerPtr:AddItem(HealthItem:new(), true);eval gBattleEngine.mPlayerPtr:SetHealth(1, 3);click 78 329;wait 2;"
+             "eval return gBattleEngine.mPlayerPtr.mHealth;eval gBattleEngine.mPlayerPtr:AddItem(HealthItem:new(), true);eval gBattleEngine.mPlayerPtr:SetHealth(1, 3);"
+             "key right;key left;key cross;wait 2;eval return gBattleEngine.mPlayerPtr.mHealth;eval return gBattleEngine.mPlayerPtr.mItemSlots[0].mNumActive",
+             ["--start", "5:1", "--prior-done", "--cursor"])
+hp = re.findall(r"mPlayerPtr\.mHealth => (\S+)", outpot)
+check(re.search(r"^potion: slot 1 \(a click\)", outpot, re.M) is not None and hp[:1] == ["3"], "potions: a click on the health potion drinks it (1 -> %s hearts)" % (hp[:1] or "?"))
+check(re.search(r"^potion: slot 1 \(Cross\)", outpot, re.M) is not None and hp[1:2] == ["3"] and "mNumActive => 0" in outpot, "potions: Left onto it, Cross drinks it (%s)" % hp)
+check(re.search(r"MISSING native|^FAIL", outpot, re.M) is None, "potions: no missing native or script error")
 # 2v6. The pad in a mini-game (ours; the owner asked for the D-pad): Letter Rip on PATIENTS from a debug start. Cross takes the welcome and the three hints,
 #      Right twice = the cursor on A, Cross picks A (the cursor moves off the greyed tile), Right + Cross = T, Cross = I: ATI; Circle takes back I; Triangle
 #      (the original's right click) clears the word; Down from the pool reaches Menu (Submit is grey); Up comes back to a tile.
