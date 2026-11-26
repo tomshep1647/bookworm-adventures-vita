@@ -18,7 +18,7 @@ make vita
 "$VA" serve > "$OUT/serve.log" 2>&1 &
 sleep 3
 # T15: --start CHAPTER:ENEMY (e.g. 1:6 = chapter 1's boss): a debug start file the game reads before its battle; deleted once the battle is up
-START=""; GEM=""; prev=""; for a in "$@"; do [ "$prev" = "--start" ] && START="$a"; [ "$prev" = "--gem" ] && GEM="$a"; prev="$a"; done   # T51: --gem NAME: every tile that gem
+START=""; GEM=""; HEARTS=""; prev=""; for a in "$@"; do [ "$prev" = "--start" ] && START="$a"; [ "$prev" = "--gem" ] && GEM="$a"; [ "$prev" = "--hearts" ] && HEARTS="$a"; prev="$a"; done   # T51: --gem NAME: every tile that gem
 # T43: --minigame and --fresh-profile start from a new profile (the owner: the Vita's save is disposable, 2026-11-25); a mini-game's saved progress (used tiles,
 # the clock, hints seen) would otherwise carry into the next run. The game is closed first so it cannot write the old profile back.
 case " $* " in *" --minigame "*|*" --fresh-profile "*|*" --hut "*)
@@ -30,6 +30,7 @@ if [ -n "$START" ]; then
     # run deletes the file at the end, so a repeated --start silently did nothing (2026-11-22). The game reads only "C:E" from the first line.
     printf '%s\n# %s\n' "$START" "$(date +%s.%N)" > "$OUT/debug_start.txt"
     [ -n "$GEM" ] && echo "gem=$GEM" >> "$OUT/debug_start.txt"
+    [ -n "$HEARTS" ] && echo "hearts=$HEARTS" >> "$OUT/debug_start.txt"   # Lex at N hearts (a late chapter on a level-1 Lex)
     # its own transfer state per attempt: an upload cut off (the PC shut down, 2026-11-23) left the default state file "unfinished", and every later
     # upload of this path was refused ("Transfer state does not match this source")
     ok=""   # retried: right after `serve` starts, the first upload can fail (2026-11-22: a --start 6:1 run silently played chapter 3)

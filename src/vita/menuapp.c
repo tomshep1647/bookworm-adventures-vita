@@ -16,6 +16,7 @@
 #include "vplayer.h"
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 #define W 800
 #define H 600
@@ -37,7 +38,7 @@ static double g_quit_at;      /* T30: quit once "Don't leave me!" has played (or
 static int g_want_battle;     /* Adventure was activated: the next frame starts the first battle (map and loading screen skipped) */
 static int g_engine_used;
 static int g_in_battle;      /* T43: mirrors the loop's in_battle (the debug Square works on the main menu only) */
-static char g_debug_gem[32];  /* T51: the debug start's gem for the whole board */     /* T9: a battle ran and was quit to the main menu: the next Adventure starts a fresh engine (eng_restart) */
+static char g_debug_gem[32]; static int g_debug_hearts;   /* T36 device runs: the debug start's "hearts=N" (Lex at N hearts: a debug jump to a late chapter starts a level-1 Lex) */  /* T51: the debug start's gem for the whole board */     /* T9: a battle ran and was quit to the main menu: the next Adventure starts a fresh engine (eng_restart) */
 static void activate(int b) {
     if (b < 0) return;
     log_line("activated %s%s", mm_name(b), b == MM_QUIT ? " -> Really Quit?" : b == MM_OPTIONS ? " -> the Options dialog" : b == MM_CHANGE_USER ? " -> Select a user" : b == MM_TOME ? " -> the Tome of Knowledge" : b == MM_HALLOFFAME ? " -> the Hall of Fame" : b == MM_ADVENTURE && menuapp_battle_enabled ? " -> the first battle (map and loading screen skipped)" : " -> not built yet");
@@ -551,6 +552,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
                     else log_line("debug start: %s not understood (want CHAPTER:ENEMY)", dp);
                     char ln[64];   /* T51: a line "gem=Amethyst" (Amethyst Crystal Diamond Emerald Garnet Ruby Sapphire; TopazTile is never loaded: only cheat.luc names it): every tile gets that gem once the battle is up */
                     while (fgets(ln, sizeof ln, df)) if (!strncmp(ln, "gem=", 4)) { sscanf(ln + 4, "%31[A-Za-z]", g_debug_gem); log_line("debug start: every tile a %s gem", g_debug_gem); }
+                                            else if (!strncmp(ln, "hearts=", 7)) { g_debug_hearts = (int)strtol(ln + 7, NULL, 10); log_line("debug start: Lex at %d hearts", g_debug_hearts); }
                     fclose(df);
                 }
             }
@@ -566,6 +568,12 @@ int menuapp_run(const MenuAppCfg *cfg) {
             log_line("battle: start %s in %.2f s, %d missing native(s)", rc == 0 ? "ok" : "FAILED", cfg->now() - bs, eng_missing_count());
             log_gc_mem("after battle start");
             if (rc != 0) { g_quit = 1; break; }
+            if (g_debug_hearts > 0) {   /* the debug start's hearts: Lex's health and maximum */
+                char code[120], o[200];
+                snprintf(code, sizeof code, "gBattleEngine.mPlayerPtr:SetHealth(%d, %d)", g_debug_hearts, g_debug_hearts);
+                log_line("debug start: Lex at %d hearts%s%s", g_debug_hearts, eng_eval(code, o, sizeof o) == 0 ? "" : ": ", o);
+                g_debug_hearts = 0;
+            }
             if (g_debug_gem[0]) {   /* T51: the debug start's gem on all 16 tiles (as attack_test does: Tile:AddAttribute(<Gem>Tile)) */
                 char code[200], o[200]; int fails = 0;   /* one statement per tile: loadstring compiles a subset of Lua (a loop with locals did not compile) */
                 for (int t = 0; t < 16; t++) {
