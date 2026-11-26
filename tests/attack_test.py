@@ -449,6 +449,17 @@ hp = re.findall(r"mPlayerPtr\.mHealth => (\S+)", outpot)
 check(re.search(r"^potion: slot 1 \(a click\)", outpot, re.M) is not None and hp[:1] == ["3"], "potions: a click on the health potion drinks it (1 -> %s hearts)" % (hp[:1] or "?"))
 check(re.search(r"^potion: slot 1 \(Cross\)", outpot, re.M) is not None and hp[1:2] == ["3"] and "mNumActive => 0" in outpot, "potions: Left onto it, Cross drinks it (%s)" % hp)
 check(re.search(r"MISSING native|^FAIL", outpot, re.M) is None, "potions: no missing native or script error")
+# Smashed tiles (the owner, 2026-11-26: the countdown never went down, Scramble cleared it): gTileEngine:StartRound at each word (the exe's C++ did), so a
+# DestroyedTile's 3 rounds go 3 -> 2 -> 1 -> gone; Scramble keeps the smashed tile and counts as a round.
+T = "".join(";autoword;key enter;wait 9;eval return gTileTable[gBoard:GridGetTile(0, 3)].mAttributes[0].mExpiresIn" for _ in range(3))
+outsm = run("DESCRIPTIONAMLKU", "wait 3;eval gBattleEngine.mEnemyPtr:SetHealth(400, 400);eval gBattleEngine.mPlayerPtr:SetHealth(400, 400);"
+            "eval gTileTable[gBoard:GridGetTile(0, 3)]:AddAttribute(DestroyedTile, 3);eval return gTileTable[gBoard:GridGetTile(0, 3)].mAttributes[0].mExpiresIn" + T)
+ex = re.findall(r"mExpiresIn => (\S+)", outsm)
+check(ex[:3] == ["3", "2", "1"] and ex[3:] == ["(error:"], "smash: the countdown goes down each word and the smash goes at 0 (%s)" % ex)
+outsc = run("DESCRIPTIONAMLKU", "wait 4;eval gBattleEngine.mEnemyPtr:SetHealth(400, 400);eval gBattleEngine.mPlayerPtr:SetHealth(400, 400);"
+            "eval gTileTable[gBoard:GridGetTile(1, 3)]:AddAttribute(DestroyedTile, 3);key l;wait 10;eval return gTileTable[gBoard:GridGetTile(1, 3)].mAttributes[0].mExpiresIn",
+            ["--start", "4:1", "--prior-done"])
+check("scramble: 1 marked tile(s) kept" in outsc and "mExpiresIn => 2" in outsc, "smash: Scramble keeps the smashed tile and counts a round")
 # 2v6. The pad in a mini-game (ours; the owner asked for the D-pad): Letter Rip on PATIENTS from a debug start. Cross takes the welcome and the three hints,
 #      Right twice = the cursor on A, Cross picks A (the cursor moves off the greyed tile), Right + Cross = T, Cross = I: ATI; Circle takes back I; Triangle
 #      (the original's right click) clears the word; Down from the pool reaches Menu (Submit is grey); Up comes back to a tile.

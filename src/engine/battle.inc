@@ -77,6 +77,7 @@ int eng_cp_autoskip;                   /* tests: dialogs skip themselves (build/
 static void cp_advance(void);
 static void bm_open(const char *how);
 int sd_active(void); void sd_mouse(int x, int y, int down); void sd_key(int key); void sd_draw(Painter *pt);   /* sdialog.inc (T43) */
+static void tile_round(const char *why);   /* the tiles' rounds (below) */
 static int g_item_focus; static int item_hit(int mx, int my); static void item_use(int i, const char *how);   /* potions (below) */
 static int g_cr_on, g_cr_closing; static int credits_update(double dt); static void credits_draw(Painter *pt); static void credits_input(void);   /* T36: the credits (credits.inc) */
 static int g_mg_on; static char g_mg_class[48]; static Value mg_pool_tile(int col, int row);
@@ -808,6 +809,7 @@ static void do_attack(void) {
     call_global_m("gTileEngine", "SubmitPressed", &wv, 1, NULL);
     Value args[2] = {vnum(g_nword), wv};
     call_global_m("gBattleEngine", "SubmitTiles", args, 2, NULL);
+    tile_round("a word submitted");
 }
 void eng_battle_mouse_move(int x, int y) { if (g_mg_on) { eng_minigame_mouse_move(x, y); return; } if (eng_options_active()) { eng_options_mouse(x, y, -1); return; } g_mx = x; g_my = y; g_cur_pad = 0; set_hover(hit_grid(x, y)); }
 int eng_battle_cursor(void) { return g_cursor; }
@@ -898,12 +900,38 @@ void eng_battle_mouse(int x, int y, int button, int down) {
  * (BattleEngine.lua:2790), and the owner's reference/20 shows Scramble lit during a stun. TODO(verify): the original's scramble animation (here the tiles just
  * fall in) and whether ScrambleComplete came after the tiles landed (here at once). */
 static int g_scrambling;
+/* ---- the tiles' rounds (the owner, 2026-11-26: a smashed tile never came back, and Scramble cleared it). The C++ called gTileEngine:StartRound(timed) (the
+ * exe: 0x49ac90, from the word's submit, a lost turn's end (CanEndLostTurnRound / AttackerIsPlayer, then EndLostTurnRound), the immune case, and the
+ * battle's setup); each tile's attributes count down there (DestroyedTile: mExpiresIn - 1, gone at 0). The scripts call gTileEngine:EndRound themselves.
+ * Ours, TODO(verify): Scramble counts as a round (it spends Lex's turn) and keeps the tiles an enemy marked (an attribute that is no gem and no bonus:
+ * smashed, locked, poisoned, burning); they fall with the board's gravity like any kept tile. ---- */
+static void tile_round(const char *why) {
+    Value tm = global_v("gTimedMode");
+    Value a = vbool(tm.t == T_BOOL && tm.v.b);
+    call_global_m("gTileEngine", "StartRound", &a, 1, NULL);
+    eng_log("tiles: a new round (%s): gTileEngine:StartRound", why);
+}
+static int tile_marked(int i) {                       /* an enemy's mark on the tile (Scramble keeps it) */
+    Value lt = tile_lua(i), at = idx_get(lt, "mAttributes");
+    Value k = NILV, ok, ov;
+    while (at.t == T_TABLE && table_next(at.v.h, k, &ok, &ov)) {
+        k = ok;
+        if (ov.t != T_TABLE) continue;
+        Value r1 = NILV, r2 = NILV;
+        call_m(ov, "IsGem", NULL, 0, &r1); call_m(ov, "IsBonus", NULL, 0, &r2);
+        if (!(r1.t == T_BOOL && r1.v.b) && !(r2.t == T_BOOL && r2.v.b)) return 1;
+    }
+    return 0;
+}
 static void board_scramble(const char *how) {
     if (g_submitted || g_scrambling) return;
     g_scrambling = 1;
     deselect_from(0);
     call_global_m("gBattleEngine", "Scramble", NULL, 0, NULL);
-    for (int i = 0; i < GRID_N * GRID_N; i++) if (g_grid[i].t == T_TABLE) delete_tile(i);
+    int kept = 0;
+    for (int i = 0; i < GRID_N * GRID_N; i++) if (g_grid[i].t == T_TABLE) { if (tile_marked(i)) kept++; else delete_tile(i); }
+    if (kept) eng_log("scramble: %d marked tile(s) kept (smashed, locked, ...)", kept);
+    tile_round("Scramble");
     refill();
     call_global_m("gBattleEngine", "ScrambleComplete", NULL, 0, NULL);
     char bd[GRID_N * GRID_N + 1]; eng_battle_board(bd);
@@ -965,6 +993,7 @@ static void stun_dismiss(const char *how) {
     table_sets(L, lex.v.h, "mScrambled", vbool(1));
     deselect_from(0);
     eng_log("stunned: the stun screen dismissed (%s): Lex's turn is skipped, the letters stay", how);
+    tile_round("a lost turn");
 }
 /* one log line when the stun screen comes up (the device loop waits for it, scripts/vita_agent/battle_run.py) */
 static int g_stun_shown;
@@ -1602,6 +1631,7 @@ int eng_battle_start(void) {
     if (g_mg_on) { eng_log("battle 4/4: ready (mini-game %s)", g_mg_class); return 0; }       /* T43: StartMiniGame made its own board */
     if (!g_board_made && board_make() < 0) return -1;           /* normally made with the battle screen (StartLoadChapterResources) */
     puzzle_ensure("battle start");
+    tile_round("the battle's start");
     eng_log("battle 4/4: ready (gBoard %s, gBattleEngine %s)", vm_typename(global_v("gBoard").t), vm_typename(global_v("gBattleEngine").t));
     return 0;
 }
