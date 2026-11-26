@@ -277,7 +277,11 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
   (all five boxes where the frame has them; Fullscreen, Custom Cursors, 3-D Acceleration greyed: PC only). Music / Sound -> the mixer; Show Letter Values ->
   the tile pips (the exe's CanShowTilePips / SetShowTilePips); Disable tooltips saved (tooltips are not drawn yet); saved in ux0:data/bookworm/options.txt.
   Ran on the Vita (driven by the agent, scripts/vita_agent/menu_check.sh): opened from the menu, letter values off, music up, closed and saved; the next
-  battle had no pips. Tests: vitamenu (main menu), attack_test T9/T36 (battle menu). Owed: Credits (A2), the map's menu, the original's default volumes.
+  battle had no pips. Tests: vitamenu (main menu), attack_test T9/T36 (battle menu). Owed: the Options dialog's Credits button (the credits themselves are built: see T36b), the map's menu, the original's default volumes.
+- T36b. The credits [built 2026-11-26]: src/engine/credits.inc, run by gCApp:DoEndGame after Book 3. data/credits.xml's 14 pages (backgrounds, creatures,
+  names, columns), the exe's layout (banner at y 112, the 0,195 800x215 band opening from a line, "(Click anywhere to skip.)"), the Credits Theme
+  (position 78 = subsong 8). Ours, TODO(verify) (no clip): fonts, where names and creatures stand, the fight. attack_test T36. Ran on the Vita
+  (driven by the agent, 2026-11-26): Book 3's Codex -> the ending dialogs -> Book3End -> the credits; the owner: "credits look great".
 - T37. "Really Quit?" [done 2026-11-23]: src/engine/reallyquit.inc, laid out on quit.png (the menu dimmed, IMAGE_MM_REALLY_QUIT_WEEPY, the dialog with
   IMAGE_MM_REALLY_QUIT_BANNER, the exe's line in FONT_MEDIUM (its width matches the frame), Quit / Play! in FONT_LARGE_OUTLINE). Quit says "Don't leave me!" and
   quits when it ends; Play! or Circle goes back. Ran on the Vita (driven by the agent, menu_check.sh): opened, Play! back, Quit -> the sound and the exit;
@@ -330,7 +334,8 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
   showed 45 fps at 30) + scene labels + a copy of the .swf in the overlay (never git). Engine: gCApp:PlayCutScene -> host -> the scripts' callback; the
   intro before a new adventure (TODO(verify) when the original played it); DoEndGame -> the main menu (credits not built). Vita: SceAvPlayer -> NV12
   texture, 800x600; Cross/tap = next scene, Circle = skip. Ran on the Vita (driven by the agent): intro.mp4 on a new adventure, 21.3 s, then the battle;
-  the owner: "intro looks great". Book 2/3 intros and Book 3's end are not yet seen on the device.
+  the owner: "intro looks great". Ran on the Vita (driven by the agent, 2026-11-26): Book2Intro after Book 1's Medusa (31.1 s, the file 30.7), Book3Intro
+  after Book 2's Twisted Vizier (17.4 s, the file 17.1), Book3End after the Codex, then the credits (T36b).
 - T48. The PC window [done 2026-11-23]: `make game` now runs the Vita app's own loop (menuapp: intro, menu, dialogs, battle, curtain) on the SDL backend
   with sound (audio_sdl + the effect prefetch); user data in build/pcdata. --selftest keeps the old scripted menu check. Smoke-tested headless (SDL dummy
   video and audio): boot, users, options, sound device, intro, menu loop; not yet played in a real window.
