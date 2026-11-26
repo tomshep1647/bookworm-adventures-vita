@@ -357,3 +357,14 @@ Done ones are above; open owner answers: C11 (T29), C12 (T42), C13 (T49).
 ## Needs the owner (do not attempt, write NEEDS_HUMAN.md and stop)
 Reference clips from the original game, Vita config or plugin changes, any decision
 between two designs.
+
+## Open from the owner's long play (2026-11-26), for the next session
+- BUG: a defeat at Cerberus (Book 1 ch. 5 boss, enemy 7) froze the game. Log build/device/cerberus_log.txt (local, not in git): the enemy's attack
+  took Lex to 0 at 2105 s ("battle state: ATTACK -> DYING"), then nothing: no "battle over: ReturnToChapterSelect(Lex lost)"; at 2112 a click was refused
+  ("CanSelect said no"); the owner quit at 2179. Defeats in chapter 1 work (attack_test 2f'). Reproduce on PC: --start 5:7 --prior-done, Lex at a
+  quarter heart, a short word, wait for Cerberus's reply. Suspects: a boss-only path after DYING (mBossState, Hephaestus's panel, Cerberus's heads).
+- Potions on the Vita at Cerberus: the presses reached gBattleEngine:UseItem (log lines "potion: slot N"); the owner's saved profile replayed on PC
+  (build/device/owner_profile.dat) drinks fine at below-full health (1 -> 3 hearts, 11 -> 10 potions). The presses at 2103 s came during the enemy's
+  attack (CanClickItems says no outside Lex's idle turn, as in the original). Check: at full health a health potion does nothing (5/5 hearts in the
+  profile); presses at 2015-2054 s: what state was Lex in (stunned at 2052)? Maybe show why a potion was refused (sound or a log line).
+- Not installed yet on the Vita: b16330b (smashed tiles count down; Scramble keeps marked tiles).
