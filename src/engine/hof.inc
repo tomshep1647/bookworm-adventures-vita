@@ -85,7 +85,7 @@ static Value hof_user_profile(int i) {
 }
 static void hof_set(HofRow *r, const char *name, const char *text, int v, int v2) {
     memset(r, 0, sizeof *r);
-    snprintf(r->name, sizeof r->name, "%s", name); snprintf(r->text, sizeof r->text, "%s", text ? text : ""); r->v = v; r->v2 = v2;
+    snprintf(r->name, sizeof r->name, "%.23s", name); snprintf(r->text, sizeof r->text, "%.39s", text ? text : ""); r->v = v; r->v2 = v2;
 }
 static void hof_collect(void) {
     static HofRow cw[HOF_CAND], cp[HOF_CAND], cb[HOF_CAND], cs[HOF_CAND], cm[3][HOF_CAND];
