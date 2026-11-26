@@ -61,7 +61,7 @@ Options screen, the user list, "Really quit?", the loading curtain, a battle, th
 10. **An overkill** (T23): optional now (your description is in), a clip would confirm the speeds.
 
 ## C. Questions
-11. Answered 2026-11-25 (on a defeat: the map, the same location, then the hall to pick 3). Still open: after chapter 1, did the hall of treasure come up, or chapter 2 straight away? (T29; the scripts say only with more than 3 treasures.)
+11. Answered 2026-11-25 (on a defeat: the map, the same location, then the hall to pick 3). After chapter 1: answered 2026-11-26, no treasure room until you have more than 3 treasures (as the scripts do).
 12. ~~Answered 2026-11-25: yes, the same enemy (T42 built).~~ Quitting in the middle of a chapter and coming back: did the original resume at the same enemy? (T42)
 13. ~~Answered 2026-11-25: yes, the game's name and logo (T49).~~ The app's name and icon on the Vita home screen (T49): keep "Bookworm Adventures Deluxe"? Use the game's own logo for the icon/LiveArea?
 

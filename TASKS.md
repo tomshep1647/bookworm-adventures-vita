@@ -49,7 +49,7 @@ treasures (after chapter 1 there is just 1); then chapter 2 begins. Both screens
 TreasureScreen: the hall); the C++ made the widgets, the Back/Options/Continue buttons and the screen switches.
 Steps: (1) the win runs the scripts' ReturnToChapterSelect and the curtain opens onto the map; (2) chapter selection and Continue on the
 map (pad + Cross); (3) the hall of treasure; (4) chapter 2 starts behind the curtain with the profile carried over.
-TODO(verify): BookManager:SetupChapter only goes to the hall when the profile has more than 3 treasures; the owner remembers it after chapter 1.
+BookManager:SetupChapter only goes to the hall when the profile has more than 3 treasures: confirmed by the owner (2026-11-26: "no treasure room until you have more than 3 treasures").
 Check: headless test wins chapter 1, reaches the map, continues, and chapter 2's first enemy appears; device screenshots of the map.
 Status: steps 1, 2 and 4 done on PC (attack_test T10; docs/battle_plan.md 16). Ran on the Vita (driven by the agent), 2026-11-22: the map after chapter 1
 (chapters 1 and 2 ticked from earlier runs, chapter 3 selected), Continue, chapter 3 started in 6.5 s. Owed: step 3 (the hall of treasure; never reached so far).
@@ -302,7 +302,7 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
   there (engine.c profile_resume). A quit from the map, a defeat and the map's Continue start fresh. attack_test 2o3.
 - T6b. A defeat goes to the map [done on PC 2026-11-25]. The owner: on death the game returns to the map, the same location is picked, then the hall of
   treasure. ReturnToChapterSelect(lost) now takes the win's road (map_enter; the scripts keep the chapter open); the hall comes up through the scripts'
-  SetupChapter, which shows it only with more than 3 treasures (TODO(verify) against the owner's memory of the hall after chapter 1). attack_test 2f'.
+  SetupChapter, which shows it only with more than 3 treasures (the owner confirmed, 2026-11-26). attack_test 2f'.
   Ran on the Vita (driven by the agent, fresh profile, 2026-11-25): Lex died in chapter 1 -> the map with the scripts' death dialogs (Cassandra: "Dying is only
   a minor setback...", then Lex) -> Cross = Enter! -> chapter 1 again on the Spearman, 3 hearts. T42's resume ran on the Vita too (chapter 2, enemy 2).
 - T43. Mini-games: the hut menu, Letter Rip, Link 'n Spell, Word Master (scripts exist; screens, input and the C++ around them do not), the map's mini-game

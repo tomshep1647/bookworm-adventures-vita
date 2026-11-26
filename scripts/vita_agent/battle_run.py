@@ -231,9 +231,25 @@ def main():
                         press("SQUARE"); time.sleep(5); continue
                     if re.search(r"book \d+ is complete", txt[mark:]) and not re.search(r"book \d+'s map", txt[mark:]):
                         time.sleep(3); captures("book_end", 2, 0.5)
+                    # T47: a film (the next book's intro, Book 3's end): no Cross while it plays (Cross skips a scene); screenshots, then wait for its end
+                    if len(re.findall(r"cutscene: playing ", txt[mark:])) > len(re.findall(r"cutscene: (?:over|stopped) after", txt[mark:])):
+                        k = len(re.findall(r"cutscene: playing ", txt[mark:]))
+                        say("film: " + re.findall(r"cutscene: playing (\S+)", txt[mark:])[-1])
+                        captures("film%d" % k, 6, 4.0)
+                        mf, txt = wait_for(r"cutscene: (?:over|stopped) after .*", mark, 120)
+                        while mf and len(re.findall(r"cutscene: (?:over|stopped) after", txt[mark:])) < k:
+                            time.sleep(3); txt = log_text(); mf = True
+                        fl = re.findall(r"^.*cutscene: (?:over|stopped) after.*$", txt[mark:], re.M)
+                        say("film: %s" % (fl[-1].split("] ", 1)[-1] if fl else "no end line within 2 minutes"))
+                        time.sleep(3); continue
+                    if re.search(r"cutscene: PlayCutScene|cutscene: the profile's", txt[mark:]) and not re.search(r"cutscene: (?:over|stopped) after|not played", txt[mark:]):
+                        nf = len(re.findall(r"cutscene: PlayCutScene", txt[mark:]))   # asked for (the log lags 5 s, the film is likely on): screenshots, no Cross
+                        if not globals().get("_film_shot_%d" % nf):
+                            globals()["_film_shot_%d" % nf] = True; say("film: asked for; screenshots"); captures("film%d" % nf, 8, 3.0)
+                        time.sleep(3); continue
                     if not re.search(r"DoCSToGameTransition|hall: the hall of treasure", txt[mark:]): press("CROSS")
                     time.sleep(5)
-                for l in re.findall(r"^.*(?:book \d+ is complete|book \d+'s map|DoCSToGameTransition|hall: ).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
+                for l in re.findall(r"^.*(?:book \d+ is complete|book \d+'s map|DoCSToGameTransition|hall: |cutscene: ).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
                 captures("map_warp", 3, 0.4)
                 m6, txt = wait_for(r"battle: chapter \d+$", mark, 60)
                 say("next chapter: %s" % (m6.group(0).split("] ", 1)[-1] + " started" if m6 else "no 'battle: chapter N' line"))
