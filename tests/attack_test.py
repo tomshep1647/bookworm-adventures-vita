@@ -432,6 +432,13 @@ check(re.search(r"^hof: \w+'s power rating 693 \(grade cel 10\)", out46, re.M) i
 check(re.search(r"^hof: the Arena page", out46, re.M) is not None and re.search(r"^hof: the Mini-Games page", out46, re.M) is not None and re.search(r"^hof: Main Menu", out46, re.M) is not None,
       "T46: Right and R turn the pages, Circle is Main Menu")
 check(re.search(r"MISSING native|^FAIL", out46, re.M) is None, "T46: no missing native or script error")
+# T36. The credits (gCApp:DoEndGame after Book 3): 14 pages from data/credits.xml, the Credits Theme (position 78 = subsong 8), page 2 after the first
+#      page's fight; Cross skips to the main menu.
+out36 = run("DESCRIPTIONAMLKU", "eval gCApp:DoEndGame();wait 12;key cross;wait 2")
+check("credits: 14 pages from data/credits.xml" in out36 and "credits: start (music music/subsong_08.ogg)" in out36, "T36: DoEndGame runs the credits: 14 pages, the Credits Theme")
+check('credits: page 2 "PROGRAMMER/ROBOT"' in out36, "T36: the first page's names fade in, the creatures fight, page 2 follows")
+check(re.search(r"^credits: skipped \(a click\); back to the main menu", out36, re.M) is not None and re.search(r"^the credits: quit to the main menu", out36, re.M) is not None, "T36: Cross skips to the main menu")
+check(re.search(r"MISSING native|^FAIL|Unable to load", out36, re.M) is None, "T36: no missing native, script error or missing pam")
 # 2v6. The pad in a mini-game (ours; the owner asked for the D-pad): Letter Rip on PATIENTS from a debug start. Cross takes the welcome and the three hints,
 #      Right twice = the cursor on A, Cross picks A (the cursor moves off the greyed tile), Right + Cross = T, Cross = I: ATI; Circle takes back I; Triangle
 #      (the original's right click) clears the word; Down from the pool reaches Menu (Submit is grey); Up comes back to a tile.

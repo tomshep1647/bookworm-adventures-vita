@@ -77,6 +77,7 @@ int eng_cp_autoskip;                   /* tests: dialogs skip themselves (build/
 static void cp_advance(void);
 static void bm_open(const char *how);
 int sd_active(void); void sd_mouse(int x, int y, int down); void sd_key(int key); void sd_draw(Painter *pt);   /* sdialog.inc (T43) */
+static int g_cr_on, g_cr_closing; static int credits_update(double dt); static void credits_draw(Painter *pt); static void credits_input(void);   /* T36: the credits (credits.inc) */
 static int g_mg_on; static char g_mg_class[48]; static Value mg_pool_tile(int col, int row);
 static char g_unlocked_class[32]; static int hut_start_unlocked(void);   /* hut.inc */   /* minigame.inc (T43 step 2): a mini-game runs instead of the battle */
 int eng_minigame_update(double dt); void eng_minigame_draw(Painter *pt); void eng_minigame_mouse(int x, int y, int button, int down);
@@ -859,6 +860,7 @@ void eng_battle_board(char out[GRID_N * GRID_N + 1]) {
     out[GRID_N * GRID_N] = 0;
 }
 void eng_battle_mouse(int x, int y, int button, int down) {
+    if (g_cr_on) { if (down && button == 1) credits_input(); return; }
     if (g_mg_on) { eng_minigame_mouse(x, y, button, down); return; }
     g_mx = x; g_my = y;
     if (global_v("gBattleEngine").t != T_TABLE && !g_map) return;     /* after a mini-game the map runs without a BattleEngine (T43) */
@@ -1110,6 +1112,7 @@ static void focus_activate(void) {
     else if (g_focus == GC_FOCUS_MENU) bm_open("X on Menu");
 }
 void eng_battle_key(int key) {
+    if (g_cr_on) { if (key == GFX_KEY_CROSS || key == GFX_KEY_CIRCLE || key == GFX_KEY_ENTER || key == GFX_KEY_ESCAPE || key == GFX_KEY_SPACE) credits_input(); return; }
     if (g_mg_on) { eng_minigame_key(key); return; }
     if (global_v("gBattleEngine").t != T_TABLE && !g_map) return;     /* after a mini-game the map runs without a BattleEngine (T43) */
     int n = GRID_N * GRID_N;
@@ -2439,6 +2442,7 @@ static void battle_state_tick(void) {
 void eng_battle_reset_clock(void) { ticksched_reset(&g_ts); }
 EngBattleStats eng_battle_stats(int reset) { EngBattleStats s = g_bst; if (reset) memset(&g_bst, 0, sizeof g_bst); return s; }
 int eng_battle_update(double dt) {
+    if (g_cr_on) return credits_update(dt);
     if (g_mg_on) return eng_minigame_update(dt);
     if (global_v("gBattleEngine").t != T_TABLE && !g_map) return 0;
     battle_curtain_tick(dt);
@@ -2507,6 +2511,7 @@ int eng_battle_update(double dt) {
  * ui_bottom1 at y 267 (69.6% of its pixels within 12 levels), ui_bottom2 at y 310 (41.9%, the rest is covered by the grid, items and text); it ends at the screen's
  * bottom edge, so y = 309 is used. TODO(verify) the 1 px. */
 void eng_battle_draw(Painter *pt) {
+    if (g_cr_on || (g_quitting && g_cr_closing)) { credits_draw(pt); return; }   /* T36: the credits (then the curtain closes over them) */
     if (g_mg_on) { eng_minigame_draw(pt); return; }
     if ((global_v("gBattleEngine").t != T_TABLE && !g_map) || !pt) return;
     Painter *real_pt = pt;                       /* the menu and the curtain are drawn unzoomed */

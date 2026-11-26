@@ -190,6 +190,9 @@ def main():
             m2, txt = wait_for(r"battle state: RESTART_BATTLE -> (IDLE|END_CHAPTER)", mark, 40)
             say("stage change: %s; %d screenshots" % ("RESTART_BATTLE -> IDLE seen" if m2 else "no RESTART_BATTLE -> IDLE within 40 s", len(shots)))
             for l in re.findall(r"^.*(?:refilled|MISSING native|FAIL|slow battle frame).*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
+            if CHAPTER and not dead >= ENEMIES:              # Book 2/3 chapters have 5 enemies, Book 1's 6: the chapter's end decides, not the count
+                time.sleep(4); txt = log_text()
+                if re.search(r"battle state: [A-Z_]+ -> END_CHAPTER", txt[mark:]): say("chapter: its end came after %d enemies" % dead); dead = ENEMIES
             if dead >= ENEMIES:
                 if not CHAPTER: return 0
                 m3, txt = wait_for(r"battle state: [A-Z_]+ -> END_CHAPTER", mark, 40)
@@ -242,6 +245,14 @@ def main():
                         fl = re.findall(r"^.*cutscene: (?:over|stopped) after.*$", txt[mark:], re.M)
                         say("film: %s" % (fl[-1].split("] ", 1)[-1] if fl else "no end line within 2 minutes"))
                         time.sleep(3); continue
+                    if re.search(r"credits: start", txt[mark:]):          # T36: the credits after Book 3 (Cross would skip them): watch to the end
+                        say("credits: running; screenshots every 8 s")
+                        t1 = time.time(); k = 0
+                        while time.time() - t1 < 200 and not re.search(r"credits: the credits are over|credits: skipped", log_text()[mark:]):
+                            k += 1; captures("credits_%02d" % k, 1, 0.1); time.sleep(8)
+                        txt = log_text()
+                        for l in re.findall(r"^.*credits: .*$", txt[mark:], re.M): say("  log: " + l.split("] ", 1)[-1][:200])
+                        return 0 if re.search(r"credits: the credits are over", txt[mark:]) else 1
                     if re.search(r"cutscene: PlayCutScene|cutscene: the profile's", txt[mark:]) and not re.search(r"cutscene: (?:over|stopped) after|not played", txt[mark:]):
                         nf = len(re.findall(r"cutscene: PlayCutScene", txt[mark:]))   # asked for (the log lags 5 s, the film is likely on): screenshots, no Cross
                         if not globals().get("_film_shot_%d" % nf):

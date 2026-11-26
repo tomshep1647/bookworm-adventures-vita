@@ -18,6 +18,7 @@ static int a_PlayCutScene(VM *Lx, Value *a, int n) {
     eng_log("cutscene: PlayCutScene(%s, then %s)", g_cs.swf, g_cs.cb[0] ? g_cs.cb : "nothing");
     return 0;
 }
+static int credits_start(void);
 /* the host: a film to play now (once); its path in the game's terms (images/cutscenes/NAME.swf) */
 int eng_cutscene_take(char *swf, int n) { if (!g_cs.pending) return 0; g_cs.pending = 0; snprintf(swf, (size_t)n, "%s", g_cs.swf); return 1; }
 int eng_cutscene_pending(void) { return g_cs.pending; }
@@ -28,8 +29,8 @@ void eng_cutscene_done(void) {                       /* the host: the film is ov
 }
 static int a_DoEndGame(VM *Lx, Value *a, int n) {
     (void)Lx; (void)a; (void)n;
-    eng_log("cutscene: DoEndGame (the game is finished): the credits are not built; back to the main menu");
-    quit_to_main_menu("the end of the game");
+    eng_log("cutscene: DoEndGame (the game is finished): the credits (T36), then the main menu");
+    if (credits_start() != 0) quit_to_main_menu("the end of the game (no credits)");
     return 0;
 }
 /* the main menu's Adventure: a film owed before the battle (the profile's NeedsIntroCutscene, or intro.swf for a new adventure); cleared as it is handed over */

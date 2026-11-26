@@ -1036,7 +1036,7 @@ typedef struct { const char *what; double pos; int subsong; } MusicPos;
 #define MENU_POS (-1)                                       /* ours: the main menu's song (no script position) */
 static const MusicPos g_music[] = {
     {"Greek battle", 0, 0}, {"Greek map", 27, 1}, {"Greek boss", 32, 2}, {"win level", 39, 3}, {"win boss fight", 40, 4},
-    {"Arabian battle", 42, 5}, {"Arabian map", 67, 6}, {"Arabian boss", 72, 7}, {"main menu (guess)", MENU_POS, 8},
+    {"Arabian battle", 42, 5}, {"Arabian map", 67, 6}, {"Arabian boss", 72, 7}, {"Credits Theme", 78, 8}, {"main menu (guess)", MENU_POS, 8},
     {"Monster battle", 102, 9}, {"Monster map", 128, 10}, {"Monster boss", 133, 11}, {"death", 158, 15}, {NULL, 0, 0}};
 int eng_audio_on;                 /* the host opened a device and called audio_init */
 static int snd_id(Value *a, int n, int k) { return n > k && a[k].t == T_TABLE ? hidden_id(a[k], "__snd") : -1; }
@@ -1295,6 +1295,7 @@ int eng_call(const char *path, Value *out) {
 #include "hut.inc"
 #include "cutscene.inc"
 #include "hof.inc"
+#include "credits.inc"
 
 int eng_boot(void) {
     int failed = 0;
