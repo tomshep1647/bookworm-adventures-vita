@@ -367,4 +367,4 @@ between two designs.
   (build/device/owner_profile.dat) drinks fine at below-full health (1 -> 3 hearts, 11 -> 10 potions). The presses at 2103 s came during the enemy's
   attack (CanClickItems says no outside Lex's idle turn, as in the original). Check: at full health a health potion does nothing (5/5 hearts in the
   profile); presses at 2015-2054 s: what state was Lex in (stunned at 2052)? Maybe show why a potion was refused (sound or a log line).
-- Not installed yet on the Vita: b16330b (smashed tiles count down; Scramble keeps marked tiles).
+- Installed on the Vita 2026-11-26 (build c346894): smashed tiles count down, Scramble keeps marked tiles. The owner's next session log (2.6 k s): no errors, two chapters won.
