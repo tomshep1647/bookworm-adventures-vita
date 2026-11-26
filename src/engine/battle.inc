@@ -697,6 +697,7 @@ static int board_vowels(int *filled) {              /* vowels on the board now, 
     if (filled) *filled = f;
     return v;
 }
+static int g_scrambling;
 static void refill(void) {
     g_nt_link_s = g_nt_reg_s = 0;
     g_extra_valid = 0;                                  /* the treasures may have changed: ask GetExtraLetterFreq again */
@@ -727,7 +728,9 @@ static void refill(void) {
         }
     }
     double b0 = vm_gc_clock ? vm_gc_clock() : 0;
-    if (nf) call_global_m("gBattleEngine", "CreateBonusTiles", fresh, nf, NULL);
+    /* not on a scramble (the owner, 2026-11-26: Scramble duplicated gems): CreateBonusTiles spawns a gem from mBonusWordVal, the last word's value, so a
+     * scramble paid the last word's gem again. TODO(verify) that the C++ scramble never spawned gems. */
+    if (nf && !g_scrambling) call_global_m("gBattleEngine", "CreateBonusTiles", fresh, nf, NULL);
     eng_log("refill: %d tile(s) fell into gaps, %d new tile(s) (placeholder letters) fell in from the top; CreateBonusTiles(%d tiles); time: CreateLinkedObject %.1f ms, RegisterTile %.1f ms, CreateBonusTiles %.1f ms",
             fell, nf, nf, g_nt_link_s * 1000, g_nt_reg_s * 1000, vm_gc_clock ? (vm_gc_clock() - b0) * 1000 : 0.0);
     g_nt_link_s = g_nt_reg_s = 0;
@@ -899,7 +902,6 @@ void eng_battle_mouse(int x, int y, int button, int down) {
  * gBattleEngine:ScrambleComplete(). It is also how Lex leaves a stun: UpdateState waits for mScrambled when Lex is the attacker and cannot attack
  * (BattleEngine.lua:2790), and the owner's reference/20 shows Scramble lit during a stun. TODO(verify): the original's scramble animation (here the tiles just
  * fall in) and whether ScrambleComplete came after the tiles landed (here at once). */
-static int g_scrambling;
 /* ---- the tiles' rounds (the owner, 2026-11-26: a smashed tile never came back, and Scramble cleared it). The C++ called gTileEngine:StartRound(timed) (the
  * exe: 0x49ac90, from the word's submit, a lost turn's end (CanEndLostTurnRound / AttackerIsPlayer, then EndLostTurnRound), the immune case, and the
  * battle's setup); each tile's attributes count down there (DestroyedTile: mExpiresIn - 1, gone at 0). The scripts call gTileEngine:EndRound themselves.
@@ -998,7 +1000,9 @@ static void scramble_pressed(const char *how) {
 static int c_GetRandomizedTiles(VM *Lx, Value *a, int n) {
     (void)Lx; (void)a; (void)n;
     int idx[GRID_N * GRID_N], k = 0;
-    for (int i = 0; i < GRID_N * GRID_N; i++) if (g_grid[i].t == T_TABLE) idx[k++] = i;
+    /* not the submitted word's tiles (the owner, 2026-11-26: an overkill's gem sometimes never appeared): Lex:HandleOverkill puts the gem on the first
+     * plain tile of this list during the attack, and the word's tiles are deleted when the attack ends */
+    for (int i = 0; i < GRID_N * GRID_N; i++) if (g_grid[i].t == T_TABLE && in_word(i) < 0) idx[k++] = i;
     for (int i = k - 1; i > 0; i--) { int j = (int)(rand_next() % (unsigned long)(i + 1)), t = idx[i]; idx[i] = idx[j]; idx[j] = t; }
     for (int i = 0; i < k && i < RBUF; i++) L->rbuf[i] = g_grid[idx[i]];
     eng_log("board: GetRandomizedTiles: %d tiles in random order (a tile attack)", k);
