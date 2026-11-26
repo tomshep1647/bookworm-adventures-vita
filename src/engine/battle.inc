@@ -923,14 +923,35 @@ static int tile_marked(int i) {                       /* an enemy's mark on the 
     }
     return 0;
 }
+/* the gem on a tile (the owner, 2026-11-26: Scramble lost gem tiles, and a chapter's last board carries its gems into the next): the class name of the
+ * first attribute with mIsGem (Attribute:AddAttribute keeps the class in _ptr), or NULL */
+static const char *const g_gem_names[] = {"AmethystTile", "CrystalTile", "DiamondTile", "EmeraldTile", "GarnetTile", "RubyTile", "SapphireTile", "TopazTile", NULL};
+static const char *tile_gem(int i) {
+    Value lt = tile_lua(i), at = idx_get(lt, "mAttributes");
+    Value k = NILV, ok, ov;
+    while (at.t == T_TABLE && table_next(at.v.h, k, &ok, &ov)) {
+        k = ok;
+        if (ov.t != T_TABLE) continue;
+        Value g = idx_get(ov, "mIsGem"), cls = idx_get(ov, "_ptr");
+        if (!(g.t == T_BOOL && g.v.b) || cls.t != T_TABLE) continue;
+        for (int n = 0; g_gem_names[n]; n++) { Value c = global_v(g_gem_names[n]); if (c.t == T_TABLE && c.v.h == cls.v.h) return g_gem_names[n]; }
+    }
+    return NULL;
+}
 static void board_scramble(const char *how) {
     if (g_submitted || g_scrambling) return;
     g_scrambling = 1;
     deselect_from(0);
     call_global_m("gBattleEngine", "Scramble", NULL, 0, NULL);
-    int kept = 0;
-    for (int i = 0; i < GRID_N * GRID_N; i++) if (g_grid[i].t == T_TABLE) { if (tile_marked(i)) kept++; else delete_tile(i); }
-    if (kept) eng_log("scramble: %d marked tile(s) kept (smashed, locked, ...)", kept);
+    int kept = 0, gems = 0;
+    for (int i = 0; i < GRID_N * GRID_N; i++) if (g_grid[i].t == T_TABLE) {
+        if (tile_marked(i)) kept++;
+        else if (tile_gem(i)) {      /* a gem tile stays (the owner: Scramble lost gems) and gets a new letter. TODO(verify) the original's exact rule */
+            char ls[2] = {draw_letter(), 0}; Value lv = vstr(vm_cstr(ls));
+            call_m(tile_lua(i), "SetLetter", &lv, 1, NULL); gems++;
+        } else delete_tile(i);
+    }
+    if (kept || gems) eng_log("scramble: %d marked tile(s) kept (smashed, locked, ...), %d gem tile(s) kept with new letters", kept, gems);
     tile_round("Scramble");
     refill();
     call_global_m("gBattleEngine", "ScrambleComplete", NULL, 0, NULL);
@@ -1296,6 +1317,9 @@ static int new_tile(int i, char letter, double x, double y) {
     call_global_m("gTileEngine", "TileXYChanged", xy, 3, NULL);
     return 0;
 }
+static char g_carry_letters[GRID_N * GRID_N + 1];
+static const char *g_carry_gem[GRID_N * GRID_N];
+static int g_carry_state;              /* 0 none, 1 saved (the next board_make uses it), 2 letters placed, gems pending (eng_battle_update adds them) */
 static int board_setup(const char *letters) {
     for (int i = 0; i < GRID_N * GRID_N; i++) {
         double x, y; cell_xy(i, &x, &y);
@@ -1307,6 +1331,11 @@ static int board_setup(const char *letters) {
 static int board_make(void) {
     char letters[GRID_N * GRID_N + 1];
     if (g_fixed_board) snprintf(letters, sizeof letters, "%s", g_fixed_board); else make_board(letters);
+    if (g_carry_state == 1 && !g_fixed_board) {          /* the last chapter's board (board_carry_save) */
+        for (int i = 0; i < GRID_N * GRID_N; i++) if (g_carry_letters[i]) letters[i] = g_carry_letters[i];
+        g_carry_state = 2;
+        eng_log("board carry: the last chapter's letters");
+    }
     eng_log("battle 3/4: the 4x4 board %s (%s)", letters, g_fixed_board ? "fixed by the caller" : g_freq_state > 0 ? "drawn from the exe's letter table" : "drawn from English letter frequencies");
     if (board_setup(letters) < 0) return -1;
     g_board_made = 1;
@@ -1898,6 +1927,35 @@ static int a_DoingCurtainTransition(VM *Lx, Value *a, int n) { (void)Lx; (void)a
  * (the owner, 2026-11-21): the map, the hall of treasure, the next chapter (TASKS.md T10). A loss (the owner, 2026-11-25, replacing the restart of
  * 2026-11-20): the map with the lost chapter still the one to pick (the script's ChapterCompleted(lex_won = false) leaves it open), then the hall. */
 static int g_rtcs_n;
+/* the board carries from a won chapter into the next (the owner, 2026-11-26): letters and gems, not ailments (smashed, locked, poison, fire). Kept outside
+ * battle_reset: the next chapter is a new engine (eng_restart). A loss clears it (the chapter is replayed with a fresh board). */
+static void board_carry_save(int won) {
+    g_carry_state = 0;
+    if (!won) return;
+    char bd[GRID_N * GRID_N + 1]; eng_battle_board(bd);
+    int ng = 0;
+    for (int i = 0; i < GRID_N * GRID_N; i++) {
+        char c = (char)toupper((unsigned char)bd[i]);
+        g_carry_letters[i] = c >= 'A' && c <= 'Z' ? c : 0;
+        g_carry_gem[i] = g_grid[i].t == T_TABLE ? tile_gem(i) : NULL;
+        if (g_carry_gem[i]) ng++;
+    }
+    g_carry_letters[GRID_N * GRID_N] = 0;
+    g_carry_state = 1;
+    eng_log("board carry: saved for the next chapter (%d gem(s))", ng);
+}
+static void board_carry_gems(void) {
+    if (g_carry_state != 2) return;
+    g_carry_state = 0;
+    int ng = 0;
+    for (int i = 0; i < GRID_N * GRID_N; i++) {
+        if (!g_carry_gem[i] || g_grid[i].t != T_TABLE || tile_gem(i)) continue;
+        Value c = global_v(g_carry_gem[i]);
+        if (c.t != T_TABLE) continue;
+        if (call_m(tile_lua(i), "AddAttribute", &c, 1, NULL) >= 0) ng++;
+    }
+    eng_log("board carry: %d gem(s) from the last chapter put back", ng);
+}
 static void map_reenter(Value *args, int nargs);
 static int a_ReturnToChapterSelect(VM *Lx, Value *a, int n) {
     (void)Lx;
@@ -1906,6 +1964,7 @@ static int a_ReturnToChapterSelect(VM *Lx, Value *a, int n) {
         map_reenter(n > 1 ? a + 1 : NULL, n > 1 ? (n - 1 > 4 ? 4 : n - 1) : 0);
         return 0;
     }
+    board_carry_save(won);
     g_battle_over = 2;      /* a loss too: the map with the chapter still selected, Continue, the hall (the owner, 2026-11-25) */
     g_rtcs_n = 0;
     Table *keep = vm_newtable(); table_sets(L, L->registry, "eng_rtcs", vtab(keep));     /* the arguments, rooted until map_enter */
@@ -2523,6 +2582,7 @@ int eng_battle_update(double dt) {
     cp_frame(dt);
     if (g_map) { int r = map_update(dt); cp_tick(); return r; }
     if (g_battle_over) return 0;
+    board_carry_gems();
     if (g_bmenu || g_quitting) return 0;       /* T9: paused under the battle menu, and while the curtain closes for the main menu */
     zoom_tick(dt);
     cp_tick();             /* the original left the battle screen here (ReturnToChapterSelect) */
