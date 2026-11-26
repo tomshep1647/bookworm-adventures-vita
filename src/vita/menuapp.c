@@ -116,15 +116,7 @@ static int handle(MainMenu *m, const GfxEvent *ev) {
     case GFX_EV_MOUSE_MOVE: return mm_mouse_move(m, ev->x, ev->y);
     case GFX_EV_MOUSE_DOWN: return mm_mouse_down(m, ev->x, ev->y);
     case GFX_EV_MOUSE_UP: return mm_mouse_up(m, ev->x, ev->y);
-    case GFX_EV_KEY:
-        switch (ev->key) {
-        case GFX_KEY_LEFT: return mm_key(m, MMK_LEFT);
-        case GFX_KEY_RIGHT: return mm_key(m, MMK_RIGHT);
-        case GFX_KEY_UP: return mm_key(m, MMK_UP);
-        case GFX_KEY_DOWN: return mm_key(m, MMK_DOWN);
-        case GFX_KEY_ENTER: case GFX_KEY_CROSS: return mm_key(m, MMK_ACTIVATE);
-        default: return -1;
-        }
+    case GFX_EV_KEY: return -1;      /* the owner (2026-11-25): the main menu is touch only (the D-pad and stick navigation never worked well); dialogs keep the pad */
     default: return -1;
     }
 }
@@ -422,7 +414,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
     mm_init(&m, eng_users_current_name());   /* T38: the current user (users.inc) */
     mm_read_profile(&m);
     log_line("Lex animation (mmlex.pam): %s", mm_load_anim(&m) == 0 ? "loaded" : "NOT loaded, menu has no Lex");
-    m.focus = mm_default_focus(&m);    /* D-pad starts on Adventure; the first touch or mouse move clears it */
+    m.focus = -1;                      /* touch only: no pad focus on the main menu (the owner, 2026-11-25) */
     m.voiced = m.focus;                /* T30: the starting highlight is not announced (only a highlight the player moves to) */
     log_line("first focus: %s", mm_name(m.focus));
     gfx_painter_scene(&gp, "mainmenu", TEX_BUDGET);
@@ -617,7 +609,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
                 in_battle = 0; g_in_battle = 0; g_engine_used = 1; pf.valid = 0;
                 gfx_painter_scene(&gp, "mainmenu", TEX_BUDGET);     /* the battle's textures go; the menu's upload again */
                 eng_cursor_overlay = 0;
-                m.focus = mm_default_focus(&m);
+                m.focus = -1;                                   /* touch only (the owner) */
                 if (eng_minigame_back_to_hut()) { eng_battle_quit_reset(); if (eng_hof_after_game() != 0) log_line("hof: could not open"); }   /* T43/T46: after an unlocked mini-game: the Hall of Fame's Mini-Games page */
                 curtain_open();
                 log_set_buffered(5.0);

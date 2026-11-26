@@ -158,7 +158,7 @@ static void poll(void) {
     else if (g_frame >= 20 && g_frame < 30) gfxsw_touch(1, g_px_boot[0], g_px_boot[1]);
     else if (g_frame == 30) gfxsw_touch(1, 100, 500);
     else gfxsw_touch(0, 0, 0);
-    if (g_frame == 40) gfxsw_key(GFX_KEY_RIGHT);
+    if (g_frame == 40) gfxsw_key(GFX_KEY_RIGHT);   /* the main menu is touch only (the owner, 2026-11-25): the pad does nothing there */
     if (g_frame == 41) gfxsw_key(GFX_KEY_ENTER);
     /* T36: frames 100..104 finger on the Options toolbox, 105 lifted (opens Options; frame 130 saved); then the pad: Up, Up (Show Letter Values), Cross (off),
      * Up, Up (Music Volume), Left (0.6), Circle (closes and saves) */
@@ -317,14 +317,14 @@ int main(int argc, char **argv) {
     int rc = menuapp_run(&cfg);
     check(rc == 0, "menuapp_run returned 0");
     check(g_frame >= 321 && g_frame < 330, "quit came from Quit in Really Quit? at frame 321 (not the Start at 330)");
-    check(count_lines("build/vitamenu.log", "activated adventure") == 2, "tap on the library activated adventure, and D-pad Right from nothing + Cross activated it again (first press selects the default item)");
+    check(count_lines("build/vitamenu.log", "activated adventure") == 1, "tap on the library activated adventure; D-pad Right + Enter on the main menu did nothing (touch only)");
     check(count_lines("build/vitamenu.log", "activated quit") == 2, "finger on the boot lifted elsewhere did nothing; two taps on it opened Really Quit? twice");
     check(count_lines("build/vitamenu.log", "really quit: open") == 2 && count_lines("build/vitamenu.log", "really quit: Play! (back to the menu)") == 1
           && count_lines("build/vitamenu.log", "really quit: Quit") == 1 && count_lines("build/vitamenu.log", "quit: Don't leave me!") == 1,
           "T37: Play! went back to the menu; Quit (after Left) said goodbye and quit");
     check(g_rq_saved, "Really Quit? frame saved (build/vita-reallyquit.png)");
     check(count_lines("build/vitamenu.log", "activated options") == 1, "the tap on the toolbox opened Options (and D-pad Right from nothing did not land on it)");
-    check(count_lines("build/vitamenu.log", "activated ") == 7, "nothing else activated");
+    check(count_lines("build/vitamenu.log", "activated ") == 6, "nothing else activated");
     /* T38: the users */
     check(count_lines("build/vitamenu.log", "users: 1 (current Lex") == 1, "a first start makes the user Lex");
     check(count_lines("build/vitamenu.log", "activated changeuser") == 2 && count_lines("build/vitamenu.log", "users: Select a user") == 2, "the link opened Select a user twice");
