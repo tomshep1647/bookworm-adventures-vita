@@ -247,8 +247,23 @@ static void wline(int trunc, const char *fmt, ...) {
     va_end(ap);
 }
 
+/* the owner's long plays (2026-11-26): a launch used to overwrite the last session's log. The last three are kept: log_prev3 <- log_prev2 <- log_prev1 <- log
+ * (NAME.txt -> NAME_prevN.txt). The Vita's FAT does not rename over an existing file: remove first. */
+static void log_rotate(const char *path) {
+    char a[300], b[300], base[256];
+    const char *dot = strrchr(path, '.');
+    snprintf(base, sizeof base, "%.*s", dot ? (int)(dot - path) : (int)strlen(path), path);
+    const char *ext = dot ? dot : "";
+    for (int i = 3; i >= 1; i--) {
+        if (i > 1) snprintf(a, sizeof a, "%s_prev%d%s", base, i - 1, ext); else snprintf(a, sizeof a, "%s", path);
+        snprintf(b, sizeof b, "%s_prev%d%s", base, i, ext);
+        remove(b);
+        rename(a, b);
+    }
+}
 int log_start(const char *path, const char *first_line) {
     if (g_bg > 0) while (busy()) w_nap();          /* the writer may still be on the old file */
+    if (!g_started) log_rotate(path);              /* the first start of this run: keep the previous sessions' logs */
     snprintf(g_path, sizeof g_path, "%s", path);
     g_t0 = now_s();
     g_started = 1;
