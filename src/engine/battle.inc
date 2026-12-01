@@ -2565,6 +2565,26 @@ static void battle_state_tick(void) {
     if (s == g_be_state) return;
     if (g_be_state >= 0) eng_log("battle state: %s -> %s", g_be_state >= 0 && g_be_state <= 10 ? g_be_names[g_be_state] : "?", s >= 0 && s <= 10 ? g_be_names[s] : "?");
     int from = g_be_state; g_be_state = s;
+    {   /* the damage Lex takes (the owner, 2026-12-01: "the Aegis of Athena is negating all damage"): his health on entering ATTACK and on leaving it,
+         * logged when it is the enemy's attack (Lex's own attacks are logged by refill_after_attack), with the hearts his treasures and effects take off */
+        static double lex_hp0 = -1;
+        Value lex = idx_get(be, "mPlayerPtr"), hv = idx_get(lex, "mHealth");
+        double hp = hv.t == T_NUM ? hv.v.n : -1;
+        if (s == 4) lex_hp0 = hp;
+        else if (from == 4 && !g_submitted && lex_hp0 >= 0) {
+            double red = 0;
+            Value tr = idx_get(lex, "mTreasures"), k = NILV, ok, ov;
+            while (tr.t == T_TABLE && table_next(tr.v.h, k, &ok, &ov)) {
+                k = ok;
+                if (ov.t != T_TABLE) continue;
+                Value en = idx_get(ov, "mEnabled"), et = idx_get(ov, "mEffectsTable"), k2 = NILV, ok2, ov2;
+                if (!(en.t != T_NIL && !(en.t == T_BOOL && !en.v.b))) continue;
+                while (et.t == T_TABLE && table_next(et.v.h, k2, &ok2, &ov2)) { k2 = ok2; Value ra = idx_get(ov2, "mReduceAmount"); if (ra.t == T_NUM) red += ra.v.n; }
+            }
+            eng_log("enemy attack over: Lex health %g -> %g (%g taken; damage reduction from treasures %g heart(s) per hit)", lex_hp0, hp, lex_hp0 - hp, red);
+            lex_hp0 = -1;
+        }
+    }
     refill_after_attack(from, s);
     /* T8: the profile to the file after each enemy (the battle's own main.SaveUserData calls keep it in memory: the C++ chose when to write; closing the
      * app from the Vita's home screen gives no chance at exit) */
