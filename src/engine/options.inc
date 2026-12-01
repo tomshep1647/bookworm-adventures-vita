@@ -12,18 +12,20 @@
  *  - Show Letter Values: the tile pips. The scripts read gCApp:CanShowTilePips() when TileEngine is made and the exe calls gTileEngine:SetShowTilePips(v)
  *    (both exe strings; TileEngine.lua sets mShowTilePips from them, Tile.lua draws the pips only when it is set).
  *  - Disable tooltips: saved; tooltips are not drawn yet (gCApp:MakeTooltip returns a placeholder), so it has no effect so far.
- *  - Fullscreen, Custom Cursors, 3-D Acceleration: PC-only. Kept where the frame has them, greyed and not selectable (ours).
+ *  - Fullscreen: ours, relabelled "Widescreen" (the owner, 2026-12-01): the whole 800x600 picture stretched over the screen instead of 4:3 with bars
+ *    (gfx_set_stretch; the host reads eng_options_widescreen each frame). Saved as "wide".
+ *  - Custom Cursors, 3-D Acceleration: PC-only. Kept where the frame has them, greyed and not selectable (ours).
  *  - Credits: greyed until the credits screen exists (NEEDS_HUMAN A2).
  * Saved to eng_options_file ("music 0.70" lines) on Close; read at eng_boot. Pad: up/down moves, left/right changes a slider (or moves between the buttons),
  * Cross toggles / presses, Circle closes. Touch / mouse: drag a slider, tap a box or a button. */
 const char *eng_options_file;
-static struct { double music, sfx; int pips, notips; } g_opt = {0.7, 1.0, 1, 0};
+static struct { double music, sfx; int pips, notips, wide; } g_opt = {0.7, 1.0, 1, 0, 0};
 static int g_opt_open, g_opt_sel, g_opt_drag = -1, g_opt_down = -1, g_opt_loaded;
 static char g_opt_from[32];
 enum { OPT_MUSIC, OPT_SFX, OPT_FULLSCREEN, OPT_CURSORS, OPT_3D, OPT_PIPS, OPT_NOTIPS, OPT_CREDITS, OPT_CLOSE, OPT_N };
-static const char *const opt_label[OPT_N] = {"Music Volume", "Sound Effects", "Fullscreen", "Custom Cursors", "3-D Acceleration", "Show Letter Values",
+static const char *const opt_label[OPT_N] = {"Music Volume", "Sound Effects", "Widescreen", "Custom Cursors", "3-D Acceleration", "Show Letter Values",
                                              "Disable tooltips", "Credits", "Close"};
-static int opt_enabled(int i) { return !(i == OPT_FULLSCREEN || i == OPT_CURSORS || i == OPT_3D || i == OPT_CREDITS); }
+static int opt_enabled(int i) { return !( i == OPT_CURSORS || i == OPT_3D || i == OPT_CREDITS); }
 static const int OPT_CB_X[OPT_N] = {0, 0, 213, 405, 213, 405, 213}, OPT_CB_Y[OPT_N] = {0, 0, 305, 305, 346, 346, 389};
 #define OPT_TRACK_X 342
 #define OPT_TRACK_W 255
@@ -43,6 +45,7 @@ static void opt_load(void) {
                 else if (!strcmp(k, "sfx")) g_opt.sfx = v < 0 ? 0 : v > 1 ? 1 : v;
                 else if (!strcmp(k, "pips")) g_opt.pips = v != 0;
                 else if (!strcmp(k, "notips")) g_opt.notips = v != 0;
+                else if (!strcmp(k, "wide")) g_opt.wide = v != 0;
                 n++;
             }
             fclose(f);
@@ -56,12 +59,13 @@ static void opt_save(void) {
     if (!eng_options_file) return;
     FILE *f = fopen(eng_options_file, "w");
     if (!f) { eng_log("options: cannot write %s", eng_options_file); return; }
-    fprintf(f, "music %.3f\nsfx %.3f\npips %d\nnotips %d\n", g_opt.music, g_opt.sfx, g_opt.pips, g_opt.notips);
+    fprintf(f, "music %.3f\nsfx %.3f\npips %d\nnotips %d\nwide %d\n", g_opt.music, g_opt.sfx, g_opt.pips, g_opt.notips, g_opt.wide);
     fclose(f);
     eng_log("options: saved (music %.2f, sound %.2f, letter values %s, tooltips %s)", g_opt.music, g_opt.sfx, g_opt.pips ? "shown" : "hidden", g_opt.notips ? "off" : "on");
 }
 static int c_CanShowTilePips(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; if (!g_opt_loaded) opt_load(); return vm_ret(L, vbool(g_opt.pips)); }
 int eng_options_show_pips(void) { if (!g_opt_loaded) opt_load(); return g_opt.pips; }
+int eng_options_widescreen(void) { if (!g_opt_loaded) opt_load(); return g_opt.wide; }
 int eng_options_tooltips(void) { if (!g_opt_loaded) opt_load(); return !g_opt.notips; }
 
 int eng_options_active(void) { return g_opt_open; }
@@ -78,6 +82,7 @@ static void opt_toggle(int i) {
         Value te = global_v("gTileEngine");
         if (te.t == T_TABLE && idx_get(te, "SetShowTilePips").t == T_LFUNC) { Value v = vbool(g_opt.pips); call_global_m("gTileEngine", "SetShowTilePips", &v, 1, NULL); }
         eng_log("options: letter values %s", g_opt.pips ? "shown" : "hidden");
+    } else if (i == OPT_FULLSCREEN) { g_opt.wide = !g_opt.wide; eng_log("options: widescreen (stretched) %s", g_opt.wide ? "on" : "off");
     } else if (i == OPT_NOTIPS) { g_opt.notips = !g_opt.notips; eng_log("options: tooltips %s (not drawn yet in this build)", g_opt.notips ? "off" : "on"); }
 }
 static void opt_set_slider(int i, double v) {
@@ -88,7 +93,7 @@ static void opt_set_slider(int i, double v) {
 static void opt_activate(int i) {
     if (i < 0 || i >= OPT_N || !opt_enabled(i)) { if (i == OPT_CREDITS) eng_log("options: Credits is not built yet"); return; }
     if (i == OPT_CLOSE) opt_close();
-    else if (i == OPT_PIPS || i == OPT_NOTIPS) opt_toggle(i);
+    else if (i == OPT_PIPS || i == OPT_NOTIPS || i == OPT_FULLSCREEN) opt_toggle(i);
 }
 static void opt_button_rect(int i, int *x, int *y, int *w, int *h) { *y = 434; *h = 40; *w = 200; *x = i == OPT_CREDITS ? 194 : 410; }
 static int opt_hit(int x, int y) {
@@ -167,7 +172,7 @@ void eng_options_draw(struct Painter *pt) {
     }
     const Image *cb = eng_image("IMAGE_DIALOG_CHECKBOX", NULL, NULL);
     for (int i = OPT_FULLSCREEN; i <= OPT_NOTIPS; i++) {
-        int on = (i == OPT_PIPS && g_opt.pips) || (i == OPT_NOTIPS && g_opt.notips), cw = cb ? cb->w / 2 : 0;
+        int on = (i == OPT_PIPS && g_opt.pips) || (i == OPT_NOTIPS && g_opt.notips) || (i == OPT_FULLSCREEN && g_opt.wide), cw = cb ? cb->w / 2 : 0;
         if (cb) pt->blit(pt, "IMAGE_DIALOG_CHECKBOX", cb, on ? cw : 0, 0, cw, cb->h, OPT_CB_X[i] - cw / 2, OPT_CB_Y[i] - cb->h / 2, NULL);
         opt_text_left(pt, "FONT_LARGE", opt_label[i], OPT_CB_X[i] + 21, OPT_CB_Y[i], !opt_enabled(i) ? grey : i == g_opt_sel ? sel : ink);
     }

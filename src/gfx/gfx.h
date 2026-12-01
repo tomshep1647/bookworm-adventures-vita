@@ -55,6 +55,10 @@ void gfx_draw_quad(GfxTexture *t, const GfxQuad *q);
 void gfx_set_clip(int x, int y, int w, int h);
 /* compose the canvas onto the screen (bilinear, letterboxed) if that has not happened this frame */
 void gfx_end_canvas(void);
+/* the Options "Widescreen" switch: on, the 800x600 canvas is stretched over the whole screen (960x544 on the Vita) instead of letterboxed; touch and
+ * mouse positions follow. Takes effect at the next frame. */
+void gfx_set_stretch(int on);
+int gfx_stretched(void);
 /* draw a texture 1:1 at screen pixel x,y, after the canvas (ends it first); alpha blended */
 void gfx_draw_screen(GfxTexture *t, int x, int y);
 void gfx_present(void);

@@ -40,6 +40,12 @@ static void part_finger(void) {
     check(gx < 0, "left bar -> game x < 0");
     gfxu_finger_to_game(0.8390f, 0.9844f, 960, 544, 800, 600, &sx, &sy, &gx, &gy);
     check(sx == 805 && sy == 535 && gx == 759 && gy == 590, "raw (0.8390, 0.9844) -> screen 805,535 -> game 759,590 (the old code gave 671,590)");
+    gfxu_finger_to_game_fit(1, 0.0f, 0.0f, 960, 544, 800, 600, &sx, &sy, &gx, &gy);    /* Widescreen (stretched): the screen's corners are the game's */
+    check(gx == 0 && gy == 0, "stretched: (0,0) -> game 0,0");
+    gfxu_finger_to_game_fit(1, 0.5f, 0.5f, 960, 544, 800, 600, &sx, &sy, &gx, &gy);
+    check(gx == 400 && gy == 300, "stretched: the centre -> game 400,300");
+    gfxu_finger_to_game_fit(1, 0.999f, 0.999f, 960, 544, 800, 600, &sx, &sy, &gx, &gy);
+    check(gx == 799 && gy == 598, "stretched: the far corner (screen 959,543) -> game 799,598");
 }
 
 static void part_mapping(void) {

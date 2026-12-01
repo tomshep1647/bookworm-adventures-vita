@@ -1332,7 +1332,7 @@ int eng_boot(void) {
     else eng_log("  -> %s", vm_tostr(L, v, b, sizeof b));
     eng_log("boot done: %d failed step(s), %d missing native(s) reached", failed, g_missing);
     eng_profile_read();          /* T8: the saved profile over the boot's defaults */
-    if (!g_opt_loaded) opt_load();   /* T36: the options (volumes now; the pips when TileEngine is made) */
+    if (!g_opt_loaded) opt_load(); else opt_apply();   /* T36: the options (volumes now; the pips when TileEngine is made); read early for the Widescreen box, so apply the volumes again now the audio is up */
     return failed;
 }
 

@@ -82,6 +82,7 @@ int eng_battle_chapter(void);                       /* the chapter eng_battle_st
 char *eng_profile_dump(size_t *len);                /* the profile as bytes (malloc'd; our own format, engine.c) */
 int eng_profile_load(const char *data, size_t len); /* merges a dump into the profile; 0 = ok */
 extern const char *eng_options_file;                /* T36: the Options dialog's settings (Vita: ux0:data/bookworm/options.txt); NULL = memory only */
+int eng_options_widescreen(void);                   /* the Options "Widescreen" box: stretch the 800x600 picture over the whole screen */
 void eng_options_open(const char *from);            /* T36: the Options dialog (options.inc); the host draws it over its screen and routes input to it */
 int eng_options_active(void);
 void eng_options_draw(struct Painter *pt);

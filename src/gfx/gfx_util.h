@@ -13,6 +13,10 @@ static inline void gfxu_letterbox(int ow, int oh, int lw, int lh, int *x, int *y
     else { ch = oh; cw = (int)((long)lw * oh / lh); }
     *w = cw; *h = ch; *x = (ow - cw) / 2; *y = (oh - ch) / 2;
 }
+/* the canvas rect: letterboxed (4:3 with bars), or stretch = 1: the whole output (the owner's Options "Widescreen": 800x600 stretched to 960x544) */
+static inline void gfxu_fit(int stretch, int ow, int oh, int lw, int lh, int *x, int *y, int *w, int *h) {
+    if (stretch) { *x = 0; *y = 0; *w = ow; *h = oh; } else gfxu_letterbox(ow, oh, lw, lh, x, y, w, h);
+}
 /* screen pixel -> game pixel through that rect; returns 0 and (-1,-1) outside the canvas */
 static inline int gfxu_to_game(int sx, int sy, int cx, int cy, int cw, int ch, int lw, int lh, int *gx, int *gy) {
     int x = sx - cx, y = sy - cy;
@@ -32,11 +36,15 @@ static inline void gfxu_to_game_free(int sx, int sy, int cx, int cy, int cw, int
 
 /* a finger event (x,y = 0..1 over the whole screen, as SDL reports touch) -> screen pixel -> game pixel, unclamped. ow,oh = the SCREEN size
  * (960x544 on the Vita), never the canvas: the canvas rectangle is derived here from the screen and the logical size. */
-static inline void gfxu_finger_to_game(float nx, float ny, int ow, int oh, int lw, int lh, int *sx, int *sy, int *gx, int *gy) {
+static inline void gfxu_finger_to_game_fit(int stretch, float nx, float ny, int ow, int oh, int lw, int lh, int *sx, int *sy, int *gx, int *gy) {
     int cx, cy, cw, ch;
-    gfxu_letterbox(ow, oh, lw, lh, &cx, &cy, &cw, &ch);
+    gfxu_fit(stretch, ow, oh, lw, lh, &cx, &cy, &cw, &ch);
     *sx = (int)(nx * (float)ow); *sy = (int)(ny * (float)oh);
     gfxu_to_game_free(*sx, *sy, cx, cy, cw, ch, lw, lh, gx, gy);
+}
+
+static inline void gfxu_finger_to_game(float nx, float ny, int ow, int oh, int lw, int lh, int *sx, int *sy, int *gx, int *gy) {
+    gfxu_finger_to_game_fit(0, nx, ny, ow, oh, lw, lh, sx, sy, gx, gy);
 }
 
 #define GFXU_QN 64

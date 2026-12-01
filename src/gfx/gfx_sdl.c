@@ -31,7 +31,10 @@ static void out_size(int *w, int *h) {
     SDL_GetRendererOutputSize(g_ren, w, h);
     if (t) SDL_SetRenderTarget(g_ren, t);
 }
-static void letterbox(int *x, int *y, int *w, int *h) { int ow, oh; out_size(&ow, &oh); gfxu_letterbox(ow, oh, g_lw, g_lh, x, y, w, h); }
+static int g_stretch;                  /* gfx_set_stretch: the canvas fills the screen (no bars) */
+static void letterbox(int *x, int *y, int *w, int *h) { int ow, oh; out_size(&ow, &oh); gfxu_fit(g_stretch, ow, oh, g_lw, g_lh, x, y, w, h); }
+void gfx_set_stretch(int on) { g_stretch = on != 0; }
+int gfx_stretched(void) { return g_stretch; }
 static void begin_canvas(void) {
     if (g_canvas) SDL_RenderSetViewport(g_ren, NULL), SDL_SetRenderTarget(g_ren, g_canvas);
     else {
@@ -173,8 +176,7 @@ void gfx_present(void) {
 
 /* ---- input ---- */
 static void to_game(float wx, float wy, int *gx, int *gy) {
-    int ow, oh, x, y, w, h; out_size(&ow, &oh);
-    gfxu_letterbox(ow, oh, g_lw, g_lh, &x, &y, &w, &h);
+    int x, y, w, h; letterbox(&x, &y, &w, &h);
     gfxu_to_game((int)wx, (int)wy, x, y, w, h, g_lw, g_lh, gx, gy);
 }
 static char g_text[256]; static int g_text_len, g_text_on;
@@ -220,7 +222,7 @@ int gfx_poll(GfxEvent *ev) {
             if (!have || e.tfinger.fingerId != cur) break;
             int ow, oh; out_size(&ow, &oh);
             g_tinfo.nx = e.tfinger.x; g_tinfo.ny = e.tfinger.y;
-            gfxu_finger_to_game(e.tfinger.x, e.tfinger.y, ow, oh, g_lw, g_lh, &g_tinfo.sx, &g_tinfo.sy, &gx, &gy);
+            gfxu_finger_to_game_fit(g_stretch, e.tfinger.x, e.tfinger.y, ow, oh, g_lw, g_lh, &g_tinfo.sx, &g_tinfo.sy, &gx, &gy);
             g_tinfo.gx = gx; g_tinfo.gy = gy;
             gfxu_touch(&g_q, &g_touch, e.type != SDL_FINGERUP, gx, gy);
             if (e.type == SDL_FINGERUP) have = 0;

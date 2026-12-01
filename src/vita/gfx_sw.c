@@ -30,6 +30,9 @@ int gfx_init(const char *title, int lw, int lh, int ww, int wh) {
     gfxu_letterbox(g_ow, g_oh, lw, lh, &g_cx, &g_cy, &g_cw, &g_ch);
     return 0;
 }
+static int g_stretch;
+void gfx_set_stretch(int on) { g_stretch = on != 0; if (g_lw > 0) gfxu_fit(g_stretch, g_ow, g_oh, g_lw, g_lh, &g_cx, &g_cy, &g_cw, &g_ch); }
+int gfx_stretched(void) { return g_stretch; }
 void gfx_shutdown(void) { g_out = NULL; }
 void gfx_set_title(const char *title) { (void)title; }
 const char *gfx_describe(void) { return "software backend (no GPU; PC test suite)"; }
