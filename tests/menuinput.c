@@ -40,12 +40,19 @@ static void part_finger(void) {
     check(gx < 0, "left bar -> game x < 0");
     gfxu_finger_to_game(0.8390f, 0.9844f, 960, 544, 800, 600, &sx, &sy, &gx, &gy);
     check(sx == 805 && sy == 535 && gx == 759 && gy == 590, "raw (0.8390, 0.9844) -> screen 805,535 -> game 759,590 (the old code gave 671,590)");
-    gfxu_finger_to_game_fit(1, 0.0f, 0.0f, 960, 544, 800, 600, &sx, &sy, &gx, &gy);    /* Widescreen (stretched): the screen's corners are the game's */
-    check(gx == 0 && gy == 0, "stretched: (0,0) -> game 0,0");
-    gfxu_finger_to_game_fit(1, 0.5f, 0.5f, 960, 544, 800, 600, &sx, &sy, &gx, &gy);
-    check(gx == 400 && gy == 300, "stretched: the centre -> game 400,300");
-    gfxu_finger_to_game_fit(1, 0.999f, 0.999f, 960, 544, 800, 600, &sx, &sy, &gx, &gy);
-    check(gx == 799 && gy == 598, "stretched: the far corner (screen 959,543) -> game 799,598");
+    {   /* Widescreen 15%: 725 -> 832 wide at x 64 (the owner's choice); 100%+ is capped at the whole screen */
+        int x, y, w, h;
+        gfxu_fit(15, 960, 544, 800, 600, &x, &y, &w, &h);
+        check(x == 64 && w == 832 && y == 0 && h == 544, "widescreen 15%: canvas 832x544 at x 64");
+        gfxu_fit(100, 960, 544, 800, 600, &x, &y, &w, &h);
+        check(x == 0 && w == 960, "widescreen 100%: capped at the screen");
+        gfxu_finger_to_game_fit(15, 480.0f / 960, 0.5f, 960, 544, 800, 600, &sx, &sy, &gx, &gy);
+        check(gx == 400 && gy == 300, "widescreen 15%: the centre -> game 400,300");
+        gfxu_finger_to_game_fit(15, 64.0f / 960, 0.0f, 960, 544, 800, 600, &sx, &sy, &gx, &gy);
+        check(gx == 0 && gy == 0, "widescreen 15%: the canvas's left edge -> game 0");
+        gfxu_finger_to_game_fit(15, 30.0f / 960, 0.5f, 960, 544, 800, 600, &sx, &sy, &gx, &gy);
+        check(gx < 0, "widescreen 15%: the bar -> outside the game");
+    }
 }
 
 static void part_mapping(void) {

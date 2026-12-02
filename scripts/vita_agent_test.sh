@@ -60,8 +60,8 @@ esac
 # 2. Cross on the menu's default focus (Adventure) starts the first battle; wait for it (the battle logs 'battle 4/4: ready')
 # the main menu is touch only (the owner, 2026-11-25): a tap on the Adventure building (game 220,290 -> the Vita's 1920x1088 touch panel)
 tapjson="$OUT/tap_adventure.json"
-getlog; grep "display: widescreen" "$OUT/log.txt" | tail -1 | grep -q "stretched) on" && WIDE=1 || WIDE=0   # Options "Widescreen": taps map to the whole screen
-python3 -c "import json,sys; w=sys.argv[2]=='1'; x,y=round((220*960/800 if w else 117+220*725/800)*2),round(290*544/600*2); json.dump({'events':[{'at_us':0,'front':[{'id':1,'x':x,'y':y,'force':128}]},{'at_us':120000,'front':[]}],'duration_us':300000},open(sys.argv[1],'w'))" "$tapjson" "$WIDE"
+getlog   # Options "Widescreen": taps follow the canvas (battle_run.to_panel reads the log's 'display: widescreen' line)
+python3 -c "import json,sys; sys.path.insert(0,'scripts/vita_agent'); import battle_run as br; x,y=br.to_panel(220,290); json.dump({'events':[{'at_us':0,'front':[{'id':1,'x':x,'y':y,'force':128}]},{'at_us':120000,'front':[]}],'duration_us':300000},open(sys.argv[1],'w'))" "$tapjson"
 "$VA" input submit "$tapjson" > /dev/null
 sleep 6; getlog
 grep -q "activated adventure" "$OUT/log.txt" || { echo "menu: tap again (no 'activated adventure' yet)"; "$VA" input submit "$tapjson" > /dev/null; }

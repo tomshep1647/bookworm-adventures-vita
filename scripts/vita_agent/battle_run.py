@@ -80,18 +80,21 @@ def best_word(board, words):
     return best
 
 def wide():
-    """the Options "Widescreen" box: the game logs 'display: widescreen (stretched) on/off' (src/vita/menuapp.c); the last such line in our log copy"""
+    """the Options "Widescreen" stretch in percent (0 = 4:3): the game logs 'display: widescreen (stretched) on/off' (src/vita/menuapp.c); the last such line in our log copy"""
     try:
         lines = [l for l in open(OUT + "/log.txt", errors="replace") if "display: widescreen" in l]
     except OSError:
         return False
-    return bool(lines) and "stretched) on" in lines[-1]
+    if not lines or "stretched) on" not in lines[-1]:
+        return 0
+    m = re.search(r"on (\d+)%", lines[-1])
+    return int(m.group(1)) if m else 100      # builds before 2026-12-02 stretched over the whole screen
 
 def to_panel(gx, gy):
     """game (800x600) -> front panel units (x2 the 960x544 screen): letterboxed (725x544 at x 117) or stretched over the whole screen"""
-    if wide():
-        return round(gx * 960 / 800 * 2), round(gy * 544 / 600 * 2)
-    return round((117 + gx * 725 / 800) * 2), round(gy * 544 / 600 * 2)
+    w = wide()
+    cw = min(960, int(725 * (100 + w) / 100) // 2 * 2) if w else 725     # gfxu_fit: the letterboxed width N% wider, centred
+    return round(((960 - cw) // 2 + gx * cw / 800) * 2), round(gy * 544 / 600 * 2)
 
 def tap_cells(cells):
     """front-panel taps on the tiles' centres: game (gx, gy) -> panel units (to_panel)"""

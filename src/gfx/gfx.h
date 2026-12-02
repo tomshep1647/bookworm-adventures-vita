@@ -55,10 +55,11 @@ void gfx_draw_quad(GfxTexture *t, const GfxQuad *q);
 void gfx_set_clip(int x, int y, int w, int h);
 /* compose the canvas onto the screen (bilinear, letterboxed) if that has not happened this frame */
 void gfx_end_canvas(void);
-/* the Options "Widescreen" switch: on, the 800x600 canvas is stretched over the whole screen (960x544 on the Vita) instead of letterboxed; touch and
- * mouse positions follow. Takes effect at the next frame. */
-void gfx_set_stretch(int on);
+/* the Options "Widescreen" switch: percent > 0 draws the 800x600 canvas that much wider than letterboxed (centred, at most the whole screen); 0 is
+ * plain 4:3 with bars. Touch and mouse positions follow. Takes effect at the next frame. gfx_stretched returns the percent. */
+void gfx_set_stretch(int percent);
 int gfx_stretched(void);
+#define GFX_WIDESCREEN_PCT 15      /* the owner, 2026-12-02 (mockups of 10/20/30%) */
 /* draw a texture 1:1 at screen pixel x,y, after the canvas (ends it first); alpha blended */
 void gfx_draw_screen(GfxTexture *t, int x, int y);
 void gfx_present(void);

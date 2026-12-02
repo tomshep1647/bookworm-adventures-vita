@@ -13,9 +13,15 @@ static inline void gfxu_letterbox(int ow, int oh, int lw, int lh, int *x, int *y
     else { ch = oh; cw = (int)((long)lw * oh / lh); }
     *w = cw; *h = ch; *x = (ow - cw) / 2; *y = (oh - ch) / 2;
 }
-/* the canvas rect: letterboxed (4:3 with bars), or stretch = 1: the whole output (the owner's Options "Widescreen": 800x600 stretched to 960x544) */
+/* the canvas rect: letterboxed (4:3 with bars), or stretch = N > 0: the letterboxed width N percent wider, centred, at most the whole output (the owner's
+ * Options "Widescreen", 2026-12-02: 15%, 800x600 -> 832x544 at x 64 on the Vita; the full 32% was "a bit much") */
 static inline void gfxu_fit(int stretch, int ow, int oh, int lw, int lh, int *x, int *y, int *w, int *h) {
-    if (stretch) { *x = 0; *y = 0; *w = ow; *h = oh; } else gfxu_letterbox(ow, oh, lw, lh, x, y, w, h);
+    gfxu_letterbox(ow, oh, lw, lh, x, y, w, h);
+    if (stretch > 0) {
+        int nw = (int)((long)*w * (100 + stretch) / 100) / 2 * 2;
+        if (nw > ow) nw = ow;
+        *w = nw; *x = (ow - nw) / 2;
+    }
 }
 /* screen pixel -> game pixel through that rect; returns 0 and (-1,-1) outside the canvas */
 static inline int gfxu_to_game(int sx, int sy, int cx, int cy, int cw, int ch, int lw, int lh, int *gx, int *gy) {

@@ -376,7 +376,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
     else log_line("overlay: none (the JPEG 2000 images, e.g. the menu background, will not load)");
     /* T31: the screen, the sound and the curtain before the blocking boot, so the intro shows while it loads */
     if (gfx_init("Bookworm Adventures (rebuild)", W, H, 960, 544) != 0) { log_line("gfx_init failed"); return -1; }
-    gfx_set_stretch(eng_options_widescreen());
+    gfx_set_stretch(eng_options_widescreen() ? GFX_WIDESCREEN_PCT : 0);
     log_line("gfx: %s", gfx_describe());
     static GfxPainter gp;
     gfx_painter_init(&gp, cfg->now);
@@ -712,11 +712,11 @@ int menuapp_run(const MenuAppCfg *cfg) {
         {   /* the Options "Widescreen" box (the owner, 2026-12-01); logged on each change: the device scripts map their taps by it */
             static int last_wide = -1;
             int w = eng_options_widescreen();
-            gfx_set_stretch(w);
-            if (w != last_wide) { log_line("display: widescreen (stretched) %s", w ? "on: 800x600 -> 960x544" : "off: 800x600 -> 725x544 at x 117"); last_wide = w; }
+            gfx_set_stretch(w ? GFX_WIDESCREEN_PCT : 0);
+            if (w != last_wide) { log_line("display: widescreen (stretched) %s %d%%", w ? "on" : "off", w ? GFX_WIDESCREEN_PCT : 0); last_wide = w; }
         }
         gfx_end_canvas();                                     /* bilinear canvas -> screen, letterboxed or stretched */
-        if (!gfx_stretched()) {                               /* no bars to put them in when stretched */
+        if (!gfx_stretched()) {                               /* the bars are too thin for them when stretched */
             gfx_draw_screen(lab, 4, 4);                       /* build ID in the left bar */
             gfx_draw_screen(hint, 4, 544 - 20);
         }

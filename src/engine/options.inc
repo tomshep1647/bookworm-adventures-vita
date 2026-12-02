@@ -12,7 +12,7 @@
  *  - Show Letter Values: the tile pips. The scripts read gCApp:CanShowTilePips() when TileEngine is made and the exe calls gTileEngine:SetShowTilePips(v)
  *    (both exe strings; TileEngine.lua sets mShowTilePips from them, Tile.lua draws the pips only when it is set).
  *  - Disable tooltips: saved; tooltips are not drawn yet (gCApp:MakeTooltip returns a placeholder), so it has no effect so far.
- *  - Fullscreen: ours, relabelled "Widescreen" (the owner, 2026-12-01): the whole 800x600 picture stretched over the screen instead of 4:3 with bars
+ *  - Fullscreen: ours, relabelled "Widescreen" (the owner, 2026-12-01): the 800x600 picture 15% wider than 4:3 (GFX_WIDESCREEN_PCT), thinner bars
  *    (gfx_set_stretch; the host reads eng_options_widescreen each frame). Saved as "wide".
  *  - Custom Cursors, 3-D Acceleration: PC-only. Kept where the frame has them, greyed and not selectable (ours).
  *  - Credits: greyed until the credits screen exists (NEEDS_HUMAN A2).

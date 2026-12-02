@@ -33,7 +33,7 @@ static void out_size(int *w, int *h) {
 }
 static int g_stretch;                  /* gfx_set_stretch: the canvas fills the screen (no bars) */
 static void letterbox(int *x, int *y, int *w, int *h) { int ow, oh; out_size(&ow, &oh); gfxu_fit(g_stretch, ow, oh, g_lw, g_lh, x, y, w, h); }
-void gfx_set_stretch(int on) { g_stretch = on != 0; }
+void gfx_set_stretch(int percent) { g_stretch = percent > 0 ? percent : 0; }
 int gfx_stretched(void) { return g_stretch; }
 static void begin_canvas(void) {
     if (g_canvas) SDL_RenderSetViewport(g_ren, NULL), SDL_SetRenderTarget(g_ren, g_canvas);
