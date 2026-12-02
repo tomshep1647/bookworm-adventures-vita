@@ -51,7 +51,7 @@ rm -f "$OUT/log.txt"
 phase() { "$VA" run status > "$OUT/run_status.json"; python3 -c "import json,sys; d=json.load(open(sys.argv[1])); r=d.get('result', d); print((r or {}).get('phase', 'none'))" "$OUT/run_status.json"; }
 while :; do p=$(phase); case "$p" in completed|failed|cancelled|connection_lost|none) break;; esac; sleep 2; done
 [ "$p" = completed ] || { echo "run ended '$p': $OUT/run_status.json"; exit 1; }
-"$VA" screen capture --output "$OUT/menu.jpg" > /dev/null
+"$VA" screen capture --output "$OUT/menu.jpg" > /dev/null 2>&1 || echo "screenshot failed (menu.jpg): the run goes on"
 # T43: --hut: the mini-games menu instead of a battle (scripts/vita_agent/hut_run.py), then stop
 case " $* " in *" --hut "*)
     PYTHONPATH=scripts/vita_agent python3 scripts/vita_agent/hut_run.py || echo "hut run did not finish: see $OUT/battle_run.txt"
@@ -60,11 +60,12 @@ esac
 # 2. Cross on the menu's default focus (Adventure) starts the first battle; wait for it (the battle logs 'battle 4/4: ready')
 # the main menu is touch only (the owner, 2026-11-25): a tap on the Adventure building (game 220,290 -> the Vita's 1920x1088 touch panel)
 tapjson="$OUT/tap_adventure.json"
-python3 -c "import json,sys; x,y=round((117+220*725/800)*2),round(290*544/600*2); json.dump({'events':[{'at_us':0,'front':[{'id':1,'x':x,'y':y,'force':128}]},{'at_us':120000,'front':[]}],'duration_us':300000},open(sys.argv[1],'w'))" "$tapjson"
+getlog; grep "display: widescreen" "$OUT/log.txt" | tail -1 | grep -q "stretched) on" && WIDE=1 || WIDE=0   # Options "Widescreen": taps map to the whole screen
+python3 -c "import json,sys; w=sys.argv[2]=='1'; x,y=round((220*960/800 if w else 117+220*725/800)*2),round(290*544/600*2); json.dump({'events':[{'at_us':0,'front':[{'id':1,'x':x,'y':y,'force':128}]},{'at_us':120000,'front':[]}],'duration_us':300000},open(sys.argv[1],'w'))" "$tapjson" "$WIDE"
 "$VA" input submit "$tapjson" > /dev/null
 sleep 6; getlog
 grep -q "activated adventure" "$OUT/log.txt" || { echo "menu: tap again (no 'activated adventure' yet)"; "$VA" input submit "$tapjson" > /dev/null; }
-for i in 1 2 3 4 5 6; do "$VA" screen capture --output "$OUT/curtain_0$i.jpg" > /dev/null; sleep 0.3; done   # the curtain closing over the menu, then the loading screen
+for i in 1 2 3 4 5 6; do "$VA" screen capture --output "$OUT/curtain_0$i.jpg" > /dev/null 2>&1 || true; sleep 0.3; done   # the curtain closing over the menu, then the loading screen
 for i in $(seq 1 60); do
     getlog
     grep -q "battle 4/4: ready" "$OUT/log.txt" && break; sleep 2
@@ -72,7 +73,7 @@ done
 grep -q "battle 4/4: ready" "$OUT/log.txt" || { echo "the battle did not start within 2 minutes (see $OUT/log.txt, $OUT/curtain_*.jpg)"; [ -n "$START" ] && "$VA" fs trash ux0:data/bookworm/debug_start.txt --yes > /dev/null; exit 1; }
 [ -n "$START" ] && "$VA" fs trash ux0:data/bookworm/debug_start.txt --yes > /dev/null && echo "debug start: file deleted"
 sleep 15                                                    # 10 s of battle stats, one timer flush (5 s)
-"$VA" screen capture --output "$OUT/battle.jpg" > /dev/null
+"$VA" screen capture --output "$OUT/battle.jpg" > /dev/null 2>&1 || echo "screenshot failed (battle.jpg): the run goes on"
 getlog
 # 3. play: spell the best word on the board, attack, screenshots of the attack; until the enemy dies, then screenshots of the stage change
 python3 scripts/vita_agent/battle_run.py "$@" || echo "battle run did not finish: see $OUT/battle_run.txt"

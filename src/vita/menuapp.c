@@ -709,7 +709,12 @@ int menuapp_run(const MenuAppCfg *cfg) {
         if (g_quit_at > 0 && (!eng_sound_playing("SOUND_MM_DONTLEAVE") || cfg->now() > g_quit_at)) g_quit = 1;
         curtain_draw(&gp.base);
         double b = cfg->now();
-        gfx_set_stretch(eng_options_widescreen());            /* the Options "Widescreen" box (the owner, 2026-12-01) */
+        {   /* the Options "Widescreen" box (the owner, 2026-12-01); logged on each change: the device scripts map their taps by it */
+            static int last_wide = -1;
+            int w = eng_options_widescreen();
+            gfx_set_stretch(w);
+            if (w != last_wide) { log_line("display: widescreen (stretched) %s", w ? "on: 800x600 -> 960x544" : "off: 800x600 -> 725x544 at x 117"); last_wide = w; }
+        }
         gfx_end_canvas();                                     /* bilinear canvas -> screen, letterboxed or stretched */
         if (!gfx_stretched()) {                               /* no bars to put them in when stretched */
             gfx_draw_screen(lab, 4, 4);                       /* build ID in the left bar */

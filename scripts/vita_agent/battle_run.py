@@ -79,12 +79,26 @@ def best_word(board, words):
         if best is None or val > best[0]: best = (val, w, cells)
     return best
 
+def wide():
+    """the Options "Widescreen" box: the game logs 'display: widescreen (stretched) on/off' (src/vita/menuapp.c); the last such line in our log copy"""
+    try:
+        lines = [l for l in open(OUT + "/log.txt", errors="replace") if "display: widescreen" in l]
+    except OSError:
+        return False
+    return bool(lines) and "stretched) on" in lines[-1]
+
+def to_panel(gx, gy):
+    """game (800x600) -> front panel units (x2 the 960x544 screen): letterboxed (725x544 at x 117) or stretched over the whole screen"""
+    if wide():
+        return round(gx * 960 / 800 * 2), round(gy * 544 / 600 * 2)
+    return round((117 + gx * 725 / 800) * 2), round(gy * 544 / 600 * 2)
+
 def tap_cells(cells):
-    """front-panel taps on the tiles' centres: game (gx, gy) -> screen (117 + gx*725/800, gy*544/600) -> panel units (x2)"""
+    """front-panel taps on the tiles' centres: game (gx, gy) -> panel units (to_panel)"""
     ev, t = [], 0
     for i in cells:
         gx, gy = 301 + (i % 4) * 50 + 25, 309 + (i // 4) * 50 + 25
-        x, y = round((117 + gx * 725 / 800) * 2), round(gy * 544 / 600 * 2)
+        x, y = to_panel(gx, gy)
         ev.append({"at_us": t, "front": [{"id": 1, "x": x, "y": y, "force": 128}]})
         ev.append({"at_us": t + 120000, "front": []})
         t += 450000
@@ -312,7 +326,7 @@ def clear_levelup(after):
 
 def tap(gx, gy):
     """one front-panel tap at game coordinates (800x600)"""
-    x, y = round((117 + gx * 725 / 800) * 2), round(gy * 544 / 600 * 2)
+    x, y = to_panel(gx, gy)
     path = OUT + "/tap.json"
     json.dump({"events": [{"at_us": 0, "front": [{"id": 1, "x": x, "y": y, "force": 128}]}, {"at_us": 120000, "front": []}], "duration_us": 320000}, open(path, "w"))
     return agent("input", "submit", path)

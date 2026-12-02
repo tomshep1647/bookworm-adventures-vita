@@ -49,8 +49,8 @@ static void opt_load(void) {
                 n++;
             }
             fclose(f);
-            eng_log("options: read %s (%d values): music %.2f, sound %.2f, letter values %s, tooltips %s", eng_options_file, n, g_opt.music, g_opt.sfx,
-                    g_opt.pips ? "shown" : "hidden", g_opt.notips ? "off" : "on");
+            eng_log("options: read %s (%d values): music %.2f, sound %.2f, letter values %s, tooltips %s, widescreen %s", eng_options_file, n, g_opt.music, g_opt.sfx,
+                    g_opt.pips ? "shown" : "hidden", g_opt.notips ? "off" : "on", g_opt.wide ? "on" : "off");
         } else eng_log("options: %s not found, the defaults", eng_options_file);
     }
     opt_apply();
@@ -61,7 +61,8 @@ static void opt_save(void) {
     if (!f) { eng_log("options: cannot write %s", eng_options_file); return; }
     fprintf(f, "music %.3f\nsfx %.3f\npips %d\nnotips %d\nwide %d\n", g_opt.music, g_opt.sfx, g_opt.pips, g_opt.notips, g_opt.wide);
     fclose(f);
-    eng_log("options: saved (music %.2f, sound %.2f, letter values %s, tooltips %s)", g_opt.music, g_opt.sfx, g_opt.pips ? "shown" : "hidden", g_opt.notips ? "off" : "on");
+    eng_log("options: saved (music %.2f, sound %.2f, letter values %s, tooltips %s, widescreen %s)", g_opt.music, g_opt.sfx, g_opt.pips ? "shown" : "hidden",
+            g_opt.notips ? "off" : "on", g_opt.wide ? "on" : "off");
 }
 static int c_CanShowTilePips(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; if (!g_opt_loaded) opt_load(); return vm_ret(L, vbool(g_opt.pips)); }
 int eng_options_show_pips(void) { if (!g_opt_loaded) opt_load(); return g_opt.pips; }
