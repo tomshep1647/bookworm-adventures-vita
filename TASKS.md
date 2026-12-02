@@ -370,9 +370,8 @@ between two designs.
 - Installed on the Vita 2026-11-26 (build c346894): smashed tiles count down, Scramble keeps marked tiles. The owner's next session log (2.6 k s): no errors, two chapters won.
 
 ## Device checks queued (the Vita offline, 2026-12-02)
-- Widescreen (Options box, build e0afadc): screen capture returned frame_unavailable for every frame on 2026-12-01 (also on the home screen), so the
-  stretched picture is unseen. Touch in stretch and the toggle were checked through the log. When capture works: menu, map, a battle, the battle menu,
-  a mini-game, all stretched with no bars; then `scripts/vita_agent_test.sh` with widescreen on (the taps now follow the 'display: widescreen' line).
+- Widescreen: now 15% (6a95671). The owner saw it on the Vita 2026-12-02: "it looks great". The device loop ran with it on (taps follow the log line,
+  a battle won). Screen capture still returns frame_unavailable, so the agent has no screenshots.
 - The Aegis of Athena: after the owner fights with it, read the 'enemy attack over: Lex health' lines (f3d8019): the script takes 1 heart off each hit,
   so hits of 1 heart or less do nothing; anything larger negated would be a bug.
 - Gems: Scramble keeps them without new ones (63194d1); an overkill's gem appears on the board; a won chapter's board (letters + gems) starts the next.
