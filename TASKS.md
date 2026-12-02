@@ -368,3 +368,12 @@ between two designs.
   attack (CanClickItems says no outside Lex's idle turn, as in the original). Check: at full health a health potion does nothing (5/5 hearts in the
   profile); presses at 2015-2054 s: what state was Lex in (stunned at 2052)? Maybe show why a potion was refused (sound or a log line).
 - Installed on the Vita 2026-11-26 (build c346894): smashed tiles count down, Scramble keeps marked tiles. The owner's next session log (2.6 k s): no errors, two chapters won.
+
+## Device checks queued (the Vita offline, 2026-12-02)
+- Widescreen (Options box, build e0afadc): screen capture returned frame_unavailable for every frame on 2026-12-01 (also on the home screen), so the
+  stretched picture is unseen. Touch in stretch and the toggle were checked through the log. When capture works: menu, map, a battle, the battle menu,
+  a mini-game, all stretched with no bars; then `scripts/vita_agent_test.sh` with widescreen on (the taps now follow the 'display: widescreen' line).
+- The Aegis of Athena: after the owner fights with it, read the 'enemy attack over: Lex health' lines (f3d8019): the script takes 1 heart off each hit,
+  so hits of 1 heart or less do nothing; anything larger negated would be a bug.
+- Gems: Scramble keeps them without new ones (63194d1); an overkill's gem appears on the board; a won chapter's board (letters + gems) starts the next.
+- Not yet stretch-aware: scripts/vita_agent/menu_check.sh and tome_check.sh still tap at the 4:3 positions.
