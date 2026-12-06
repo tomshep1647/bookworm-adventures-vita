@@ -145,6 +145,11 @@ check(re.search(r"^death watchdog: 20 s in DYING: .*mShakeTimer 9", out, re.M) i
 check(re.search(r"^death watchdog: 25 s in DYING: the gates cleared", out, re.M) is not None and
       re.search(r"^map: up \(gBookManager:ReturnToChapterSelect", out, re.M) is not None, "death watchdog: the gates cleared, the map comes up")
 
+# 2h. extra effects (the owner, 2026-12-06; Options "Extra Effects", on by default): Lex losing 2 hearts at once shakes the view; under a heart does not
+out = run("DSBTUBRRAOJUUTIA", "eval gBattleEngine.mPlayerPtr:SetHealth(10, 10);wait 0.1;eval gBattleEngine.mPlayerPtr:DecHealth(0.5);wait 0.1;"
+          "eval gBattleEngine.mPlayerPtr:DecHealth(2);wait 0.1")
+check(re.findall(r"^extra effects: a shake \(Lex lost ([\d.]+) heart", out, re.M) == ["2"], "extra effects: one shake, for the 2-heart hit only")
+
 # 2g. (T5) Spearman then Warrior to the end, played naturally (the best 3-letter word each turn, no health set): after the Spearman's death the arena moves on
 #     to the Warrior (stage 2), whose death brings stage 3. Found this way: Attack stayed grey for the whole second stage (Purify disables it after a win when
 #     no valid word is left; the scripts never re-enable it in a battle: the C++ recomputed it with the word)

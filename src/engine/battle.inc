@@ -281,9 +281,9 @@ static int c_DoZoom(VM *Lx, Value *a, int n) {
 static int c_DoingZoomEffect(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(g_zoom_phase != 0)); }
 static int c_GetZoomValue(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vnum(zoom_value())); }
 /* a painter that scales everything around the anchor by s (the zoom), passing it on to the real one */
-typedef struct { Painter base; Painter *in; double s, ax, ay; } ZoomPainter;
-static float zx(ZoomPainter *z, double x) { return (float)(z->ax + (x - z->ax) * z->s); }
-static float zy(ZoomPainter *z, double y) { return (float)(z->ay + (y - z->ay) * z->s); }
+typedef struct { Painter base; Painter *in; double s, ax, ay, ox, oy; } ZoomPainter;     /* ox, oy: the hit shake (extra effects) */
+static float zx(ZoomPainter *z, double x) { return (float)(z->ax + (x - z->ax) * z->s + z->ox); }
+static float zy(ZoomPainter *z, double y) { return (float)(z->ay + (y - z->ay) * z->s + z->oy); }
 static void zp_blit(Painter *p, const char *key, const Image *img, int sx, int sy, int sw, int sh, int dx, int dy, const Rgba *tint) {
     ZoomPainter *z = (ZoomPainter *)p;
     GfxQuad q; memset(&q, 0, sizeof q);
@@ -308,12 +308,18 @@ static void zp_clip(Painter *p, int x, int y, int w, int h) {
     int x0 = (int)zx(z, x), y0 = (int)zy(z, y), x1 = (int)(zx(z, x + w) + 0.999f), y1 = (int)(zy(z, y + h) + 0.999f);
     z->in->clip(z->in, x0, y0, x1 - x0, y1 - y0);
 }
+static double g_shake_t, g_shake_len, g_shake_amp;     /* the hit shake (extra effects): time left, length, amplitude in game px */
 static Painter *zoom_wrap(ZoomPainter *z, Painter *in) {
     double v = zoom_value();
-    if (v <= 0) return in;
-    v = v * v * (3 - 2 * v);           /* smoothstep */
+    double ox = 0, oy = 0;
+    if (g_shake_t > 0 && g_shake_len > 0) {            /* a decaying wobble: about 6 swings, fading out */
+        double u = 1 - g_shake_t / g_shake_len, a = g_shake_amp * (1 - u) * (1 - u);
+        ox = a * sin(u * 37.0); oy = a * 0.6 * sin(u * 29.0 + 1.3);
+    }
+    if (v <= 0 && ox == 0 && oy == 0) return in;
+    v = v > 0 ? v * v * (3 - 2 * v) : 0;           /* smoothstep */
     z->base.blit = zp_blit; z->base.fill = zp_fill; z->base.draw_quad = zp_quad; z->base.clip = in->clip ? zp_clip : NULL;
-    z->in = in; z->s = 1 + (ZOOM_MAX - 1) * v; z->ax = g_zoom_ax; z->ay = g_zoom_ay;
+    z->in = in; z->s = 1 + (ZOOM_MAX - 1) * v; z->ax = g_zoom_ax; z->ay = g_zoom_ay; z->ox = ox; z->oy = oy;
     return &z->base;
 }
 static int c_SetScrambleDisabled(VM *Lx, Value *a, int n) { (void)Lx; g_scramble_disabled = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
@@ -472,7 +478,8 @@ static void tiles_move_tick(void) {
         if (!m->moving) continue;
         m->t += 0.01 / (m->falling ? FALL_SECS : MOVE_SECS);
         int done = m->t >= 1;
-        double f = done ? 1 : m->falling ? m->t * m->t : m->t;          /* a fall speeds up (t^2); slides to and from the row are linear. TODO(verify) both (question 17) */
+        double tt = m->t < 0 ? 0 : m->t;                                  /* t < 0: a delayed fall (the scramble's extra effect) */
+        double f = done ? 1 : m->falling ? tt * tt : tt;          /* a fall speeds up (t^2); slides to and from the row are linear. TODO(verify) both (question 17) */
         m->x = m->fx + (m->tx - m->fx) * f; m->y = m->fy + (m->ty - m->fy) * f;
         Value args[3] = {g_grid[i], vnum(m->x), vnum(m->y)};
         call_global_m("gTileEngine", "TileXYChanged", args, 3, NULL);
@@ -697,6 +704,7 @@ static int board_vowels(int *filled) {              /* vowels on the board now, 
     if (filled) *filled = f;
     return v;
 }
+static void fx_add(double x, double y, double delay, double scale);   /* extra effects (below) */
 static int g_scrambling;
 static void refill(void) {
     g_nt_link_s = g_nt_reg_s = 0;
@@ -945,17 +953,26 @@ static void board_scramble(const char *how) {
     g_scrambling = 1;
     deselect_from(0);
     call_global_m("gBattleEngine", "Scramble", NULL, 0, NULL);
-    int kept = 0, gems = 0;
+    int kept = 0, gems = 0, stays[GRID_N * GRID_N] = {0};
     for (int i = 0; i < GRID_N * GRID_N; i++) if (g_grid[i].t == T_TABLE) {
-        if (tile_marked(i)) kept++;
+        if (eng_options_fx()) { double x, y; cell_xy(i, &x, &y); fx_add(x + 25, y + 25, 0, 2.6); }    /* extra effects: a puff on every tile */
+        if (tile_marked(i)) { kept++; stays[i] = 1; }
         else if (tile_gem(i)) {      /* a gem tile stays (the owner: Scramble lost gems) and gets a new letter. TODO(verify) the original's exact rule */
             char ls[2] = {draw_letter(), 0}; Value lv = vstr(vm_cstr(ls));
-            call_m(tile_lua(i), "SetLetter", &lv, 1, NULL); gems++;
+            call_m(tile_lua(i), "SetLetter", &lv, 1, NULL); gems++; stays[i] = 1;
         } else delete_tile(i);
     }
     if (kept || gems) eng_log("scramble: %d marked tile(s) kept (smashed, locked, ...), %d gem tile(s) kept with new letters", kept, gems);
     tile_round("Scramble");
+    Value olds[GRID_N * GRID_N];
+    for (int i = 0; i < GRID_N * GRID_N; i++) olds[i] = stays[i] ? g_grid[i] : NILV;
     refill();
+    if (eng_options_fx())          /* extra effects: the new tiles fall column by column, left to right, after the puffs (a tile that stayed falls at once) */
+        for (int i = 0; i < GRID_N * GRID_N; i++) {
+            int old = 0;
+            for (int j = 0; j < GRID_N * GRID_N; j++) if (olds[j].t == T_TABLE && g_grid[i].t == T_TABLE && olds[j].v.h == g_grid[i].v.h) old = 1;
+            if (!old && g_tm[i].moving && g_tm[i].falling) g_tm[i].t = -(0.12 + 0.07 * (i % GRID_N) + 0.02 * (GRID_N - 1 - i / GRID_N)) / FALL_SECS;
+        }
     call_global_m("gBattleEngine", "ScrambleComplete", NULL, 0, NULL);
     char bd[GRID_N * GRID_N + 1]; eng_battle_board(bd);
     eng_log("scramble (%s): the board is new: %s; Lex's turn is spent", how, bd);
@@ -1375,6 +1392,47 @@ static void board_draw_word(Value g, int behind) {
     for (int w = 0; w < g_nword; w++, g_word_drawn++) { int i = g_word[w]; args[k++] = g_grid[i]; args[k++] = vnum(g_tm[i].x); args[k++] = vnum(g_tm[i].y); }
     if (k > 2) call_global_m("gTileEngine", "Draw", args, k, NULL);
 }
+/* ---- extra effects (ours, the owner 2026-12-06; the Options "Extra Effects" box, on by default): puffs when the tiles are scrambled, a glint that runs
+ * over each gem tile every few seconds, a shake of the battle view when Lex loses a heart or more in one hit. Drawn with the game's own word-power sparkle
+ * (IMAGE_WP_SPARKLE_MEDIUM, 14 cels of 20 px), additive. Not in the original. ---- */
+#define FX_N 48
+static struct { double x, y, t, scale; int on; } g_fx[FX_N];
+static double g_fx_clock;          /* seconds of battle: the glints' clock */
+#define FX_SECS 0.45               /* one sparkle's 14 cels */
+static void fx_add(double x, double y, double delay, double scale) {
+    for (int i = 0; i < FX_N; i++) if (!g_fx[i].on) { g_fx[i].x = x; g_fx[i].y = y; g_fx[i].t = -delay; g_fx[i].scale = scale; g_fx[i].on = 1; return; }
+}
+static void fx_tick(double dt) {
+    g_fx_clock += dt;
+    for (int i = 0; i < FX_N; i++) if (g_fx[i].on && (g_fx[i].t += dt) >= FX_SECS) g_fx[i].on = 0;
+    if (g_shake_t > 0) g_shake_t = g_shake_t > dt ? g_shake_t - dt : 0;
+}
+static void fx_shake(double hearts) {
+    if (!eng_options_fx() || hearts < 1) return;
+    g_shake_len = g_shake_t = 0.45; g_shake_amp = hearts >= 3 ? 9 : hearts >= 2 ? 7 : 5;
+    eng_log("extra effects: a shake (Lex lost %g heart(s) in one hit)", hearts);
+}
+static void fx_sparkle(Painter *pt, double cx, double cy, double u, double scale, int alpha) {   /* u: 0..1 through the animation */
+    const Image *im = eng_image("IMAGE_WP_SPARKLE_MEDIUM", NULL, NULL);
+    if (!im || u < 0 || u >= 1) return;
+    int cw = im->w / 14, cel = (int)(u * 14); if (cel > 13) cel = 13;
+    GfxQuad q; memset(&q, 0, sizeof q);
+    q.sx = cel * cw; q.sy = 0; q.sw = cw; q.sh = im->h;
+    q.dw = (float)(cw * scale); q.dh = (float)(im->h * scale); q.dx = (float)(cx - q.dw / 2); q.dy = (float)(cy - q.dh / 2);
+    q.r = q.g = q.b = 255; q.a = (unsigned char)alpha; q.blend = GFX_BLEND_ADD;
+    pt->draw_quad(pt, "IMAGE_WP_SPARKLE_MEDIUM", im, &q);
+}
+static void fx_draw(Painter *pt) {
+    if (!pt || !eng_options_fx()) return;
+    for (int i = 0; i < FX_N; i++) if (g_fx[i].on && g_fx[i].t >= 0) fx_sparkle(pt, g_fx[i].x, g_fx[i].y, g_fx[i].t / FX_SECS, g_fx[i].scale, 255);
+    for (int i = 0; i < GRID_N * GRID_N; i++) {          /* the glints: each gem tile every 3.2 s, cells out of step, a sweep from the top-left corner */
+        if (!on_board(i) || g_tm[i].moving || !tile_gem(i)) continue;
+        double ph = fmod(g_fx_clock + i * 0.77, 3.2);
+        if (ph >= FX_SECS) continue;
+        double u = ph / FX_SECS;
+        fx_sparkle(pt, g_tm[i].x + 12 + 26 * u, g_tm[i].y + 12 + 26 * u, u, 1.3, 230);
+    }
+}
 static void board_draw_tiles(Value g) {
     Value args[2 + GRID_N * GRID_N * 3];
     int k = 0;
@@ -1387,6 +1445,7 @@ static void board_draw_tiles(Value g) {
     if (k > 2) call_global_m("gTileEngine", "Draw", args, k, NULL);
     if (falling && g_pt && g_pt->clip) g_pt->clip(g_pt, 0, 0, 0, 0);
     if (!g_submitted) board_draw_word(g, 0);          /* a submitted word is drawn behind the creatures instead (eng_battle_draw) */
+    fx_draw(g_pt);
 }
 /* ---- the D-pad cursor overlay (ours, not the game's: the original was played with a mouse). Drawn over the board after the tiles: a soft additive glow, a
  * dark 2 px outline and a bright 4 px frame around the tile's edge, pulsing between 70 and 100% alpha at 2 Hz on the battle's update clock (100 per second, so
@@ -2557,8 +2616,15 @@ double eng_slow_native_ms = 20;
 int eng_slow_tick_prof;                /* 1: profile every update and print the top functions of a slow one (build/battle --slow-prof; costs time); 2: only in ATTACK, DYING, RESTART_BATTLE */          /* updates slower than this are logged with a breakdown (build/battle --slow-tick MS) */
 static void refill_after_attack(int from, int to);
 const char *eng_battle_state_name(void) { return g_be_state >= 0 && g_be_state <= 10 ? g_be_names[g_be_state] : "?"; }
+static double g_fx_lexhp = -1;      /* Lex's health at the last update: a drop of a heart or more in one update shakes the view (extra effects) */
 static void battle_state_tick(void) {
     Value be = global_v("gBattleEngine"), st = NILV;
+    {
+        Value hv = idx_get(idx_get(be, "mPlayerPtr"), "mHealth");
+        double hp = hv.t == T_NUM ? hv.v.n : -1;
+        if (hp >= 0 && g_fx_lexhp >= 0 && g_fx_lexhp - hp >= 1 && !g_submitted) fx_shake(g_fx_lexhp - hp);
+        g_fx_lexhp = hp;
+    }
     Value co = be.t == T_TABLE ? table_gets(be.v.h, "mCObj") : NILV;
     if (co.t == T_TABLE) st = table_gets(co.v.h, "_state");
     int s = st.t == T_NUM ? (int)st.v.n : 0;
@@ -2653,7 +2719,8 @@ int eng_battle_update(double dt) {
     if (g_battle_over) return 0;
     board_carry_gems();
     if (g_bmenu || g_quitting) return 0;
-    dying_watchdog(dt);       /* T9: paused under the battle menu, and while the curtain closes for the main menu */
+    dying_watchdog(dt);
+    fx_tick(dt);       /* T9: paused under the battle menu, and while the curtain closes for the main menu */
     zoom_tick(dt);
     cp_tick();             /* the original left the battle screen here (ReturnToChapterSelect) */
     double t0 = vm_gc_clock ? vm_gc_clock() : 0;
@@ -3166,4 +3233,5 @@ static void battle_reset(void) {
     memset(&g_bst, 0, sizeof g_bst); g_be_state = -1;
     g_img_log_lazy = 0;
     g_dying_t = 0; g_dying_logged = 0;
+    memset(g_fx, 0, sizeof g_fx); g_fx_clock = 0; g_shake_t = 0; g_fx_lexhp = -1;
 }
