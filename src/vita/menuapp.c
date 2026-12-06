@@ -420,6 +420,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
     MainMenu m;
     mm_init(&m, eng_users_current_name());   /* T38: the current user (users.inc) */
     mm_read_profile(&m);
+    log_line("menu: unlocks (tome %d, mini-games %d, arena %d, clips %d)", m.unlocked[MM_TOME], m.unlocked[MM_MINIGAMES], m.unlocked[MM_ARENA], m.unlocked[MM_CLIPS]);
     log_line("Lex animation (mmlex.pam): %s", mm_load_anim(&m) == 0 ? "loaded" : "NOT loaded, menu has no Lex");
     m.focus = -1;                      /* touch only: no pad focus on the main menu (the owner, 2026-11-25) */
     m.voiced = m.focus;                /* T30: the starting highlight is not announced (only a highlight the player moves to) */
@@ -624,7 +625,8 @@ int menuapp_run(const MenuAppCfg *cfg) {
             if (eng_battle_quit_wanted()) {         /* T9: Quit To Main Menu was confirmed and the curtain is closed: the main menu, the curtain opens on it */
                 log_line("battle: quit to the main menu after %d battle frames", bframes);
                 log_flush("quit to menu");
-                in_battle = 0; g_in_battle = 0; g_engine_used = 1; pf.valid = 0; g_menu_visit++;   /* the menu again: its announcements are checked again */
+                in_battle = 0; g_in_battle = 0; g_engine_used = 1; pf.valid = 0; g_menu_visit++;
+                mm_read_profile(&m); log_line("menu: unlocks read again (tome %d, mini-games %d, arena %d, clips %d)", m.unlocked[MM_TOME], m.unlocked[MM_MINIGAMES], m.unlocked[MM_ARENA], m.unlocked[MM_CLIPS]);   /* a book finished in this session opens its item now */   /* the menu again: its announcements are checked again */
                 gfx_painter_scene(&gp, "mainmenu", TEX_BUDGET);     /* the battle's textures go; the menu's upload again */
                 eng_cursor_overlay = 0;
                 m.focus = -1;                                   /* touch only (the owner) */

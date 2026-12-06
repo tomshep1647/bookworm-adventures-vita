@@ -76,6 +76,9 @@ static int sb_open3(int from_game, int bestiary, int mp) {
     Value args[3] = {vbool(from_game), vbool(bestiary), vbool(mp)};      /* the Tome: from_game false, bestiary true, media_player false */
     if (call_m(o, "AddedToManager", args, 3, NULL) < 0) { eng_log("tome: AddedToManager failed"); return -1; }
     g_sb_open = 1; g_sb_down = -1;
+    /* the Tome opened with row 0 highlighted and an empty page (the script only calls SelectIndex(0); the timed list calls ListClicked itself): its page now
+     * (ours, the owner remembered the empty page as a bug). Not for the media player: a click there plays the item. */
+    if (bestiary && !mp && g_sb_n > 0) sb_select(g_sb_sel, 1);
     eng_log("%s: open (%d lines, row %d selected)", g_sb_mp ? "clips and giggles" : g_sb_timed ? "arena scoreboard" : "tome", g_sb_n, g_sb_sel);
     return 0;
 }
