@@ -41,7 +41,7 @@ static int g_in_battle;      /* T43: mirrors the loop's in_battle (the debug Squ
 static char g_debug_gem[32]; static int g_debug_hearts;   /* T36 device runs: the debug start's "hearts=N" (Lex at N hearts: a debug jump to a late chapter starts a level-1 Lex) */  /* T51: the debug start's gem for the whole board */     /* T9: a battle ran and was quit to the main menu: the next Adventure starts a fresh engine (eng_restart) */
 static void activate(int b) {
     if (b < 0) return;
-    log_line("activated %s%s", mm_name(b), b == MM_QUIT ? " -> Really Quit?" : b == MM_OPTIONS ? " -> the Options dialog" : b == MM_CHANGE_USER ? " -> Select a user" : b == MM_TOME ? " -> the Tome of Knowledge" : b == MM_HALLOFFAME ? " -> the Hall of Fame" : b == MM_ADVENTURE && menuapp_battle_enabled ? " -> the first battle (map and loading screen skipped)" : b == MM_ARENA && menuapp_battle_enabled ? " -> the Arena" : " -> not built yet");
+    log_line("activated %s%s", mm_name(b), b == MM_QUIT ? " -> Really Quit?" : b == MM_OPTIONS ? " -> the Options dialog" : b == MM_CHANGE_USER ? " -> Select a user" : b == MM_TOME ? " -> the Tome of Knowledge" : b == MM_HALLOFFAME ? " -> the Hall of Fame" : b == MM_ADVENTURE && menuapp_battle_enabled ? " -> the first battle (map and loading screen skipped)" : b == MM_ARENA && menuapp_battle_enabled ? " -> the Arena" : b == MM_CLIPS ? " -> Clips and Giggles" : " -> not built yet");
     if (b == MM_OPTIONS) { eng_options_open("the main menu"); return; }   /* T36 */
     if (b == MM_CHANGE_USER) { eng_users_open(); return; }               /* T38 */
     if (b == MM_TOME) { if (eng_tome_open() != 0) log_line("tome: could not open"); return; }   /* T45 */

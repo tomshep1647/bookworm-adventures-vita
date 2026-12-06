@@ -320,7 +320,9 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
   wins); Lex's death or the win -> the Game Over scoreboard (StatsBook, layout_timed.xml) -> the main menu; the Hall of Fame's Arena page fills from a run;
   the main menu's announcements (Needs*Dialog: Tome, mini-games, Arena, expansion bosses). Tests: attack_test 2i (a whole run to Dracula; build/battle
   --arena, arenastep, nextarena). Vita: debug_start.txt "arena" (raises CurrentBook to 4: back up the owner's profile). Ran on the Vita (driven by the agent):
-  Cassandra's welcome, Polydamas on the clock; the Tome's announcement. Not built: 'Clips and Giggles' (the media player; NeedsMPDialog stays set).
+  Cassandra's welcome, Polydamas on the clock; the Tome's announcement. Clips and Giggles [built 2026-12-06]: the film reel on the main menu once profile MediaPlayer exists (the Arena's first win runs _DefaultMP), the StatsBook as the
+  media player (layout_mp.xml; films through the cutscene host, full screen; songs by position); ran on the Vita (driven by the agent) with a test profile.
+  NeedsMPDialog's announcement is still not shown (TODO). The reel's place on the menu is ours (TODO(verify)).
   TODO(verify) without a reference: the clock, the win dialog's layout, the checkpoint's hall transition, the announcement's look.
 - T45. Tome of Knowledge [built 2026-11-23, PC]: src/engine/statsbook.inc hosts the scripts' StatsBook (bestiary mode) from the main menu's tome: the
   C++ widget's list (ClearList, AddLine, AddSecondaryLine, ListClicked, ...) and frame drawn from data/layout_bestiary.xml; the script draws the page (the
