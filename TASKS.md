@@ -312,14 +312,16 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
 - T43. Mini-games: the hut menu, Letter Rip, Link 'n Spell, Word Master (scripts exist; screens, input and the C++ around them do not), the map's mini-game
   arrows, prizes. [started 2026-11-24: no longer waits for A4, the owner: build from the data]. Contract and plan: docs/minigames.md
   (adventure: map nodes -> gCApp:StartMiniGame -> gBoard:InitMiniGame; the hut later). Frames of the original (A4) refine the layout.
-- T44. Arena (timed mode: TimedMode.lua, checkpoints, its own boards and music). [in progress 2026-12-06, the owner: "you can do the arena"]
-  Done: the colosseum starts it (unlocked after Book 3: BookManager sets UnlockedArena); main.SetTimedMode + NewTimedModeStarted, the TimedMode book (-1),
-  bosses from scripts/packs/BossList<n>, TM_ defaults; the enemy attacks on its timer (Attack blocked meanwhile: SetTMEnemyAttacking, IMAGE_TMA_ENEMY_ATTACKING);
-  the clock (h:mm:ss, ours: the script's divisions give fractions); boss after boss; Lex's death -> the Game Over scoreboard (StatsBook, layout_timed.xml)
-  -> Main Menu. PC: build/battle --arena; Vita: debug_start.txt "arena" (ran, driven by the agent: Cassandra's welcome, Polydamas on the clock).
-  Open: the win after the last boss (gCApp:DoArenaWinDialog, SetArenaWinStats, IMAGE_ARENA_WIN_BANNER), checkpoints (Quit mid-run -> TM_InGame ->
-  InitTimedModeCheckpoint / EnableBoardForTMCheckpointContinuation / DoTimedModeTSTransition), the main menu's NeedsArenaDialog, a full run through all
-  32 bosses on PC, the Hall of Fame's arena pages from a real run. A debug Arena start raises the profile's CurrentBook to 4: back up the owner's profile.
+- T44. Arena (timed mode) [done 2026-12-06, PC and the Vita; the owner: "you can do the arena"]. Unlocks when Book 3 ends (UnlockedArena; the main menu's
+  colosseum). main.SetTimedMode + NewTimedModeStarted (not when TM_InGame: a run left by Quit continues at the same boss), the TimedMode book (-1), bosses from
+  scripts/packs/BossList<n> for the books finished, TM_ defaults; enemies attack on their timers (Attack blocked: SetTMEnemyAttacking, IMAGE_TMA_ENEMY_ATTACKING);
+  the clock h:mm:ss (ours: the script's divisions give fractions); checkpoints every five bosses (a click / Cross, Moxie's potions, DoTimedModeTSTransition
+  -> the hall, EnableBoardForTMCheckpointContinuation -> the fight goes on); the win (DoArenaWinDialog, the exe's text and banner, SetArenaWinStats on later
+  wins); Lex's death or the win -> the Game Over scoreboard (StatsBook, layout_timed.xml) -> the main menu; the Hall of Fame's Arena page fills from a run;
+  the main menu's announcements (Needs*Dialog: Tome, mini-games, Arena, expansion bosses). Tests: attack_test 2i (a whole run to Dracula; build/battle
+  --arena, arenastep, nextarena). Vita: debug_start.txt "arena" (raises CurrentBook to 4: back up the owner's profile). Ran on the Vita (driven by the agent):
+  Cassandra's welcome, Polydamas on the clock; the Tome's announcement. Not built: 'Clips and Giggles' (the media player; NeedsMPDialog stays set).
+  TODO(verify) without a reference: the clock, the win dialog's layout, the checkpoint's hall transition, the announcement's look.
 - T45. Tome of Knowledge [built 2026-11-23, PC]: src/engine/statsbook.inc hosts the scripts' StatsBook (bestiary mode) from the main menu's tome: the
   C++ widget's list (ClearList, AddLine, AddSecondaryLine, ListClicked, ...) and frame drawn from data/layout_bestiary.xml; the script draws the page (the
   creature's pam, name, hearts, skills, lore, the four counts). The loadstring subset compiler gained field assignment and record constructors (MakeTempEnemy;
