@@ -523,7 +523,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
             }
             while (gfx_poll(&ev) != GFX_EV_NONE) {
                 if (ev.type == GFX_EV_QUIT) g_quit = 1;
-                else if (ev.type == GFX_EV_MOUSE_MOVE) eng_battle_mouse_move(ev.x, ev.y);
+                else if (ev.type == GFX_EV_MOUSE_MOVE) { eng_tip_pointer = !ev.touch; eng_battle_mouse_move(ev.x, ev.y); }
                 else if (ev.type == GFX_EV_MOUSE_DOWN) eng_battle_mouse(ev.x, ev.y, ev.touch ? 1 : ev.button, 1);
                 else if (ev.type == GFX_EV_MOUSE_UP) eng_battle_mouse(ev.x, ev.y, ev.touch ? 1 : ev.button, 0);
                 else if (ev.type == GFX_EV_KEY) eng_battle_key(ev.key);

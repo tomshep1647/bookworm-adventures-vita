@@ -119,6 +119,7 @@ int eng_menu_credits_active(void);
 void eng_menu_credits_tick(double dt);
 void eng_menu_credits_draw(struct Painter *pt);
 void eng_menu_credits_input(void);
+extern int eng_tip_pointer;                         /* tooltip.inc: 1 while the pointer is a mouse (tooltips on hover), 0 after a touch (the pad shows them) */
 int eng_mp_open(void);                               /* Clips and Giggles (statsbook.inc): the StatsBook as the media player, over the main menu */
 int eng_tome_open(void);                             /* T45: the Tome of Knowledge (statsbook.inc) over the main menu: the scripts' StatsBook; 0 = open */
 int eng_tome_active(void);
