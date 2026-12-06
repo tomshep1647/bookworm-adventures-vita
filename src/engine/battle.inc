@@ -2595,6 +2595,46 @@ static void battle_state_tick(void) {
         if (full) eng_log("board now: %s", bd);
     }
 }
+/* The death watchdog (the owner's long play, 2026-11-26: Cerberus killed Lex on the Vita and the battle stayed in DYING; not reproduced on PC, with or
+ * without potion taps during the attack). UpdateState leaves DYING only when both creatures' mStateAnimsDone are set, mWhiteFlashAmt and mShakeTimer are 0
+ * (BattleEngine.lua:2893), then a death line may wait for its word bubble (IntUpdateLexWB). After 8 s in DYING: log every gate once; after 10 s, clear
+ * them (ours: the original's own guard, mDeathInfinateLoopCount > 1000, has an empty body in the bytecode). */
+static double g_dying_t;
+static int g_dying_logged;
+static void dying_watchdog(double dt) {
+    if (g_be_state != 8) { g_dying_t = 0; g_dying_logged = 0; return; }
+    g_dying_t += dt;
+    if (g_dying_t < 8) return;
+    Value be = global_v("gBattleEngine");
+    const char *who[2] = {"mAttacker", "mDefender"};
+    if (!g_dying_logged) {
+        char b[600]; int k = 0;
+        for (int i = 0; i < 2; i++) {
+            Value c = idx_get(be, who[i]), nm = idx_get(c, "mName"), st = idx_get(c, "mState"), ad = idx_get(c, "mStateAnimsDone"), wb = idx_get(c, "mWordBubble");
+            k += snprintf(b + k, sizeof b - k, "%s %s: mState %g, mStateAnimsDone %s, word bubble %s; ", who[i], nm.t == T_STR ? nm.v.s->s : "?",
+                          st.t == T_NUM ? st.v.n : -1.0, ad.t == T_BOOL ? (ad.v.b ? "true" : "false") : ad.t == T_NIL ? "nil" : "?",
+                          wb.t == T_TABLE ? (idx_get(wb, "mVisible").t == T_BOOL && idx_get(wb, "mVisible").v.b ? "visible" : "hidden") : "none");
+            if (k >= (int)sizeof b) k = (int)sizeof b - 1;
+        }
+        Value fl = idx_get(be, "mWhiteFlashAmt"), sh = idx_get(be, "mShakeTimer"), fd = idx_get(be, "mDidFinalDeathSequence");
+        eng_log("death watchdog: 8 s in DYING: %smWhiteFlashAmt %g, mShakeTimer %g, mDidFinalDeathSequence %s", b, fl.t == T_NUM ? fl.v.n : -1.0,
+                sh.t == T_NUM ? sh.v.n : -1.0, fd.t == T_BOOL && fd.v.b ? "true" : "false");
+        g_dying_logged = 1;
+    }
+    if (g_dying_t < 10 || be.t != T_TABLE) return;
+    for (int i = 0; i < 2; i++) {
+        Value c = idx_get(be, who[i]);
+        if (c.t != T_TABLE) continue;
+        table_sets(L, c.v.h, "mStateAnimsDone", vbool(1));
+        Value wb = idx_get(c, "mWordBubble");
+        if (wb.t == T_TABLE) table_sets(L, wb.v.h, "mVisible", vbool(0));
+    }
+    table_sets(L, be.v.h, "mWhiteFlashAmt", vnum(0));
+    table_sets(L, be.v.h, "mShakeTimer", vnum(0));
+    eng_log("death watchdog: 10 s in DYING: the gates cleared (mStateAnimsDone, flash, shake, word bubbles), the battle goes on");
+    g_dying_t = 0;            /* again in 10 s if still stuck */
+    g_dying_logged = 0;
+}
 void eng_battle_reset_clock(void) { ticksched_reset(&g_ts); }
 EngBattleStats eng_battle_stats(int reset) { EngBattleStats s = g_bst; if (reset) memset(&g_bst, 0, sizeof g_bst); return s; }
 int eng_battle_update(double dt) {
@@ -2607,7 +2647,8 @@ int eng_battle_update(double dt) {
     if (g_map) { int r = map_update(dt); cp_tick(); return r; }
     if (g_battle_over) return 0;
     board_carry_gems();
-    if (g_bmenu || g_quitting) return 0;       /* T9: paused under the battle menu, and while the curtain closes for the main menu */
+    if (g_bmenu || g_quitting) return 0;
+    dying_watchdog(dt);       /* T9: paused under the battle menu, and while the curtain closes for the main menu */
     zoom_tick(dt);
     cp_tick();             /* the original left the battle screen here (ReturnToChapterSelect) */
     double t0 = vm_gc_clock ? vm_gc_clock() : 0;
@@ -3119,4 +3160,5 @@ static void battle_reset(void) {
     memset(g_cp_cb, 0, sizeof g_cp_cb); g_cp_pending = 0;
     memset(&g_bst, 0, sizeof g_bst); g_be_state = -1;
     g_img_log_lazy = 0;
+    g_dying_t = 0; g_dying_logged = 0;
 }

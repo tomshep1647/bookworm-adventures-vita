@@ -138,6 +138,13 @@ check(ev[-3:] == ["1", "Trojan Spearman", "3"], "defeat: stage 1, the Spearman, 
 check(len(re.findall(r"^attack over: ", out, re.M)) == 2, "defeat: the chapter plays again (an attack after the map ends)")
 check(re.search(r"MISSING native|^FAIL", out, re.M) is None, "defeat: no MISSING native or script error through the map")
 
+# 2f''. (the owner's long play, 2026-11-26: a defeat by Cerberus stayed in DYING on the Vita) the death watchdog: a gate held shut (mShakeTimer huge) is
+#      logged after 8 s in DYING and cleared after 10 s; the defeat then goes to the map as usual
+out = run("DSBTUBRRAOJUUTIA", "eval gBattleEngine.mPlayerPtr:SetHealth(0.25, 3);wait 0.3;" + cl + ";wait 0.5;key enter;wait 3;eval gBattleEngine.mShakeTimer = 100000000;wait 25")
+check(re.search(r"^death watchdog: 8 s in DYING: .*mShakeTimer 9", out, re.M) is not None, "death watchdog: the stuck gate is logged")
+check(re.search(r"^death watchdog: 10 s in DYING: the gates cleared", out, re.M) is not None and
+      re.search(r"^map: up \(gBookManager:ReturnToChapterSelect", out, re.M) is not None, "death watchdog: the gates cleared, the map comes up")
+
 # 2g. (T5) Spearman then Warrior to the end, played naturally (the best 3-letter word each turn, no health set): after the Spearman's death the arena moves on
 #     to the Warrior (stage 2), whose death brings stage 3. Found this way: Attack stayed grey for the whole second stage (Purify disables it after a win when
 #     no valid word is left; the scripts never re-enable it in a battle: the C++ recomputed it with the word)
