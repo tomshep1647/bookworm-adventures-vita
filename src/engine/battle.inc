@@ -2655,7 +2655,7 @@ static void cp_draw(Painter *pt, Value g) {
 /* ---- the main menu's announcements (the C++ main menu; exe strings, in this order after the key names NeedsBestiaryDialog, NeedsMiniGamesDialog,
  * NeedsArenaDialog, NeedsExpansionBossDialog, NeedsMPDialog). BookManager:ChapterCompleted sets the flags when a book ends; the menu has Lex say what opened,
  * as a conversation panel (ours, TODO(verify) the original's look: a panel or Lex's bubble on the menu). The "I also ..." lines when more than one is due.
- * NeedsMPDialog ('Clips and Giggles', the media player) is left set: that screen is not built yet. ---- */
+ * NeedsMPDialog: 'Clips and Giggles' (the media player, statsbook.inc). ---- */
 int eng_menu_announce(void) {
     static const struct { const char *key, *a, *b, *also; } an[] = {
         {"NeedsBestiaryDialog", "Sweet socks! I just unlocked the 'Tome of Knowledge' after defeating Book 1!",
@@ -2665,6 +2665,7 @@ int eng_menu_announce(void) {
         {"NeedsArenaDialog", "Great dancing dingos! I just unlocked the Arena by completing Book 3 of Adventure mode!",
          "Click the Arena icon to challenge the bosses to a fast-paced battle of literary proportions!", "Woo! I also opened up the Arena, for some fast-paced action against the bosses!"},
         {"NeedsExpansionBossDialog", "I just added some bosses to battle in the Arena!", "Click the Arena icon to challenge them!", "I have also added some bosses to battle in the Arena!"},
+        {"NeedsMPDialog", "I just unlocked the 'Clips and Giggles' feature after beating the Arena!", "Click the film reel icon to view all the movie clips and hear all the game music!", NULL},
         {NULL, NULL, NULL, NULL}};
     Value pages[8]; int np = 0;
     for (int i = 0; an[i].key; i++) {
