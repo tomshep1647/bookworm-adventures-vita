@@ -1042,6 +1042,20 @@ static void scramble_pressed(const char *how) {
 /* gBoard:GetRandomizedTiles([flag]) -> every tile on the board (the C++ tile objects, keys of gTileTable), shuffled, as multiple results. The tile-affecting attacks
  * (DestroyedTileEffect: the smash, Lock, Fire, Poison, Steal, VowelToConsonant) take the first suitable ones. Without it the smash did nothing (the owner,
  * 2026-11-22, Polyphemus). The flag (true from LockTileEffect only) is not explained by its call site: ignored, TODO(verify). */
+/* gBoard:GetRandomizedAdjacentTiles(tile): the tiles around it, in random order (PoisonedTile:Update spreads the poison to the first plain one; reached in
+ * the Arena: Nessus). TODO(verify) the neighbourhood: here the 8 around it, the word row left out. */
+static int c_GetRandomizedAdjacentTiles(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    int c = n > 1 ? tile_cell(a[1]) : -1, idx[8], k = 0;
+    if (c < 0) return 0;
+    for (int dr = -1; dr <= 1; dr++) for (int dc = -1; dc <= 1; dc++) {
+        int r = c / GRID_N + dr, q = c % GRID_N + dc;
+        if ((dr || dc) && r >= 0 && r < GRID_N && q >= 0 && q < GRID_N && on_board(r * GRID_N + q)) idx[k++] = r * GRID_N + q;
+    }
+    for (int i = k - 1; i > 0; i--) { int j = (int)(rand_next() % (unsigned long)(i + 1)), t = idx[i]; idx[i] = idx[j]; idx[j] = t; }
+    for (int i = 0; i < k; i++) L->rbuf[i] = g_grid[idx[i]];
+    return k;
+}
 static int c_GetRandomizedTiles(VM *Lx, Value *a, int n) {
     (void)Lx; (void)a; (void)n;
     int idx[GRID_N * GRID_N], k = 0;
@@ -1650,8 +1664,10 @@ int eng_battle_start(void) {
         Value f = idx_get(global_v("main"), "SetTimedMode"), on = vbool(g_arena);
         if (f.t == T_LFUNC || f.t == T_CFUNC) call_fn("main.SetTimedMode", f, &on, 1, NULL);
         if (g_arena) {
+            Value ig = table_gets(store(), "TM_InGame");
             Value nf = idx_get(global_v("main"), "NewTimedModeStarted");
-            if (nf.t == T_LFUNC || nf.t == T_CFUNC) call_fn("main.NewTimedModeStarted", nf, NULL, 0, NULL);
+            if (ig.t == T_BOOL && ig.v.b) eng_log("battle: the Arena run in progress continues (TM_InGame)");      /* TODO(verify): the original resumed it the same way */
+            else if (nf.t == T_LFUNC || nf.t == T_CFUNC) { call_fn("main.NewTimedModeStarted", nf, NULL, 0, NULL); eng_log("battle: a new Arena run (main.NewTimedModeStarted)"); }
             Value cb = table_gets(store(), "CurrentBook");
             if (g_arena == 2 && !(cb.t == T_NUM && cb.v.n >= 4)) { table_sets(L, store(), "CurrentBook", vnum(4)); eng_log("battle: DEBUG arena: CurrentBook 4 (all three books done: every boss list)"); }
             else if (!(cb.t == T_NUM && cb.v.n >= 2)) eng_log("battle: the Arena with no book finished (CurrentBook %g): TimedMode adds no boss", cb.t == T_NUM ? cb.v.n : -1.0);
@@ -1662,7 +1678,7 @@ int eng_battle_start(void) {
                     if (table_gets(store(), tdef[i].k).t == T_NIL) { table_sets(L, store(), tdef[i].k, vnum(tdef[i].v)); eng_log("profile default: %s = %g", tdef[i].k, tdef[i].v); }
             }
             g_book = -1; g_chapter = 1; g_minigame = 0;
-            eng_log("battle: the Arena (timed mode, main.NewTimedModeStarted)");
+            eng_log("battle: the Arena (timed mode, the TimedMode book)");
         }
     }
     eng_log("battle 1/4: gBookManager (BookManager.NewCObject), LoadBookScripts, select book %d and the chapter (eng_battle_chapter)", g_book);
@@ -2663,7 +2679,7 @@ static void battle_register(void) {
     }
     static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"ScrambleUseNormalForDisabled", c_ScrambleUseNormalForDisabled}, {"DoLevelUp", c_DoLevelUp}, {"AllowTooltips", c_AllowTooltips}, {"MaxAlpha", c_MaxAlpha}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_DoingZoomEffect}, {"DoZoom", c_DoZoom}, {"SetZoomCoords", c_SetZoomCoords}, {"GetZoomValue", c_GetZoomValue}, {"IsPaused", c_false}, {"HasOverlays", c_HasOverlays}, {"IsHilited", c_IsHilited}, {"Hilite", c_Hilite}, {"LuaSetScale", c_noop}, {"IsSelected", c_false}, {"ValidateWord", c_ValidateWord}, {"DeselectAllTiles", c_DeselectAllTiles}, {"RehupMouse", c_RehupMouse}, {"AddOverlayCallback", c_AddOverlayCallback}, {"RemoveOverlayCallback", c_RemoveOverlayCallback}, {"CursorIsOverGrid", c_false}, {"GetRow", c_GetRow}, {"GetCol", c_GetCol}, {"IsFalling", c_IsFalling}, {"GetFallTarget", c_GetFallTarget},
                                 {"CreateTile", c_CreateTile}, {"DeleteTile", c_DeleteTile}, {"Scramble", c_Scramble},
-                                {"SetTMEnemyAttacking", c_SetTMEnemyAttacking}, {"EnableAttackBtnPAM", c_EnableAttackBtnPAM}, {"ChangeAttackBtnImage", c_BattleChangeAttackBtnImage}, {"GetRandomizedTiles", c_GetRandomizedTiles},
+                                {"SetTMEnemyAttacking", c_SetTMEnemyAttacking}, {"EnableAttackBtnPAM", c_EnableAttackBtnPAM}, {"ChangeAttackBtnImage", c_BattleChangeAttackBtnImage}, {"GetRandomizedTiles", c_GetRandomizedTiles}, {"GetRandomizedAdjacentTiles", c_GetRandomizedAdjacentTiles},
                                 /* the BookManager widget (the map, T10) */
                                 {"SetButtonState", c_SetButtonState}, {"GetButtonX", c_GetButtonX}, {"GetButtonY", c_GetButtonY}, {"GetButtonW", c_GetButtonW}, {"GetButtonH", c_GetButtonH},
                                 {"PositionButton", c_PositionButton}, {"DisableContinueButton", c_DisableContinueButton}, {"DoTreasureTransition", c_DoTreasureTransition}, {"DoChapterTransition", c_DoChapterTransition}, {"PreventRightClick", c_noop},
