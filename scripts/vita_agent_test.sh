@@ -25,6 +25,24 @@ case " $* " in *" --minigame "*|*" --fresh-profile "*|*" --hut "*)
     "$VA" app close BKWM00001 > /dev/null 2>&1 || true; sleep 2
     "$VA" fs trash ux0:data/bookworm/profile.dat --yes > /dev/null 2>&1 && echo "profile: a fresh one (the old went to the trash)" || true;;
 esac
+# a debug start rewrites the profile (it reopens its chapter: CompletedChapters loses that chapter and every later one; 2026-12-06 it cost the owner's
+# Book 1 chapters 5-10). Unless the run starts from a fresh profile, the owner's profile is saved first and put back when the script ends.
+case " $* " in *" --fresh-profile "*|*" --minigame "*|*" --hut "*) ;; *)
+    if [ -n "$START" ]; then
+        "$VA" app close BKWM00001 > /dev/null 2>&1 || true; sleep 2
+        rm -f "$OUT/profile_before_start.dat"
+        if "$VA" fs download ux0:data/bookworm/profile.dat "$OUT/profile_before_start.dat" > /dev/null 2>&1 && [ -s "$OUT/profile_before_start.dat" ]; then
+            cp "$OUT/profile_before_start.dat" "$OUT/profile_before_start_$(date +%Y%m%d_%H%M%S).dat"
+            restore_profile() {
+                "$VA" app close BKWM00001 > /dev/null 2>&1 || true; sleep 2
+                "$VA" fs upload "$OUT/profile_before_start.dat" ux0:data/bookworm/profile.dat --overwrite --yes --transfer-state "$OUT/profile_restore_$$_$(date +%s%N).json" > /dev/null 2>&1 \
+                    && echo "profile: the owner's profile put back (it was saved before the debug start)" || echo "profile: PUT BACK FAILED: copy $OUT/profile_before_start.dat by hand"
+            }
+            trap restore_profile EXIT
+            echo "profile: saved before the debug start ($OUT/profile_before_start.dat)"
+        else echo "profile: could not save it before the debug start: stopping (no --start on an unsaved profile)"; exit 1; fi
+    fi;;
+esac
 if [ -n "$START" ]; then
     # a unique second line: vita-agent treats an upload with the same bytes as an earlier finished transfer as done ("recover", nothing written), and every
     # run deletes the file at the end, so a repeated --start silently did nothing (2026-11-22). The game reads only "C:E" from the first line.

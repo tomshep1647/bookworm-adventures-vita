@@ -652,9 +652,12 @@ int menuapp_run(const MenuAppCfg *cfg) {
             gfx_clear(0, 0, 0);
             eng_battle_draw(&gp.base);
             double c = cfg->now();
+            gfx_set_stretch(eng_options_widescreen() ? GFX_WIDESCREEN_PCT : 0);   /* Options can change it in a battle too */
             gfx_end_canvas();
-            gfx_draw_screen(lab, 4, 4);
-            gfx_draw_screen(hint, 4, 544 - 20);
+            if (!gfx_stretched()) {           /* the bars are too thin for them when stretched (the battle: seen on the Vita 2026-12-06) */
+                gfx_draw_screen(lab, 4, 4);
+                gfx_draw_screen(hint, 4, 544 - 20);
+            }
             gfx_present();
             double end = cfg->now();
             pres_prev2 = pres_prev; pres_prev = end;
