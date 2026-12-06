@@ -89,7 +89,7 @@ static int a_DoArenaWinDialog(VM *Lx, Value *a, int n); static int a_SetArenaWin
 static void quit_to_main_menu(const char *from);
 static int a_AddStatsBook(VM *Lx, Value *a, int n);      /* T44: statsbook.inc */
 static void tip_register(void); static void tip_frame(double dt); static void tip_draw(Painter *pt); static void tip_reset(void);   /* tooltip.inc */
-static void ah_draw(Painter *pt); static int hint_click(int x, int y); static int hint_close_newest(void);   /* minigame.inc: the arrow hints */
+static void ah_draw(Painter *pt); static int hint_click(int x, int y); static int hint_close_newest(void); static void hint_autoskip(void);   /* minigame.inc: the arrow hints */
 static int a_DoTimedModeTSTransition(VM *Lx, Value *a, int n); static int a_EnableBoardForTMCheckpointContinuation(VM *Lx, Value *a, int n);
 extern int eng_resume_pending; static void profile_fresh_battle(void);     /* T42: engine.c */
 static int c_CanShowTilePips(VM *Lx, Value *a, int n);   /* T36: options.inc */
@@ -2877,6 +2877,7 @@ int eng_battle_update(double dt) {
     board_carry_gems();
     if (eng_tome_active()) { eng_tome_update(); return 0; }      /* T44: the Arena's scoreboard: the battle behind it stands still */
     tip_frame(dt);
+    hint_autoskip();
     if (g_bmenu || g_quitting) return 0;
     dying_watchdog(dt);
     fx_tick(dt);       /* T9: paused under the battle menu, and while the curtain closes for the main menu */

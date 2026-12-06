@@ -538,6 +538,12 @@ static int hint_click(int x, int y) {
     if (c.t == T_BOOL && c.v.b && x >= bx && x < bx + bw && y >= by && y < by + bh) { ah_close(h, id); return 1; }
     return 0;
 }
+/* tests (eng_cp_autoskip, as the dialogs): a battle or map hint is closed on the next update, its callback run, so scripted clicks reach the board */
+static void hint_autoskip(void) {
+    Value h, id;
+    if (!eng_cp_autoskip || g_mg_on) return;
+    while (ah_top(&h, &id)) { eng_log("arrow hint skipped (tests: --dialogs shows them)"); ah_close(h, id); }
+}
 static int hint_close_newest(void) { Value h, id; if (g_ah_hidden || !ah_top(&h, &id)) return 0; ah_close(h, id); return 1; }
 static void arrowhint_register(void) {
     static const Reg ah_m[] = {{"SetDir", ah_SetDir}, {"SetFont", ah_SetFont}, {"SetCallback", ah_SetCallback}, {"SetShortText", ah_SetShortText}, {"SetXY", ah_SetXY},
