@@ -633,6 +633,19 @@ static int g_DrawString(VM *Lx, Value *a, int n) {
     const char *s = str_arg(a, n, 1);
     char nb[40];
     if (!s && n > 1 && a[1].t == T_NUM) s = vm_tostr(L, a[1], nb, sizeof nb);   /* a number (T13: EffectAnimDraw writes int(turns_left), the turns left on a status icon) */
+    char tb[64];
+    if (s && num_arg(a, n, 2, 0) == 378 && num_arg(a, n, 3, 0) == 42 && strchr(s, ':')) {
+        /* T44, ours: the Arena's clock. BattleEngine:Draw builds "h:mm:ss" from mTimedModeCounter (1/100 s) with plain divisions, which in this dialect
+         * give fractions (10 / 100 is a 10% chance in MagicPen; common.lua's own time formatter wraps each division in int()), so it read
+         * "0.0039750:0.2385:14.31". Drawn here as the script meant it, h:mm:ss. TODO(verify) against the original's Arena. */
+        Value tm = table_gets(L->globals, "gTimedMode"), be = table_gets(L->globals, "gBattleEngine");
+        Value c = be.t == T_TABLE ? table_gets(be.v.h, "mTimedModeCounter") : (Value){0};
+        if (tm.t == T_BOOL && tm.v.b && c.t == T_NUM) {
+            long secs = (long)(c.v.n / 100), h = secs / 3600, m = (secs / 60) % 60, sc = secs % 60;
+            if (h > 9) { h = 9; m = 59; sc = 59; }
+            snprintf(tb, sizeof tb, "%ld:%02ld:%02ld", h, m, sc); s = tb;
+        }
+    }
     if (gx && gx_screen(gx) && s && g_pt) {
         GState *st = &gx->st[gx->depth];
         EFont *f = font_get(st->font);

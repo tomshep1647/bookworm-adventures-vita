@@ -52,7 +52,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--board") && i + 1 < argc) eng_battle_fix_board(argv[++i]);
         else if (!strcmp(argv[i], "--start") && i + 1 < argc) sscanf(argv[++i], "%d:%d", &eng_debug_chapter, &eng_debug_stage);   /* T15: CHAPTER:ENEMY, e.g. 1:6 = the boss */
         else if (!strcmp(argv[i], "--book") && i + 1 < argc) eng_debug_book = atoi(argv[++i]);   /* with --start: the book (1-3) */
-        else if (!strcmp(argv[i], "--prior-done")) eng_debug_prior_done = 1;               /* with --start: the book's earlier chapters done */
+        else if (!strcmp(argv[i], "--prior-done")) eng_debug_prior_done = 1;
+        else if (!strcmp(argv[i], "--arena")) eng_arena = 2;                            /* T44: the Arena (timed mode), debug: CurrentBook 4 */               /* with --start: the book's earlier chapters done */
         else if (!strcmp(argv[i], "--dialogs")) dialogs = 1;                                /* T26: show the conversation panels (default: they skip themselves) */
         else if (!strcmp(argv[i], "--profile") && i + 1 < argc) eng_profile_file = argv[++i];     /* T8: read at boot, written on profile.Save and at exit */
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) script = argv[++i];

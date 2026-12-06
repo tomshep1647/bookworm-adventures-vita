@@ -96,6 +96,8 @@ static int player_stunned(void);
 static void stun_dismiss(const char *how);
 static int in_grid_rect(int x, int y);
 extern int eng_debug_chapter, eng_debug_stage, eng_debug_book, eng_debug_prior_done;
+static int g_arena;          /* T44: this engine's battle is the Arena (timed mode) */
+int eng_arena;
 static int g_book = 1;                 /* the book being played (1 unless a debug start chose another) */
 static int g_board_made;               /* the board was made with the battle screen in this start */
 static int board_make(void);
@@ -638,7 +640,11 @@ static int hit_row(int x, int y) {
 }
 #define ATK_X 279
 #define ATK_Y 541
-static int attack_lit(void) { return g_valid && !g_attack_disabled && !g_submitted; }
+/* T44, the Arena: while the enemy attacks, Attack shows IMAGE_TMA_ENEMY_ATTACKING and cannot be pressed (gBoard:SetTMEnemyAttacking / ChangeAttackBtnImage, called
+ * by CreatureBaseClass when the enemy starts its attack and PAMBasedEnemy:FinishedAttackSequence); EnableAttackBtnPAM turns the button's glow off and on. */
+static int g_tm_enemy_attacking, g_attack_pam_off;
+static char g_battle_btn_img[64];
+static int attack_lit(void) { return g_valid && !g_attack_disabled && !g_submitted && !g_tm_enemy_attacking; }
 /* Attack (M5): what the C++ Board did, from the exe's strings in that order (CanSubmitTiles, mSubmittedTilePtrs, SubmitTiles; docs/battle_plan.md section 10):
  * gBattleEngine:CanSubmitTiles() (its body returns nothing: only an explicit false stops us), gTileEngine:SubmitPressed(word) (the TileEngine hook: clears the
  * valid-word idle state, tells the enemy), gBattleEngine.mSubmittedTilePtrs = the tile objects in word order (0-based), gBattleEngine:SubmitTiles(n_tiles, word).
@@ -1048,6 +1054,17 @@ static int in_grid_rect(int x, int y) {
     double x0, y0; cell_xy(0, &x0, &y0);
     return x >= x0 && x < x0 + GRID_N * 50 && y >= y0 && y < y0 + GRID_N * 50;
 }
+static int c_SetTMEnemyAttacking(VM *Lx, Value *a, int n) {
+    (void)Lx; g_tm_enemy_attacking = n > 1 && a[1].t == T_BOOL && a[1].v.b;
+    eng_log("board: the enemy %s (Arena: Attack %s)", g_tm_enemy_attacking ? "attacks" : "is done attacking", g_tm_enemy_attacking ? "blocked" : "free");
+    return 0;
+}
+static int c_EnableAttackBtnPAM(VM *Lx, Value *a, int n) { (void)Lx; g_attack_pam_off = !(n > 1 && a[1].t == T_BOOL && a[1].v.b); return 0; }
+static int c_BattleChangeAttackBtnImage(VM *Lx, Value *a, int n) {     /* no image: back to the normal Attack button */
+    (void)Lx; g_battle_btn_img[0] = 0;
+    if (n > 1 && a[1].t == T_TABLE) { EImg *e = img_get(hidden_id(a[1], "__img")); if (e && e->res >= 0) snprintf(g_battle_btn_img, sizeof g_battle_btn_img, "%s", g_man.res[e->res].id); }
+    return 0;
+}
 static int c_Scramble(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; board_scramble("gBoard:Scramble"); return 0; }
 /* ------------------------------------------------------------------ the battle menu (T9)
  * The C++ in-game menu (docs/engine_api.md: 6 in-game menu strings in the exe; reference/INDEX.md: "Menu" with Options / Quit To Main Menu / Return To Game,
@@ -1376,8 +1393,9 @@ static void draw_cel(Painter *pt, const char *id, int cel, int x, int y) {
 }
 static void board_draw_buttons(Painter *pt) {
     int lit = attack_lit(), over = (g_mx >= ATK_X && g_mx < ATK_X + 244 && g_my >= ATK_Y && g_my < ATK_Y + 60) || g_focus == GC_FOCUS_ATTACK;   /* pad focus: the hover cel */
-    if (lit && g_attack_fx) pam_anim_draw(g_attack_fx, pt, (float)(ATK_X - 32), (float)(ATK_Y - 10), NULL);
-    draw_cel(pt, "IMAGE_BUTTON_ATTACK", !lit ? 3 : g_attack_down ? 2 : over ? 1 : 0, ATK_X, ATK_Y);
+    if (lit && g_attack_fx && !g_attack_pam_off) pam_anim_draw(g_attack_fx, pt, (float)(ATK_X - 32), (float)(ATK_Y - 10), NULL);
+    if (g_battle_btn_img[0]) draw_cel(pt, g_battle_btn_img, 0, ATK_X, ATK_Y);       /* T44: the Arena's "enemy attacking" face */
+    else draw_cel(pt, "IMAGE_BUTTON_ATTACK", !lit ? 3 : g_attack_down ? 2 : over ? 1 : 0, ATK_X, ATK_Y);
     draw_cel(pt, "IMAGE_BUTTON_SCRAMBLE", !g_scramble_visible || (g_scramble_disabled && !g_scramble_normal_look) ? 3 : 0, 64, 564);
     draw_cel(pt, "IMAGE_BUTTON_MENU", 0, 571, 564);
 }
@@ -1595,6 +1613,28 @@ int eng_battle_start(void) {
         eng_log("profile default: SeenStageDialog = chapter 1 stage 0 of book 1, NeedsIntroTileHelp = false, AllowHealthBar = true (the tutorial is skipped)");
     }
     if (g_unlocked_class[0]) return hut_start_unlocked();     /* T43: a mini-game from the hut (unlocked mode: no BookManager, main.StartMinigameFromMainMenu) */
+    g_arena = eng_arena; eng_arena = 0;
+    {   /* T44: the Arena (timed mode). The C++ set main.SetTimedMode(true) before the BookManager loaded its books (LoadBookScripts then builds only the
+         * TimedMode book, mBookNum -1, one chapter of the bosses from scripts/packs/BossList<n> for the books finished) and, for a new game,
+         * main.NewTimedModeStarted (TM_Health 5, ...). TODO(verify) the checkpoint continuation (InitTimedModeCheckpoint, TM_InGame). */
+        Value f = idx_get(global_v("main"), "SetTimedMode"), on = vbool(g_arena);
+        if (f.t == T_LFUNC || f.t == T_CFUNC) call_fn("main.SetTimedMode", f, &on, 1, NULL);
+        if (g_arena) {
+            Value nf = idx_get(global_v("main"), "NewTimedModeStarted");
+            if (nf.t == T_LFUNC || nf.t == T_CFUNC) call_fn("main.NewTimedModeStarted", nf, NULL, 0, NULL);
+            Value cb = table_gets(store(), "CurrentBook");
+            if (g_arena == 2 && !(cb.t == T_NUM && cb.v.n >= 4)) { table_sets(L, store(), "CurrentBook", vnum(4)); eng_log("battle: DEBUG arena: CurrentBook 4 (all three books done: every boss list)"); }
+            else if (!(cb.t == T_NUM && cb.v.n >= 2)) eng_log("battle: the Arena with no book finished (CurrentBook %g): TimedMode adds no boss", cb.t == T_NUM ? cb.v.n : -1.0);
+            {   /* the timed game's own keys (prefix TM_; main.lua's LoadProfileData reads TM_XP, TM_XPLevel, TM_XPPercent): the C++ made them with the game,
+                 * as for the adventure's (see "a new profile" above). TM_LastEnemyIndex 0: cheat.lua's default. TODO(verify) the values the C++ used. */
+                static const struct { const char *k; double v; } tdef[] = {{"TM_LastEnemyIndex", 0}, {"TM_XP", 0}, {"TM_XPLevel", 1}, {"TM_XPPercent", 0}, {"TM_CurrEnemyCounter", 0}, {NULL, 0}};
+                for (int i = 0; tdef[i].k; i++)
+                    if (table_gets(store(), tdef[i].k).t == T_NIL) { table_sets(L, store(), tdef[i].k, vnum(tdef[i].v)); eng_log("profile default: %s = %g", tdef[i].k, tdef[i].v); }
+            }
+            g_book = -1; g_chapter = 1; g_minigame = 0;
+            eng_log("battle: the Arena (timed mode, main.NewTimedModeStarted)");
+        }
+    }
     eng_log("battle 1/4: gBookManager (BookManager.NewCObject), LoadBookScripts, select book %d and the chapter (eng_battle_chapter)", g_book);
     g_bm_c = new_cobj("BookManager");
     table_sets(L, L->registry, "eng_bm_c", g_bm_c);
@@ -1611,7 +1651,7 @@ int eng_battle_start(void) {
         mb_init();
     }
     if (eng_debug_chapter > 0 && eng_debug_book >= 1 && eng_debug_book <= 3) { g_book = eng_debug_book; eng_log("battle: DEBUG start: book %d", g_book); }
-    else if (eng_debug_chapter <= 0) {      /* T25: the profile's book (after Book 1's end CurrentBook is 2; Book 1 has no open chapter left to start) */
+    else if (eng_debug_chapter <= 0 && !g_arena) {      /* T25: the profile's book (after Book 1's end CurrentBook is 2; Book 1 has no open chapter left to start) */
         Value get = idx_get(global_v("profile"), "Get"), key = vstr(vm_cstr("CurrentBook")), cb = NILV;
         if (get.t == T_LFUNC || get.t == T_CFUNC) call_fn("profile.Get", get, &key, 1, &cb);
         if (cb.t == T_NUM && cb.v.n >= 1 && cb.v.n <= 3 && (int)cb.v.n != g_book) { g_book = (int)cb.v.n; eng_log("battle: the profile's current book: %d", g_book); }
@@ -1658,7 +1698,7 @@ int eng_battle_start(void) {
     {   /* a saved profile (T8) whose chapter is done (the app was closed on the map, or this is the first start after a restart of the app): the first open
          * chapter instead. TODO: the original started at the map; the main menu's Adventure starts the battle directly here. */
         int nums[32], k = map_open_chapters(nums, 32), have = 0;
-        for (int b = 1; k == 0 && eng_debug_chapter <= 0 && b <= 3; b++) {     /* the book has no open chapter (finished): the first book that has one. The original
+        for (int b = 1; k == 0 && eng_debug_chapter <= 0 && !g_arena && b <= 3; b++) {     /* the book has no open chapter (finished): the first book that has one. The original
                                                                                  * went to the map, whose Back led to the book shelf (not built) */
             if (b == g_book) continue;
             Value a3[3] = {vnum(b), vbool(1), vbool(0)};
@@ -2575,7 +2615,8 @@ static void battle_register(void) {
         table_sets(L, L->globals, "convpanel", vtab(ct));
     }
     static const Reg cobj_b[] = {{"Update", c_noop}, {"GridGetTile", c_GridGetTile}, {"SetScrambleVisible", c_SetScrambleVisible}, {"SetScrambleDisabled", c_SetScrambleDisabled}, {"ScrambleUseNormalForDisabled", c_ScrambleUseNormalForDisabled}, {"DoLevelUp", c_DoLevelUp}, {"AllowTooltips", c_AllowTooltips}, {"MaxAlpha", c_MaxAlpha}, {"SetAttackDisabled", c_SetAttackDisabled}, {"DoingZoomEffect", c_DoingZoomEffect}, {"DoZoom", c_DoZoom}, {"SetZoomCoords", c_SetZoomCoords}, {"GetZoomValue", c_GetZoomValue}, {"IsPaused", c_false}, {"HasOverlays", c_HasOverlays}, {"IsHilited", c_IsHilited}, {"Hilite", c_Hilite}, {"LuaSetScale", c_noop}, {"IsSelected", c_false}, {"ValidateWord", c_ValidateWord}, {"DeselectAllTiles", c_DeselectAllTiles}, {"RehupMouse", c_RehupMouse}, {"AddOverlayCallback", c_AddOverlayCallback}, {"RemoveOverlayCallback", c_RemoveOverlayCallback}, {"CursorIsOverGrid", c_false}, {"GetRow", c_GetRow}, {"GetCol", c_GetCol}, {"IsFalling", c_IsFalling}, {"GetFallTarget", c_GetFallTarget},
-                                {"CreateTile", c_CreateTile}, {"DeleteTile", c_DeleteTile}, {"Scramble", c_Scramble}, {"GetRandomizedTiles", c_GetRandomizedTiles},
+                                {"CreateTile", c_CreateTile}, {"DeleteTile", c_DeleteTile}, {"Scramble", c_Scramble},
+                                {"SetTMEnemyAttacking", c_SetTMEnemyAttacking}, {"EnableAttackBtnPAM", c_EnableAttackBtnPAM}, {"ChangeAttackBtnImage", c_BattleChangeAttackBtnImage}, {"GetRandomizedTiles", c_GetRandomizedTiles},
                                 /* the BookManager widget (the map, T10) */
                                 {"SetButtonState", c_SetButtonState}, {"GetButtonX", c_GetButtonX}, {"GetButtonY", c_GetButtonY}, {"GetButtonW", c_GetButtonW}, {"GetButtonH", c_GetButtonH},
                                 {"PositionButton", c_PositionButton}, {"DisableContinueButton", c_DisableContinueButton}, {"DoTreasureTransition", c_DoTreasureTransition}, {"DoChapterTransition", c_DoChapterTransition}, {"PreventRightClick", c_noop},
@@ -3233,5 +3274,6 @@ static void battle_reset(void) {
     memset(&g_bst, 0, sizeof g_bst); g_be_state = -1;
     g_img_log_lazy = 0;
     g_dying_t = 0; g_dying_logged = 0;
+    g_tm_enemy_attacking = 0; g_attack_pam_off = 0; g_battle_btn_img[0] = 0; g_arena = 0;
     memset(g_fx, 0, sizeof g_fx); g_fx_clock = 0; g_shake_t = 0; g_fx_lexhp = -1;
 }
