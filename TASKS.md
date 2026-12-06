@@ -312,7 +312,14 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
 - T43. Mini-games: the hut menu, Letter Rip, Link 'n Spell, Word Master (scripts exist; screens, input and the C++ around them do not), the map's mini-game
   arrows, prizes. [started 2026-11-24: no longer waits for A4, the owner: build from the data]. Contract and plan: docs/minigames.md
   (adventure: map nodes -> gCApp:StartMiniGame -> gBoard:InitMiniGame; the hut later). Frames of the original (A4) refine the layout.
-- T44. Arena (timed mode: TimedMode.lua, checkpoints, its own boards and music). Needs: A5.
+- T44. Arena (timed mode: TimedMode.lua, checkpoints, its own boards and music). [in progress 2026-12-06, the owner: "you can do the arena"]
+  Done: the colosseum starts it (unlocked after Book 3: BookManager sets UnlockedArena); main.SetTimedMode + NewTimedModeStarted, the TimedMode book (-1),
+  bosses from scripts/packs/BossList<n>, TM_ defaults; the enemy attacks on its timer (Attack blocked meanwhile: SetTMEnemyAttacking, IMAGE_TMA_ENEMY_ATTACKING);
+  the clock (h:mm:ss, ours: the script's divisions give fractions); boss after boss; Lex's death -> the Game Over scoreboard (StatsBook, layout_timed.xml)
+  -> Main Menu. PC: build/battle --arena; Vita: debug_start.txt "arena" (ran, driven by the agent: Cassandra's welcome, Polydamas on the clock).
+  Open: the win after the last boss (gCApp:DoArenaWinDialog, SetArenaWinStats, IMAGE_ARENA_WIN_BANNER), checkpoints (Quit mid-run -> TM_InGame ->
+  InitTimedModeCheckpoint / EnableBoardForTMCheckpointContinuation / DoTimedModeTSTransition), the main menu's NeedsArenaDialog, a full run through all
+  32 bosses on PC, the Hall of Fame's arena pages from a real run. A debug Arena start raises the profile's CurrentBook to 4: back up the owner's profile.
 - T45. Tome of Knowledge [built 2026-11-23, PC]: src/engine/statsbook.inc hosts the scripts' StatsBook (bestiary mode) from the main menu's tome: the
   C++ widget's list (ClearList, AddLine, AddSecondaryLine, ListClicked, ...) and frame drawn from data/layout_bestiary.xml; the script draws the page (the
   creature's pam, name, hearts, skills, lore, the four counts). The loadstring subset compiler gained field assignment and record constructors (MakeTempEnemy;
@@ -327,7 +334,7 @@ TODO(verify) these are the engine's rules. The owner (2026-11-22): the sail look
   the arena pages from TM_Top10Times / TM_Top10Bonuses and their defaults (the arena itself is left out); the mini-games' Best<Class>Score with ten
   "Adventurer" defaults. From the main menu's podium, and after a game from the hut (Main Menu / Play Again). Side by side with the owner's frames:
   same rows, columns and grades to a pixel or two. attack_test T46. TODO(verify): tie order, Main Menu after a game (ours: the main menu).
-- T44 is left out (the owner, 2026-11-25: "leave the arena").
+- T44 was left out (the owner, 2026-11-25), then started (2026-12-06).
 - T47. Book 2 -> 3 and Book 3's ending (DoEndGame, Book3End). The owner put intro.swf, Book2Intro.swf, Book3Intro.swf, Book3End.swf in input/ (2026-11-25):
   Flash 7, 640x480, vector only (shapes, morph shapes, sprites, text; no bitmaps, no sound tags), 30-60 fps, 512-1920 frames. [built 2026-11-25]
   Our renderer tools/swfrender.c (the sandbox refused installing Rust/Java for Ruffle) -> make cutscenes: H.264 640x480 at 30 fps (the Vita's player
