@@ -529,7 +529,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
                 else if (ev.type == GFX_EV_KEY) eng_battle_key(ev.key);
             }
         }
-        else while (gfx_poll(&ev) != GFX_EV_NONE) { if (ev.type == GFX_EV_QUIT) g_quit = 1; else if (eng_menu_cp_active()) modal_event(&ev, eng_menu_cp_mouse, eng_menu_cp_key); else if (eng_hof_active()) modal_event(&ev, eng_hof_mouse, eng_hof_key); else if (eng_hut_active()) modal_event(&ev, eng_hut_mouse, eng_hut_key); else if (eng_tome_active()) modal_event(&ev, eng_tome_mouse, eng_tome_key); else if (eng_users_active()) modal_event(&ev, eng_users_mouse, eng_users_key); else if (eng_reallyquit_active()) modal_event(&ev, eng_reallyquit_mouse, eng_reallyquit_key); else if (eng_options_active()) modal_event(&ev, eng_options_mouse, eng_options_key); else if (!g_want_battle) activate(handle(&m, &ev)); }   /* no menu input while the curtain closes */
+        else while (gfx_poll(&ev) != GFX_EV_NONE) { if (ev.type == GFX_EV_QUIT) g_quit = 1; else if (eng_menu_credits_active()) { if (ev.type == GFX_EV_MOUSE_UP || (ev.type == GFX_EV_KEY && (ev.key == GFX_KEY_CROSS || ev.key == GFX_KEY_CIRCLE || ev.key == GFX_KEY_ENTER || ev.key == GFX_KEY_SPACE))) eng_menu_credits_input(); } else if (eng_menu_cp_active()) modal_event(&ev, eng_menu_cp_mouse, eng_menu_cp_key); else if (eng_hof_active()) modal_event(&ev, eng_hof_mouse, eng_hof_key); else if (eng_hut_active()) modal_event(&ev, eng_hut_mouse, eng_hut_key); else if (eng_tome_active()) modal_event(&ev, eng_tome_mouse, eng_tome_key); else if (eng_users_active()) modal_event(&ev, eng_users_mouse, eng_users_key); else if (eng_reallyquit_active()) modal_event(&ev, eng_reallyquit_mouse, eng_reallyquit_key); else if (eng_options_active()) modal_event(&ev, eng_options_mouse, eng_options_key); else if (!g_want_battle) activate(handle(&m, &ev)); }   /* no menu input while the curtain closes */
         if (g_quit) break;
         if (g_want_battle && !in_battle && curtain_state() == CURTAIN_CLOSED) {
             g_want_battle = 0;
@@ -699,7 +699,8 @@ int menuapp_run(const MenuAppCfg *cfg) {
         double t_upd = cfg->now();
         gfx_painter_frame(&gp);
         gfx_clear(0, 0, 0);
-        if (eng_tome_active()) {                     /* T45: the Tome over the whole screen (also the Arena's scoreboard and Clips and Giggles) */
+        if (eng_menu_credits_active()) { eng_menu_credits_tick(1.0 / 60); eng_menu_credits_draw(&gp.base); }   /* the Options' Credits */
+        else if (eng_tome_active()) {                     /* T45: the Tome over the whole screen (also the Arena's scoreboard and Clips and Giggles) */
             char cs[200];
             if (eng_cutscene_take(cs, sizeof cs)) { log_flush("cutscene"); play_cutscene(cs); eng_cutscene_done(); continue; }   /* Clips and Giggles: a film */
             eng_tome_update(); eng_tome_draw(&gp.base);

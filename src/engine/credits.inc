@@ -103,8 +103,10 @@ static int credits_start(void) {
     eng_log("credits: start (music %s)", music_path(78, p, sizeof p) ? p : "?");
     return 0;
 }
+static int g_cr_menu;          /* the credits from the main menu's Options (not the game's end): they end back on the menu, no curtain, no engine restart */
 static void credits_end(const char *how) {
     cr_free_page();
+    if (g_cr_menu) { g_cr_menu = 0; g_cr_on = 0; g_cr.done = 1; eng_log("credits: %s; back to the main menu (from Options)", how); eng_music_menu(); return; }
     g_cr_on = 0; g_cr.done = 1; g_cr_closing = 1;
     eng_log("credits: %s; back to the main menu", how);
     quit_to_main_menu("the credits");
@@ -221,3 +223,16 @@ static void credits_draw(Painter *pt) {
     curtain_draw(pt);
 }
 static void credits_input(void) { if (g_cr_on && !g_quitting) credits_end("skipped (a click)"); }
+
+/* the Options' Credits button (on the main menu): the same credits, hosted by the menu loop */
+int eng_menu_credits_start(void) { if (credits_start() != 0) return -1; g_cr_menu = 1; return 0; }
+int eng_menu_credits_active(void) { return g_cr_on && g_cr_menu; }
+void eng_menu_credits_tick(double dt) {
+    static double acc;
+    acc += dt;
+    int n = 0;
+    while (acc >= 0.01 && n < 6 && g_cr_on) { acc -= 0.01; cr_tick(); n++; }
+    if (acc > 0.05) acc = 0;
+}
+void eng_menu_credits_draw(struct Painter *pt) { if (g_cr_on && g_cr_menu) credits_draw(pt); }
+void eng_menu_credits_input(void) { if (g_cr_on && g_cr_menu) credits_input(); }

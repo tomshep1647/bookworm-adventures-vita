@@ -17,7 +17,7 @@
  *  - 3-D Acceleration: ours, relabelled "Extra Effects" (the owner, 2026-12-06; on by default): a scramble animation, gem glints, a shake when Lex takes a
  *    heart or more (battle.inc "extra effects"). Saved as "fx".
  *  - Custom Cursors: PC-only. Kept where the frame has them, greyed and not selectable (ours).
- *  - Credits: greyed until the credits screen exists (NEEDS_HUMAN A2).
+ *  - Credits: the credits (credits.inc) over the main menu, back to it at their end or on a click; greyed in the battle menu's Options (ours).
  * Saved to eng_options_file ("music 0.70" lines) on Close; read at eng_boot. Pad: up/down moves, left/right changes a slider (or moves between the buttons),
  * Cross toggles / presses, Circle closes. Touch / mouse: drag a slider, tap a box or a button. */
 const char *eng_options_file;
@@ -27,7 +27,7 @@ static char g_opt_from[32];
 enum { OPT_MUSIC, OPT_SFX, OPT_FULLSCREEN, OPT_CURSORS, OPT_3D, OPT_PIPS, OPT_NOTIPS, OPT_CREDITS, OPT_CLOSE, OPT_N };
 static const char *const opt_label[OPT_N] = {"Music Volume", "Sound Effects", "Widescreen", "Custom Cursors", "3-D Acceleration", "Show Letter Values",
                                              "Disable tooltips", "Credits", "Close"};
-static int opt_enabled(int i) { return !(i == OPT_CURSORS || i == OPT_CREDITS); }
+static int opt_enabled(int i) { return !(i == OPT_CURSORS || (i == OPT_CREDITS && strcmp(g_opt_from, "the main menu") != 0)); }   /* Credits: from the main menu only (ours) */
 static const int OPT_CB_X[OPT_N] = {0, 0, 213, 405, 213, 405, 213}, OPT_CB_Y[OPT_N] = {0, 0, 305, 305, 346, 346, 389};
 #define OPT_TRACK_X 342
 #define OPT_TRACK_W 255
@@ -97,8 +97,9 @@ static void opt_set_slider(int i, double v) {
     opt_apply();
 }
 static void opt_activate(int i) {
-    if (i < 0 || i >= OPT_N || !opt_enabled(i)) { if (i == OPT_CREDITS) eng_log("options: Credits is not built yet"); return; }
+    if (i < 0 || i >= OPT_N || !opt_enabled(i)) { if (i == OPT_CREDITS) eng_log("options: Credits only from the main menu"); return; }
     if (i == OPT_CLOSE) opt_close();
+    else if (i == OPT_CREDITS) { opt_close(); if (eng_menu_credits_start() != 0) eng_log("options: the credits could not start"); }
     else if (i == OPT_PIPS || i == OPT_NOTIPS || i == OPT_FULLSCREEN || i == OPT_3D) opt_toggle(i);
 }
 static void opt_button_rect(int i, int *x, int *y, int *w, int *h) { *y = 434; *h = 40; *w = 200; *x = i == OPT_CREDITS ? 194 : 410; }
