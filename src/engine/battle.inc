@@ -88,8 +88,6 @@ static int a_DoGenericDialog(VM *Lx, Value *a, int n); static int a_DoYesNoDialo
 static int a_DoArenaWinDialog(VM *Lx, Value *a, int n); static int a_SetArenaWinStats(VM *Lx, Value *a, int n);   /* T44: sdialog.inc */
 static void quit_to_main_menu(const char *from);
 static int a_AddStatsBook(VM *Lx, Value *a, int n);      /* T44: statsbook.inc */
-static void tip_register(void); static void tip_frame(double dt); static void tip_draw(Painter *pt); static void tip_reset(void);   /* tooltip.inc */
-static void ah_draw(Painter *pt); static int hint_click(int x, int y); static int hint_close_newest(void);   /* minigame.inc: the arrow hints */
 static int a_DoTimedModeTSTransition(VM *Lx, Value *a, int n); static int a_EnableBoardForTMCheckpointContinuation(VM *Lx, Value *a, int n);
 extern int eng_resume_pending; static void profile_fresh_battle(void);     /* T42: engine.c */
 static int c_CanShowTilePips(VM *Lx, Value *a, int n);   /* T36: options.inc */
@@ -145,8 +143,7 @@ static int c_AddArrowHint(VM *Lx, Value *a, int n) {
     if (keep.t != T_TABLE) { keep = vtab(vm_newtable()); table_sets(L, L->registry, "eng_hints", keep); }
     table_set(L, keep.v.h, n > 1 ? a[1] : vnum(-g_nhint), h);           /* by id (GetArrowHintById); also keeps it alive */
     create_linked("ArrowHint", h);
-    table_sets(L, h.v.h, "_closeable", vbool(n > 2 && a[2].t == T_BOOL && a[2].v.b));   /* AddArrowHint(id, closeable): a click on it (or R) closes it (minigame.inc) */
-    eng_log("arrow hint %g added", n > 1 && a[1].t == T_NUM ? a[1].v.n : -1.0);
+    eng_log("arrow hint %g added (not drawn: hints are stubs)", n > 1 && a[1].t == T_NUM ? a[1].v.n : -1.0);
     return vm_ret(L, h);
 }
 static int c_GetArrowHintById(VM *Lx, Value *a, int n) {
@@ -916,7 +913,6 @@ void eng_battle_mouse(int x, int y, int button, int down) {
     if (g_bmenu) { if (button == 1) bm_mouse(x, y, down); return; }
     if (g_quitting) return;
     if (button == 1 && down && menu_button_hit(x, y) && !g_battle_over) { bm_open("a click on Menu"); return; }
-    if (button == 1 && down && hint_click(x, y)) return;                /* an arrow hint takes the click (minigame.inc) */
     {   /* T7: the C++ Board passed every click on to the scripts' Board (gLuaBoard:MouseDown/MouseUp), which hands it to gBattleEngine:MouseDown/MouseUp:
          * the chapter's end ("click anywhere to continue"), skipping an enemy's intro, the items. The grid and the buttons stay ours (below). */
         Value args[4] = {vnum(x), vnum(y), vnum(button), vnum(1)};
@@ -1304,7 +1300,6 @@ void eng_battle_key(int key) {
     case GFX_KEY_BACKSPACE: case GFX_KEY_CIRCLE: if (g_nword && !g_submitted) deselect_from(g_nword - 1); break;  /* the last tile */
     case GFX_KEY_TRIANGLE: if (g_nword && !g_submitted) deselect_from(0); break;
     case GFX_KEY_L: scramble_pressed("L"); break;
-    case GFX_KEY_R: hint_close_newest(); break;                         /* ours: the pad closes the arrow hint shown */
     case GFX_KEY_LEFT: case GFX_KEY_RIGHT: case GFX_KEY_UP: case GFX_KEY_DOWN: {   /* D-pad cursor over the grid's tiles; the hover glow and our frame (cursor_draw) show it */
         unsigned char occ[GRID_N * GRID_N];
         board_occ(occ);
@@ -2752,7 +2747,6 @@ static void battle_register(void) {
     static const char *const ah_stubs[] = {"AddText", "SetFont", "SetCallback", "SetPulseValues", "SetDir", "SetHotSpot", "AddOverSpot", "SetExpirationTime", "SetShortText",
         "ClearText", "DrawWhenDialogs", "BlockMouseEvents", "SetXY", "SetX", "SetY", "SetDrawPriority", NULL};
     new_class("ArrowHint", ah_m, ah_stubs);
-    tip_register();          /* tooltip.inc: the tooltips' and hints' real methods over the stubs */
 }
 
 /* ---- the frame loop ---- */
@@ -2876,7 +2870,6 @@ int eng_battle_update(double dt) {
     if (g_battle_over) return 0;
     board_carry_gems();
     if (eng_tome_active()) { eng_tome_update(); return 0; }      /* T44: the Arena's scoreboard: the battle behind it stands still */
-    tip_frame(dt);
     if (g_bmenu || g_quitting) return 0;
     dying_watchdog(dt);
     fx_tick(dt);       /* T9: paused under the battle menu, and while the curtain closes for the main menu */
@@ -2953,7 +2946,7 @@ void eng_battle_draw(Painter *pt) {
     gx->depth = 0; memset(&gx->st[0], 0, sizeof gx->st[0]);
     gx->st[0].color = (Rgba){255, 255, 255, 255}; gx->st[0].font = -1;
     Value g = g_screen_g;
-    if (g_map) { map_draw(pt, g); ah_draw(real_pt); cp_draw(real_pt, g); sd_draw(real_pt); eng_options_draw(real_pt); curtain_draw(real_pt); return; }
+    if (g_map) { map_draw(pt, g); cp_draw(real_pt, g); sd_draw(real_pt); eng_options_draw(real_pt); curtain_draw(real_pt); return; }
     double ph[12]; int np = 0;                       /* T3: phase times, logged when the draw is slow */
 #define PH() (ph[np < 12 ? np++ : 11] = vm_gc_clock ? vm_gc_clock() : 0)
     PH();
@@ -2987,8 +2980,6 @@ void eng_battle_draw(Painter *pt) {
     overlays_draw(g); PH();       /* gBoard's overlay callbacks (gBattleEngine:DrawOverlay while registered) */
     if (g_levelup_mode && idx_get(global_v("gBattleEngine"), "mLevelupEffect").t == T_TABLE)
         call_global_m("gBattleEngine", "DrawLevelupOverlay", &g, 1, NULL);     /* the level-up screen over the battle (exe string gBattleEngine:DrawLevelupOverlay) */
-    ah_draw(real_pt);             /* the arrow hints (minigame.inc) */
-    tip_draw(real_pt);            /* tooltips (tooltip.inc) */
     cp_draw(real_pt, g);          /* T26: the conversation panel */
     if (eng_tome_active()) eng_tome_draw(real_pt);   /* T44: the Arena's scoreboard (gCApp:AddStatsBook) over the battle */
     sd_draw(real_pt);             /* T43: a script dialog */
@@ -3395,7 +3386,6 @@ static void battle_reset(void) {
     memset(&g_bst, 0, sizeof g_bst); g_be_state = -1;
     g_img_log_lazy = 0;
     g_dying_t = 0; g_dying_logged = 0;
-    tip_reset();
     g_tm_enemy_attacking = 0; g_attack_pam_off = 0; g_battle_btn_img[0] = 0; g_tm_ts = 0;
     if (g_arena || g_book < 1) g_book = 1;        /* T44: after the Arena (book -1) the next start reads the profile's CurrentBook again */
     g_arena = 0;

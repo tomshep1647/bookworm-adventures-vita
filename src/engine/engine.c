@@ -1300,7 +1300,6 @@ int eng_call(const char *path, Value *out) {
 #include "gridcur.h"
 #include "battle.inc"
 #include "options.inc"
-#include "tooltip.inc"
 #include "reallyquit.inc"
 #include "users.inc"
 #include "statsbook.inc"

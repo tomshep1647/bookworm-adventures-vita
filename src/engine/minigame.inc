@@ -438,7 +438,7 @@ void eng_minigame_key(int key) {
  * arrow tip ~(232, 360), box 270..492 x 317..401 (222 x 84) centred on the arrow's axis, the title inside the top band, the two lines at y ~363 and ~383.
  * BlockMouseEvents: a click anywhere closes the topmost hint and calls its callback (how, id, hint, left_click, hotspot) as the tutorial's "Click to continue"
  * says. Ours, TODO(verify): the pulse glow (SetPulseValues) is not drawn, the details (AddText) show only while the pointer is over the box, how = 0 and
- * hotspot = -1. Since 2026-12-06 the battle and the map draw them too (hint_click, hint_close_newest below). ---- */
+ * hotspot = -1. Battle hints stay undrawn stubs (only mini-games draw them, so the battle's clicks are unchanged). ---- */
 static int g_ah_hidden;
 static int ah_set(VM *Lx, Value *a, int n, const char *key) { (void)Lx; if (n > 1) table_sets(L, a[0].v.h, key, a[1]); return 0; }
 static int ah_SetDir(VM *Lx, Value *a, int n) { return ah_set(Lx, a, n, "_dir"); }
@@ -526,19 +526,6 @@ static int ah_click(void) {                          /* a click while a blocking
     ah_close(h, id);
     return 1;
 }
-/* the battle and the map (the owner asked for the hints, 2026-12-06): a blocking hint (BlockMouseEvents) takes any click and closes; a closeable one
- * (AddArrowHint(id, true)) closes on a click on its box; R on the pad closes the one shown. */
-static int hint_click(int x, int y) {
-    Value h, id;
-    if (g_ah_hidden || !ah_top(&h, &id)) return 0;
-    Value b = table_gets(h.v.h, "_block"), c = table_gets(h.v.h, "_closeable");
-    if (b.t == T_BOOL && b.v.b) { ah_close(h, id); return 1; }
-    int bx, by, bw, bh, ax, ay; const char *arrow;
-    ah_rect(h, &bx, &by, &bw, &bh, &ax, &ay, &arrow);
-    if (c.t == T_BOOL && c.v.b && x >= bx && x < bx + bw && y >= by && y < by + bh) { ah_close(h, id); return 1; }
-    return 0;
-}
-static int hint_close_newest(void) { Value h, id; if (g_ah_hidden || !ah_top(&h, &id)) return 0; ah_close(h, id); return 1; }
 static void arrowhint_register(void) {
     static const Reg ah_m[] = {{"SetDir", ah_SetDir}, {"SetFont", ah_SetFont}, {"SetCallback", ah_SetCallback}, {"SetShortText", ah_SetShortText}, {"SetXY", ah_SetXY},
                                {"SetX", ah_SetX}, {"SetY", ah_SetY}, {"BlockMouseEvents", ah_BlockMouseEvents}, {"ClearText", ah_ClearText}, {"AddText", ah_AddText}, {NULL, NULL}};
