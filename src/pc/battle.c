@@ -177,6 +177,7 @@ int main(int argc, char **argv) {
             else if (strstr(cmd, "cursor")) printf("cursor: %d\n", eng_battle_cursor());
             else if (!strncmp(cmd, "spell ", 6) || strstr(cmd, " spell ")) { const char *w = strstr(cmd, "spell ") + 6; char wb[40]; sscanf(w, "%39s", wb); printf("spell: %s (%d tiles)\n", wb, eng_battle_spell(wb)); }
             else if (strstr(cmd, "spellanswer")) { char wb[40] = ""; eng_battle_puzzle_word(wb, sizeof wb); printf("spell: %s (%d tiles)\n", wb, wb[0] ? eng_battle_spell(wb) : 0); }
+            else if (strstr(cmd, "arenastep")) printf("arenastep: %s\n", eng_test_arena_step());
             else if (strstr(cmd, "autoword")) { char aw[16]; int n = eng_battle_autoword(aw, sizeof aw); printf("autoword: %s (%d tiles)\n", n ? aw : "-", n); }
             else if (strstr(cmd, "live")) { EngLive el = eng_live_counts(); printf("live: tables %lu closures %lu strings %lu pam %lu linked %lu registry %lu\n", el.tables, el.closures, el.strings, el.pam_live, el.linked, el.registry); }
             else if (strstr(cmd, "board")) { char bd[17]; eng_battle_board(bd); printf("board: %s\n", bd); }

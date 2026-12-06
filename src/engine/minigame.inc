@@ -137,8 +137,10 @@ static int c_tSetXY(VM *Lx, Value *a, int n) {      /* a tile put down at once (
     mg_xy_changed(i);
     return 0;
 }
+static int c_BattleChangeAttackBtnImage(VM *Lx, Value *a, int n);
 static int c_ChangeAttackBtnImage(VM *Lx, Value *a, int n) {
     (void)Lx;
+    if (!g_mg_on) return c_BattleChangeAttackBtnImage(Lx, a, n);    /* T44: the battle's Attack button (the Arena's "enemy attacking" face); one CObj method for both */
     if (n > 1 && a[1].t == T_TABLE) { EImg *e = img_get(hidden_id(a[1], "__img")); if (e && e->res >= 0) snprintf(g_mg_btn_img, sizeof g_mg_btn_img, "%s", g_man.res[e->res].id); }
     eng_log("board: the Attack button's image is %s", g_mg_btn_img);
     return 0;

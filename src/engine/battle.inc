@@ -85,8 +85,10 @@ static char g_unlocked_class[32]; static int hut_start_unlocked(void);   /* hut.
 int eng_minigame_update(double dt); void eng_minigame_draw(Painter *pt); void eng_minigame_mouse(int x, int y, int button, int down);
 void eng_minigame_mouse_move(int x, int y); void eng_minigame_key(int key); static void minigame_reset(void);
 static int a_DoGenericDialog(VM *Lx, Value *a, int n); static int a_DoYesNoDialog(VM *Lx, Value *a, int n);
+static int a_DoArenaWinDialog(VM *Lx, Value *a, int n); static int a_SetArenaWinStats(VM *Lx, Value *a, int n);   /* T44: sdialog.inc */
 static void quit_to_main_menu(const char *from);
 static int a_AddStatsBook(VM *Lx, Value *a, int n);      /* T44: statsbook.inc */
+static int a_DoTimedModeTSTransition(VM *Lx, Value *a, int n); static int a_EnableBoardForTMCheckpointContinuation(VM *Lx, Value *a, int n);
 extern int eng_resume_pending; static void profile_fresh_battle(void);     /* T42: engine.c */
 static int c_CanShowTilePips(VM *Lx, Value *a, int n);   /* T36: options.inc */
 void eng_options_draw(struct Painter *pt); void eng_options_mouse(int x, int y, int down); void eng_options_key(int key); int eng_options_active(void); void eng_options_open(const char *from);
@@ -855,6 +857,24 @@ int eng_battle_spell(const char *word) {
     for (int k = 0; k < n; k++) select_tile(cells[k]);
     return n;
 }
+const char *eng_test_arena_step(void) {
+    static char out[96];
+    Value be = global_v("gBattleEngine"), en = idx_get(be, "mEnemyPtr"), cs = idx_get(be, "mCheckpointState");
+    Value nm = idx_get(en, "mName");
+    if (g_map == 3) { call_global_m("gTreasureScreen", "ContinueButtonPressed", NULL, 0, NULL); call_global_m("gTreasureScreen", "SlideOut", NULL, 0, NULL); return "hall: Continue"; }
+    if (cs.t == T_NUM && cs.v.n >= 0) { eng_battle_mouse(400, 300, 1, 1); eng_battle_mouse(400, 300, 1, 0); return "checkpoint: a click"; }
+    if (en.t != T_TABLE || (idx_get(en, "mIsCheckpoint").t == T_BOOL && idx_get(en, "mIsCheckpoint").v.b)) return "waiting (a checkpoint)";
+    if (g_nword > 0 && !g_submitted) { if (attack_lit()) { do_attack(); return "the word waiting: Attack"; } return "the word waits (Attack not lit)"; }
+    Value lex = idx_get(be, "mPlayerPtr"), a2[2] = {vnum(0.25), vnum(10)}, a3[2] = {vnum(30), vnum(30)};
+    call_m(en, "SetHealth", a2, 2, NULL); call_m(lex, "SetHealth", a3, 2, NULL);
+    static const char *const word = "STRANGER";        /* 8 letters: past the bosses' short-word immunities (the Nemean Lion: 3-letter words) */
+    for (int c = 0; c < 8; c++) if (g_grid[c].t == T_TABLE && in_word(c) < 0) { char ls[2] = {word[c], 0}; Value lv = vstr(vm_cstr(ls)); call_m(tile_lua(c), "SetLetter", &lv, 1, NULL); }
+    for (int c = 0; c < 8; c++) if (g_grid[c].t == T_TABLE && in_word(c) < 0) select_tile(c);
+    char aw[16]; int k = g_valid ? g_nword : 0; snprintf(aw, sizeof aw, "%s", k ? word : "");
+    if (k && attack_lit()) do_attack();
+    snprintf(out, sizeof out, "%s: %s%s", nm.t == T_STR ? nm.v.s->s : "?", k ? aw : "no word yet", k && !g_submitted ? " (waits)" : "");
+    return out;
+}
 int eng_battle_autoword(char *out, int outsz) {
     char bd[GRID_N * GRID_N + 1]; eng_battle_board(bd);
     if (out && outsz > 0) out[0] = 0;
@@ -1250,6 +1270,13 @@ void eng_battle_key(int key) {
         return;
     }
     focus_check();
+    {   /* T44: the Arena's checkpoint (BattleEngine:UpdateCheckpointOverlay waits in mCheckpointState 2 for a click: MouseDown moves it to 3) */
+        Value cs = idx_get(global_v("gBattleEngine"), "mCheckpointState");
+        if (cs.t == T_NUM && cs.v.n >= 0 && (key == GFX_KEY_CROSS || key == GFX_KEY_SQUARE || key == GFX_KEY_ENTER)) {
+            eng_battle_mouse(400, 300, 1, 1); eng_battle_mouse(400, 300, 1, 0);
+            return;
+        }
+    }
     if (!strcmp(eng_battle_state_name(), "END_CHAPTER") && (key == GFX_KEY_CROSS || key == GFX_KEY_SQUARE || key == GFX_KEY_ENTER)) {     /* END_CHAPTER: the pad has no "click anywhere" */
         eng_battle_mouse(400, 300, 1, 1); eng_battle_mouse(400, 300, 1, 0);
         return;
@@ -2166,7 +2193,23 @@ static int a_DoCSToGameTransition(VM *Lx, Value *a, int n) {   /* the map's chap
     else eng_log("map: DoCSToGameTransition: chapter %d, the curtain closes", g_chapter);
     return 0;
 }
+static int g_tm_ts;                    /* T44: the hall is up for an Arena checkpoint (DoTimedModeTSTransition); 2 once the battle took the board back */
+/* T44: TimedMode.CheckpointDialogDone -> gCApp:DoTimedModeTSTransition: the hall of treasure over the Arena (pick the treasures for the next five bosses).
+ * Its Continue (TreasureScreen:ContinueButtonPressed) takes the timed branch while gBoard exists: BattleEngine:ContinueFromTimedModeCheckpoint, which calls
+ * gCApp:EnableBoardForTMCheckpointContinuation: the battle takes the screen back. TODO(verify) the original's transition (curtain or slide). */
+static int a_DoTimedModeTSTransition(VM *Lx, Value *a, int n) {
+    g_tm_ts = 1;
+    eng_log("arena: checkpoint: the hall of treasure (DoTimedModeTSTransition)");
+    return c_DoTreasureTransition(Lx, a, n);
+}
+static int a_EnableBoardForTMCheckpointContinuation(VM *Lx, Value *a, int n) {
+    (void)Lx; (void)a; (void)n;
+    g_map = 0; g_tm_ts = 2; ticksched_reset(&g_ts);
+    eng_log("arena: checkpoint over: the battle goes on (EnableBoardForTMCheckpointContinuation)");
+    return 0;
+}
 static int c_DoChapterTransition(VM *Lx, Value *a, int n) {    /* the hall slid out: the chapter starts, as from the map */
+    if (g_tm_ts) { g_tm_ts = 0; eng_log("hall: DoChapterTransition after an Arena checkpoint: ignored (the battle already goes on)"); if (g_map == 3) g_map = 0; return 0; }
     eng_log("hall: DoChapterTransition");
     return a_DoCSToGameTransition(Lx, a, n);
 }
@@ -2596,7 +2639,8 @@ static void cp_draw(Painter *pt, Value g) {
 static void battle_register(void) {
     static const Reg app_b[] = {
         {"MakeTooltip", a_MakeTooltip}, {"BreakupString", a_BreakupString}, {"GetWordWrappedHeight", a_GetWordWrappedHeight}, {"RemoveTooltip", c_noop}, {"EnableTooltips", c_noop}, {"CloseCutScene", c_noop}, {"ClearUpdateBacklog", c_noop},
-        {"CanShowTilePips", c_CanShowTilePips}, {"SmoothScrolling", a_true}, {"Is3DAccelerated", a_true}, {"DoingCurtainTransition", a_DoingCurtainTransition}, {"DoCurtainTransition", a_DoCurtainTransition}, {"ReturnToChapterSelect", a_ReturnToChapterSelect}, {"AddStatsBook", a_AddStatsBook}, {"DoCSToGameTransition", a_DoCSToGameTransition}, {"DoGenericDialog", a_DoGenericDialog}, {"DoYesNoDialog", a_DoYesNoDialog},
+        {"CanShowTilePips", c_CanShowTilePips}, {"SmoothScrolling", a_true}, {"Is3DAccelerated", a_true}, {"DoingCurtainTransition", a_DoingCurtainTransition}, {"DoCurtainTransition", a_DoCurtainTransition}, {"ReturnToChapterSelect", a_ReturnToChapterSelect}, {"AddStatsBook", a_AddStatsBook},
+        {"DoTimedModeTSTransition", a_DoTimedModeTSTransition}, {"DoArenaWinDialog", a_DoArenaWinDialog}, {"SetArenaWinStats", a_SetArenaWinStats}, {"EnableBoardForTMCheckpointContinuation", a_EnableBoardForTMCheckpointContinuation}, {"DoCSToGameTransition", a_DoCSToGameTransition}, {"DoGenericDialog", a_DoGenericDialog}, {"DoYesNoDialog", a_DoYesNoDialog},
         {"ShowingConversationPanel", a_false}, {"ShowingStatsBook", a_false}, {"RegistryRead", a_RegistryRead}, {"RegistryWrite", c_noop}, {NULL, NULL}};
     add_methods("App", app_b);
     {   /* convpanel.*: the conversation panel (speech boxes with portraits) is C++ in the exe (27 names in its strings, 25 called by the scripts). Not built yet:
@@ -3279,7 +3323,7 @@ static void battle_reset(void) {
     memset(&g_bst, 0, sizeof g_bst); g_be_state = -1;
     g_img_log_lazy = 0;
     g_dying_t = 0; g_dying_logged = 0;
-    g_tm_enemy_attacking = 0; g_attack_pam_off = 0; g_battle_btn_img[0] = 0;
+    g_tm_enemy_attacking = 0; g_attack_pam_off = 0; g_battle_btn_img[0] = 0; g_tm_ts = 0;
     if (g_arena || g_book < 1) g_book = 1;        /* T44: after the Arena (book -1) the next start reads the profile's CurrentBook again */
     g_arena = 0;
     memset(g_fx, 0, sizeof g_fx); g_fx_clock = 0; g_shake_t = 0; g_fx_lexhp = -1;

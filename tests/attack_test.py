@@ -150,6 +150,22 @@ out = run("DSBTUBRRAOJUUTIA", "eval gBattleEngine.mPlayerPtr:SetHealth(10, 10);w
           "eval gBattleEngine.mPlayerPtr:DecHealth(2);wait 0.1")
 check(re.findall(r"^extra effects: a shake \(Lex lost ([\d.]+) heart", out, re.M) == ["2"], "extra effects: one shake, for the 2-heart hit only")
 
+# 2i. T44, the Arena: a whole run (each boss at a quarter heart, STRANGER spelled: arenastep), the five-boss checkpoints (a click, the hall's Continue),
+#      every boss up to Dracula, the win dialog, Continue -> the Game Over scoreboard -> the main menu
+steps = ";".join(["arenastep;wait 4"] * 150)
+out = subprocess.run([BATTLE, "--arena", "--secs", "6", "--script", "wait 8;" + steps + ";key cross;wait 4;key cross;wait 5", "--png", "/dev/null", DATA],
+                     capture_output=True, text=True, timeout=600)
+out = out.stdout + out.stderr
+names = []
+for m in re.findall(r"^arenastep: (.*?): ", out, re.M):
+    if m not in names and m.endswith("(Boss)"): names.append(m)
+check(len(names) >= 25 and names[-1] == "Dracula (Boss)", "arena: the bosses in order up to Dracula (%d: %s ... %s)" % (len(names), names[:1], names[-1:]))
+check(len(re.findall(r"^arena: checkpoint over", out, re.M)) >= 5, "arena: every checkpoint goes back to the fight after the hall")
+check(re.search(r"^arena: won \(DoArenaWinDialog, first time yes", out, re.M) is not None, "arena: the win dialog (first time)")
+check(re.search(r"^arena scoreboard: open", out, re.M) is not None and re.search(r"^the Arena's scoreboard: quit to the main menu", out, re.M) is not None,
+      "arena: Continue -> the scoreboard -> the main menu")
+check(re.search(r"MISSING native|^FAIL", out, re.M) is None, "arena: no MISSING native or script error through the whole run")
+
 # 2g. (T5) Spearman then Warrior to the end, played naturally (the best 3-letter word each turn, no health set): after the Spearman's death the arena moves on
 #     to the Warrior (stage 2), whose death brings stage 3. Found this way: Attack stayed grey for the whole second stage (Purify disables it after a win when
 #     no valid word is left; the scripts never re-enable it in a battle: the C++ recomputed it with the word)

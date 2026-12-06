@@ -10,10 +10,10 @@
  * Pad (ours): Left/Right choose, Cross presses, Circle = NO (or OK). */
 #define SD_W 460
 #define SD_TEXT_W (SD_W - 90)
-static struct { int active, yesno, sel, down, x, y, h, text_y; char title[96], cb[96], banner[64]; char *text; } g_sd;
+static struct { int active, yesno, sel, down, x, y, h, text_y; char title[96], cb[96], banner[64], ok_label[24]; char *text; } g_sd;
 
 int sd_active(void) { return g_sd.active; }
-static const char *sd_label(int i) { return g_sd.yesno ? (i == 0 ? "YES" : "NO") : "OK"; }
+static const char *sd_label(int i) { return g_sd.yesno ? (i == 0 ? "YES" : "NO") : g_sd.ok_label[0] ? g_sd.ok_label : "OK"; }
 static int sd_count(void) { return g_sd.yesno ? 2 : 1; }
 static EFont *sd_font(const char *id) { Value fv = global_v(id); return fv.t == T_TABLE ? font_get(hidden_id(fv, "__font")) : NULL; }
 static void sd_layout(void) {
@@ -50,13 +50,50 @@ static int sd_open(int yesno, Value *a, int n) {        /* a[0] = gCApp */
     return 0;
 }
 static int a_DoGenericDialog(VM *Lx, Value *a, int n) { (void)Lx; return sd_open(0, a, n); }
+/* T44: the Arena won. gCApp:DoArenaWinDialog(first_time, callback) (BattleEngine:UpdateTimedModeEndChapterState), then gCApp:SetArenaWinStats(time, potions,
+ * words, level, average_length) right after (the stats arrive once the dialog is up). The ArenaWinDialog's text is the exe's own: "You've defeated Arena
+ * Mode!", the 'Clips and Giggles' line the first time, five "^7d5732^Label: ^000000^value" lines, a Continue button; banner IMAGE_ARENA_WIN_BANNER.
+ * Laid out as our other script dialogs (TODO(verify) against the original's frame). */
+static char g_aw_stat[5][40]; static int g_aw_first, g_aw_on, g_aw_have;   /* the first win: no stats (UpdateTimedModeEndChapterState sends them only later wins) */
+static void aw_text(void) {
+    static const char *const lab[5] = {"Time To Clear", "Potions Left", "Words Spelled", "Final Level", "Average Word Length"};
+    char t[900]; int o = 0;
+    if (g_aw_first) o += snprintf(t + o, sizeof t - o, "^7d5732^By defeating Arena Mode you have unlocked the ^f15022^'Clips and Giggles'^7d5732^ feature. "
+                                  "Click on the ^f15022^film reel ^7d5732^icon from the ^f15022^main menu!%s", g_aw_have ? "\n\n" : "");
+    for (int i = 0; g_aw_have && i < 5 && o < (int)sizeof t - 80; i++) o += snprintf(t + o, sizeof t - o, "^7d5732^%s: ^000000^%s\n", lab[i], g_aw_stat[i]);
+    free(g_sd.text); g_sd.text = strdup(t);
+    sd_layout();
+}
+static int a_DoArenaWinDialog(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    const char *cb = str_arg(a, n, 2);
+    free(g_sd.text);
+    memset(&g_sd, 0, sizeof g_sd);
+    g_sd.active = 1; g_sd.down = -1;
+    snprintf(g_sd.title, sizeof g_sd.title, "You've defeated Arena Mode!");
+    snprintf(g_sd.cb, sizeof g_sd.cb, "%s", cb ? cb : "");
+    snprintf(g_sd.banner, sizeof g_sd.banner, "IMAGE_ARENA_WIN_BANNER");
+    snprintf(g_sd.ok_label, sizeof g_sd.ok_label, "Continue");
+    g_aw_first = n > 1 && a[1].t == T_BOOL && a[1].v.b; g_aw_on = 1; g_aw_have = 0;
+    aw_text();
+    eng_log("arena: won (DoArenaWinDialog, first time %s, callback %s)", g_aw_first ? "yes" : "no", g_sd.cb);
+    return 0;
+}
+static int a_SetArenaWinStats(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    g_aw_have = 1;
+    for (int i = 0; i < 5; i++) { const char *v = str_arg(a, n, i + 1); snprintf(g_aw_stat[i], sizeof g_aw_stat[i], "%s", v ? v : "?"); }
+    eng_log("arena: the win's stats: time %s, potions %s, words %s, level %s, average length %s", g_aw_stat[0], g_aw_stat[1], g_aw_stat[2], g_aw_stat[3], g_aw_stat[4]);
+    if (g_sd.active && g_aw_on) aw_text();
+    return 0;
+}
 static int a_DoYesNoDialog(VM *Lx, Value *a, int n) { (void)Lx; return sd_open(1, a, n); }
 static void sd_press(int i) {
     if (!g_sd.active || i < 0 || i >= sd_count()) return;
     char cb[96]; snprintf(cb, sizeof cb, "%s", g_sd.cb);
     int yes = g_sd.yesno && i == 0;
     eng_log("dialog: %s pressed", sd_label(i));
-    g_sd.active = 0; free(g_sd.text); g_sd.text = NULL;
+    g_sd.active = 0; free(g_sd.text); g_sd.text = NULL; g_aw_on = 0;
     if (cb[0]) { Value v = vbool(yes); call_named(cb, g_sd.yesno ? &v : NULL, g_sd.yesno ? 1 : 0); }   /* after closing: the callback may open another */
 }
 static int sd_hit(int x, int y) {
