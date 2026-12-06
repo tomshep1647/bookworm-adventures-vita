@@ -2601,14 +2601,15 @@ static void battle_state_tick(void) {
 }
 /* The death watchdog (the owner's long play, 2026-11-26: Cerberus killed Lex on the Vita and the battle stayed in DYING; not reproduced on PC, with or
  * without potion taps during the attack). UpdateState leaves DYING only when both creatures' mStateAnimsDone are set, mWhiteFlashAmt and mShakeTimer are 0
- * (BattleEngine.lua:2893), then a death line may wait for its word bubble (IntUpdateLexWB). After 8 s in DYING: log every gate once; after 10 s, clear
+ * (BattleEngine.lua:2893), then a death line may wait for its word bubble (IntUpdateLexWB). A normal death takes ~7 s on the Vita (2026-12-06). After 20 s
+ * in DYING: log every gate once; after 25 s, clear
  * them (ours: the original's own guard, mDeathInfinateLoopCount > 1000, has an empty body in the bytecode). */
 static double g_dying_t;
 static int g_dying_logged;
 static void dying_watchdog(double dt) {
     if (g_be_state != 8) { g_dying_t = 0; g_dying_logged = 0; return; }
     g_dying_t += dt;
-    if (g_dying_t < 8) return;
+    if (g_dying_t < 20) return;
     Value be = global_v("gBattleEngine");
     const char *who[2] = {"mAttacker", "mDefender"};
     if (!g_dying_logged) {
@@ -2621,11 +2622,11 @@ static void dying_watchdog(double dt) {
             if (k >= (int)sizeof b) k = (int)sizeof b - 1;
         }
         Value fl = idx_get(be, "mWhiteFlashAmt"), sh = idx_get(be, "mShakeTimer"), fd = idx_get(be, "mDidFinalDeathSequence");
-        eng_log("death watchdog: 8 s in DYING: %smWhiteFlashAmt %g, mShakeTimer %g, mDidFinalDeathSequence %s", b, fl.t == T_NUM ? fl.v.n : -1.0,
+        eng_log("death watchdog: 20 s in DYING: %smWhiteFlashAmt %g, mShakeTimer %g, mDidFinalDeathSequence %s", b, fl.t == T_NUM ? fl.v.n : -1.0,
                 sh.t == T_NUM ? sh.v.n : -1.0, fd.t == T_BOOL && fd.v.b ? "true" : "false");
         g_dying_logged = 1;
     }
-    if (g_dying_t < 10 || be.t != T_TABLE) return;
+    if (g_dying_t < 25 || be.t != T_TABLE) return;
     for (int i = 0; i < 2; i++) {
         Value c = idx_get(be, who[i]);
         if (c.t != T_TABLE) continue;
@@ -2635,8 +2636,8 @@ static void dying_watchdog(double dt) {
     }
     table_sets(L, be.v.h, "mWhiteFlashAmt", vnum(0));
     table_sets(L, be.v.h, "mShakeTimer", vnum(0));
-    eng_log("death watchdog: 10 s in DYING: the gates cleared (mStateAnimsDone, flash, shake, word bubbles), the battle goes on");
-    g_dying_t = 0;            /* again in 10 s if still stuck */
+    eng_log("death watchdog: 25 s in DYING: the gates cleared (mStateAnimsDone, flash, shake, word bubbles), the battle goes on");
+    g_dying_t = 0;            /* again in 25 s if still stuck */
     g_dying_logged = 0;
 }
 void eng_battle_reset_clock(void) { ticksched_reset(&g_ts); }

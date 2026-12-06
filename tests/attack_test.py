@@ -139,10 +139,10 @@ check(len(re.findall(r"^attack over: ", out, re.M)) == 2, "defeat: the chapter p
 check(re.search(r"MISSING native|^FAIL", out, re.M) is None, "defeat: no MISSING native or script error through the map")
 
 # 2f''. (the owner's long play, 2026-11-26: a defeat by Cerberus stayed in DYING on the Vita) the death watchdog: a gate held shut (mShakeTimer huge) is
-#      logged after 8 s in DYING and cleared after 10 s; the defeat then goes to the map as usual
-out = run("DSBTUBRRAOJUUTIA", "eval gBattleEngine.mPlayerPtr:SetHealth(0.25, 3);wait 0.3;" + cl + ";wait 0.5;key enter;wait 3;eval gBattleEngine.mShakeTimer = 100000000;wait 25")
-check(re.search(r"^death watchdog: 8 s in DYING: .*mShakeTimer 9", out, re.M) is not None, "death watchdog: the stuck gate is logged")
-check(re.search(r"^death watchdog: 10 s in DYING: the gates cleared", out, re.M) is not None and
+#      logged after 20 s in DYING and cleared after 25 s; the defeat then goes to the map as usual
+out = run("DSBTUBRRAOJUUTIA", "eval gBattleEngine.mPlayerPtr:SetHealth(0.25, 3);wait 0.3;" + cl + ";wait 0.5;key enter;wait 3;eval gBattleEngine.mShakeTimer = 100000000;wait 40")
+check(re.search(r"^death watchdog: 20 s in DYING: .*mShakeTimer 9", out, re.M) is not None, "death watchdog: the stuck gate is logged")
+check(re.search(r"^death watchdog: 25 s in DYING: the gates cleared", out, re.M) is not None and
       re.search(r"^map: up \(gBookManager:ReturnToChapterSelect", out, re.M) is not None, "death watchdog: the gates cleared, the map comes up")
 
 # 2g. (T5) Spearman then Warrior to the end, played naturally (the best 3-letter word each turn, no health set): after the Spearman's death the arena moves on
