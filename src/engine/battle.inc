@@ -2581,7 +2581,11 @@ static void battle_state_tick(void) {
                 if (!(en.t != T_NIL && !(en.t == T_BOOL && !en.v.b))) continue;
                 while (et.t == T_TABLE && table_next(et.v.h, k2, &ok2, &ov2)) { k2 = ok2; Value ra = idx_get(ov2, "mReduceAmount"); if (ra.t == T_NUM) red += ra.v.n; }
             }
-            eng_log("enemy attack over: Lex health %g -> %g (%g taken; damage reduction from treasures %g heart(s) per hit)", lex_hp0, hp, lex_hp0 - hp, red);
+            double lvl = 0;      /* his status effects' reduction: XPDefenseBonus, +1 heart every third level (Lex:GiveLevelBonus) */
+            Value se = idx_get(lex, "mStatusEffects"), k3 = NILV, ok3, ov3;
+            while (se.t == T_TABLE && table_next(se.v.h, k3, &ok3, &ov3)) { k3 = ok3; Value ra = idx_get(ov3, "mReduceAmount"); if (ra.t == T_NUM) lvl += ra.v.n; }
+            eng_log("enemy attack over: Lex health %g -> %g (%g taken; his armour %g heart(s) a hit: %g from treasures, %g from his level and effects; a hit no "
+                    "bigger than that does nothing, the rest is multiplied by the profile's BeatdownMultiplier: Lex:DecHealth)", lex_hp0, hp, lex_hp0 - hp, red + lvl, red, lvl);
             lex_hp0 = -1;
         }
     }
