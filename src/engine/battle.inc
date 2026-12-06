@@ -86,6 +86,7 @@ int eng_minigame_update(double dt); void eng_minigame_draw(Painter *pt); void en
 void eng_minigame_mouse_move(int x, int y); void eng_minigame_key(int key); static void minigame_reset(void);
 static int a_DoGenericDialog(VM *Lx, Value *a, int n); static int a_DoYesNoDialog(VM *Lx, Value *a, int n);
 static void quit_to_main_menu(const char *from);
+static int a_AddStatsBook(VM *Lx, Value *a, int n);      /* T44: statsbook.inc */
 extern int eng_resume_pending; static void profile_fresh_battle(void);     /* T42: engine.c */
 static int c_CanShowTilePips(VM *Lx, Value *a, int n);   /* T36: options.inc */
 void eng_options_draw(struct Painter *pt); void eng_options_mouse(int x, int y, int down); void eng_options_key(int key); int eng_options_active(void); void eng_options_open(const char *from);
@@ -828,7 +829,7 @@ static void do_attack(void) {
     call_global_m("gBattleEngine", "SubmitTiles", args, 2, NULL);
     tile_round("a word submitted");
 }
-void eng_battle_mouse_move(int x, int y) { if (g_mg_on) { eng_minigame_mouse_move(x, y); return; } if (eng_options_active()) { eng_options_mouse(x, y, -1); return; } g_mx = x; g_my = y; g_cur_pad = 0; set_hover(hit_grid(x, y)); }
+void eng_battle_mouse_move(int x, int y) { if (eng_tome_active()) { eng_tome_mouse(x, y, -1); return; } if (g_mg_on) { eng_minigame_mouse_move(x, y); return; } if (eng_options_active()) { eng_options_mouse(x, y, -1); return; } g_mx = x; g_my = y; g_cur_pad = 0; set_hover(hit_grid(x, y)); }
 int eng_battle_cursor(void) { return g_cursor; }
 /* tests: spell some valid 3-letter word from the tiles on the board (the first found in reading order), as clicks would. Returns the tiles added, 0 if none. */
 /* tests: the current riddle's answer ("" when the enemy has none) */
@@ -880,6 +881,7 @@ void eng_battle_board(char out[GRID_N * GRID_N + 1]) {
     out[GRID_N * GRID_N] = 0;
 }
 void eng_battle_mouse(int x, int y, int button, int down) {
+    if (eng_tome_active()) { if (button == 1) eng_tome_mouse(x, y, down ? 1 : 0); return; }     /* T44: the Arena's scoreboard over the battle */
     if (g_cr_on) { if (down && button == 1) credits_input(); return; }
     if (g_mg_on) { eng_minigame_mouse(x, y, button, down); return; }
     g_mx = x; g_my = y;
@@ -1229,6 +1231,7 @@ static void focus_activate(void) {
     else if (g_focus == GC_FOCUS_MENU) bm_open("X on Menu");
 }
 void eng_battle_key(int key) {
+    if (eng_tome_active()) { eng_tome_key(key); return; }
     if (g_cr_on) { if (key == GFX_KEY_CROSS || key == GFX_KEY_CIRCLE || key == GFX_KEY_ENTER || key == GFX_KEY_ESCAPE || key == GFX_KEY_SPACE) credits_input(); return; }
     if (g_mg_on) { eng_minigame_key(key); return; }
     if (global_v("gBattleEngine").t != T_TABLE && !g_map) return;     /* after a mini-game the map runs without a BattleEngine (T43) */
@@ -2593,7 +2596,7 @@ static void cp_draw(Painter *pt, Value g) {
 static void battle_register(void) {
     static const Reg app_b[] = {
         {"MakeTooltip", a_MakeTooltip}, {"BreakupString", a_BreakupString}, {"GetWordWrappedHeight", a_GetWordWrappedHeight}, {"RemoveTooltip", c_noop}, {"EnableTooltips", c_noop}, {"CloseCutScene", c_noop}, {"ClearUpdateBacklog", c_noop},
-        {"CanShowTilePips", c_CanShowTilePips}, {"SmoothScrolling", a_true}, {"Is3DAccelerated", a_true}, {"DoingCurtainTransition", a_DoingCurtainTransition}, {"DoCurtainTransition", a_DoCurtainTransition}, {"ReturnToChapterSelect", a_ReturnToChapterSelect}, {"DoCSToGameTransition", a_DoCSToGameTransition}, {"DoGenericDialog", a_DoGenericDialog}, {"DoYesNoDialog", a_DoYesNoDialog},
+        {"CanShowTilePips", c_CanShowTilePips}, {"SmoothScrolling", a_true}, {"Is3DAccelerated", a_true}, {"DoingCurtainTransition", a_DoingCurtainTransition}, {"DoCurtainTransition", a_DoCurtainTransition}, {"ReturnToChapterSelect", a_ReturnToChapterSelect}, {"AddStatsBook", a_AddStatsBook}, {"DoCSToGameTransition", a_DoCSToGameTransition}, {"DoGenericDialog", a_DoGenericDialog}, {"DoYesNoDialog", a_DoYesNoDialog},
         {"ShowingConversationPanel", a_false}, {"ShowingStatsBook", a_false}, {"RegistryRead", a_RegistryRead}, {"RegistryWrite", c_noop}, {NULL, NULL}};
     add_methods("App", app_b);
     {   /* convpanel.*: the conversation panel (speech boxes with portraits) is C++ in the exe (27 names in its strings, 25 called by the scripts). Not built yet:
@@ -2759,6 +2762,7 @@ int eng_battle_update(double dt) {
     if (g_map) { int r = map_update(dt); cp_tick(); return r; }
     if (g_battle_over) return 0;
     board_carry_gems();
+    if (eng_tome_active()) { eng_tome_update(); return 0; }      /* T44: the Arena's scoreboard: the battle behind it stands still */
     if (g_bmenu || g_quitting) return 0;
     dying_watchdog(dt);
     fx_tick(dt);       /* T9: paused under the battle menu, and while the curtain closes for the main menu */
@@ -2870,6 +2874,7 @@ void eng_battle_draw(Painter *pt) {
     if (g_levelup_mode && idx_get(global_v("gBattleEngine"), "mLevelupEffect").t == T_TABLE)
         call_global_m("gBattleEngine", "DrawLevelupOverlay", &g, 1, NULL);     /* the level-up screen over the battle (exe string gBattleEngine:DrawLevelupOverlay) */
     cp_draw(real_pt, g);          /* T26: the conversation panel */
+    if (eng_tome_active()) eng_tome_draw(real_pt);   /* T44: the Arena's scoreboard (gCApp:AddStatsBook) over the battle */
     sd_draw(real_pt);             /* T43: a script dialog */
     bm_draw(real_pt);             /* T9: the battle menu over the paused game */
     eng_options_draw(real_pt);    /* T36: Options over the battle menu */
@@ -3274,6 +3279,8 @@ static void battle_reset(void) {
     memset(&g_bst, 0, sizeof g_bst); g_be_state = -1;
     g_img_log_lazy = 0;
     g_dying_t = 0; g_dying_logged = 0;
-    g_tm_enemy_attacking = 0; g_attack_pam_off = 0; g_battle_btn_img[0] = 0; g_arena = 0;
+    g_tm_enemy_attacking = 0; g_attack_pam_off = 0; g_battle_btn_img[0] = 0;
+    if (g_arena || g_book < 1) g_book = 1;        /* T44: after the Arena (book -1) the next start reads the profile's CurrentBook again */
+    g_arena = 0;
     memset(g_fx, 0, sizeof g_fx); g_fx_clock = 0; g_shake_t = 0; g_fx_lexhp = -1;
 }

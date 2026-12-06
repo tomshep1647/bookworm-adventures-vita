@@ -15,6 +15,7 @@
 static struct { char name[48], area[16]; } g_sb_line[SB_MAXLINES];
 static int g_sb_open, g_sb_n, g_sb_sel, g_sb_top, g_sb_down = -1, g_sb_btn_over;
 static Value g_sb_c;                                     /* the CObj (kept in the registry: eng_sb_c) */
+static int g_sb_timed, g_sb_from_game;                   /* T44: the Arena's scoreboard (bestiary false: data/layout_timed.xml), opened from the battle */
 static const int SB_LIST_X = SB_X + 25, SB_LIST_Y = 97, SB_LIST_W = 280, SB_LIST_H = 289, SB_ROW = 18;
 static int sb_rows(void) { return SB_LIST_H / SB_ROW; }
 static Value sb_obj(void) { Value t = global_v("gLinkedObjectTable"); return t.t == T_TABLE && g_sb_c.t == T_TABLE ? table_get(t.v.h, g_sb_c) : NILV; }
@@ -50,16 +51,16 @@ static int c_SB_SelectIndex(VM *Lx, Value *a, int n) { (void)Lx; int i = (int)nu
 static int c_SB_ResetSlider(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; g_sb_top = 0; return 0; }
 static int c_SB_GetNumLines(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vnum(g_sb_n)); }
 static int c_SB_ListClicked(VM *Lx, Value *a, int n) { (void)Lx; sb_select((int)num_arg(a, n, 2, 0), (int)num_arg(a, n, 3, 1)); return 0; }
-static int c_SB_SetLayoutFile(VM *Lx, Value *a, int n) { (void)Lx; const char *s = str_arg(a, n, 1); eng_log("tome: layout %s%s", s ? s : "?", s && strcmp(s, "data/layout_bestiary.xml") ? " (only the bestiary's is drawn so far)" : ""); return 0; }
+static int c_SB_SetLayoutFile(VM *Lx, Value *a, int n) { (void)Lx; const char *s = str_arg(a, n, 1); eng_log("tome: layout %s", s ? s : "?"); return 0; }
 static void sb_register(void) {
     static const Reg m[] = {{"ClearList", c_SB_ClearList}, {"AddLine", c_SB_AddLine}, {"AddSecondaryLine", c_SB_AddSecondaryLine}, {"SelectIndex", c_SB_SelectIndex},
                             {"ResetSlider", c_SB_ResetSlider}, {"GetNumLines", c_SB_GetNumLines}, {"ListClicked", c_SB_ListClicked}, {"SetLayoutFile", c_SB_SetLayoutFile},
-                            {"SetRedString", c_noop}, {"SetIconIndex", c_noop}, {"PlaySWF", c_noop}, {"PlayMusic", c_noop}, {NULL, NULL}};
+                            {"Bounce", c_noop}, {"SetRedString", c_noop}, {"SetIconIndex", c_noop}, {"PlaySWF", c_noop}, {"PlayMusic", c_noop}, {NULL, NULL}};
     add_methods("CObj", m);
 }
 
 int eng_tome_active(void) { return g_sb_open; }
-int eng_tome_open(void) {
+static int sb_open(int from_game, int bestiary) {
     if (g_sb_open) return 0;
     sb_register();
     ensure_class("StatsBook", "scripts/StatsBook.lua");
@@ -68,10 +69,20 @@ int eng_tome_open(void) {
     if (create_linked("StatsBook", g_sb_c) < 0) { eng_log("tome: CreateLinkedObject(StatsBook) failed"); return -1; }
     Value o = sb_obj();
     if (o.t != T_TABLE) { eng_log("tome: no StatsBook object"); return -1; }
-    Value args[3] = {vbool(0), vbool(1), vbool(0)};      /* from_game false, bestiary true, media_player false */
+    g_sb_timed = !bestiary; g_sb_from_game = from_game;
+    Value args[3] = {vbool(from_game), vbool(bestiary), vbool(0)};      /* the Tome: from_game false, bestiary true, media_player false */
     if (call_m(o, "AddedToManager", args, 3, NULL) < 0) { eng_log("tome: AddedToManager failed"); return -1; }
     g_sb_open = 1; g_sb_down = -1;
-    eng_log("tome: open (%d lines, row %d selected)", g_sb_n, g_sb_sel);
+    eng_log("%s: open (%d lines, row %d selected)", g_sb_timed ? "arena scoreboard" : "tome", g_sb_n, g_sb_sel);
+    return 0;
+}
+int eng_tome_open(void) { return sb_open(0, 1); }
+/* T44: gCApp:AddStatsBook(from_game, bestiary, media_player): BattleEngine opens the Arena's scoreboard with (true, false, false) when the Arena ends
+ * (Lex died, or ArenaCompleteDialogCallback after the last boss); Continue goes back to the main menu (TODO(verify): the original's way out). */
+static int a_AddStatsBook(VM *Lx, Value *a, int n) {
+    (void)Lx;
+    int from_game = n > 1 && a[1].t == T_BOOL && a[1].v.b, bestiary = n > 2 && a[2].t == T_BOOL && a[2].v.b;
+    sb_open(from_game, bestiary);
     return 0;
 }
 static void sb_close(void) {
@@ -81,7 +92,8 @@ static void sb_close(void) {
     if (t.t == T_TABLE && g_sb_c.t == T_TABLE) table_set(L, t.v.h, g_sb_c, NILV);
     table_sets(L, L->registry, "eng_sb_c", NILV);
     g_sb_c = NILV; g_sb_open = 0;
-    eng_log("tome: closed");
+    eng_log("%s: closed", g_sb_timed ? "arena scoreboard" : "tome");
+    if (g_sb_from_game) { g_sb_from_game = 0; quit_to_main_menu("the Arena's scoreboard"); }
 }
 void eng_tome_update(void) { if (g_sb_open) { Value o = sb_obj(); if (o.t == T_TABLE) call_m(o, "Update", NULL, 0, NULL); } }
 static void sb_button_rect(int *x, int *y, int *w, int *h) { *w = 244; *h = 52; *x = SB_X + (698 - 244) / 2; *y = 587 - 40; }
@@ -137,8 +149,15 @@ void eng_tome_draw(struct Painter *pt) {
     Value g = g_screen_g;
     pt->fill(pt, 0, 0, 800, 600, (Rgba){0, 0, 0, 255});
     sb_img(pt, "IMAGE_SB_BGX", SB_X, 0);
-    sb_img(pt, "IMAGE_SB_CHARACTER", SB_X + 25, 72);
-    sb_img(pt, "IMAGE_SB_AREA", SB_X + 250, 72);
+    if (g_sb_timed) {                                   /* data/layout_timed.xml: the GAME OVER title in 151,7 405x46 (centred), ENEMY and TIME headers */
+        const Image *go = eng_image("IMAGE_SB_GAMEOVER", NULL, NULL);
+        if (go) sb_img(pt, "IMAGE_SB_GAMEOVER", SB_X + 151 + (405 - go->w) / 2, 7 + (46 - go->h) / 2);
+        sb_img(pt, "IMAGE_SB_ENEMY", SB_X + 25, 72);
+        sb_img(pt, "IMAGE_SB_TIME", SB_X + 250, 72);
+    } else {
+        sb_img(pt, "IMAGE_SB_CHARACTER", SB_X + 25, 72);
+        sb_img(pt, "IMAGE_SB_AREA", SB_X + 250, 72);
+    }
     /* the list */
     const Image *hl = eng_image("IMAGE_SB_HILIGHT_BAR", NULL, NULL);
     for (int r = 0; r < sb_rows() && g_sb_top + r < g_sb_n; r++) {
@@ -163,10 +182,20 @@ void eng_tome_draw(struct Painter *pt) {
     }
     /* the stats boxes and the portrait's backdrop */
     sb_box(g, SB_X + 25, 385, 320, 150);
-    sb_img(pt, "IMAGE_SB_CHARS_SEEN", SB_X + 30, 400); sb_img(pt, "IMAGE_SB_TREASURES", SB_X + 30, 430);
-    sb_img(pt, "IMAGE_SB_GEMS", SB_X + 30, 460); sb_img(pt, "IMAGE_SB_SECRETS", SB_X + 30, 490);
-    sb_img(pt, "IMAGE_SB_STAGEBG", SB_X + 365, 75);
-    sb_box(g, SB_X + 375, 75 + 295 - 6, 290, 176);
+    if (g_sb_timed) {                                   /* layout_timed.xml: TOTAL TIME and BEST WORDS inside the box at +10,+10 / +10,+40; the portrait at 365,75;
+                                                         * the right box under it with "Time to Defeat:", "Best Time:", "Bonuses:" (FONT_LARGE, black, at +50, 10/30/70) */
+        sb_img(pt, "IMAGE_SB_TOTAL_TIME", SB_X + 35, 395); sb_img(pt, "IMAGE_SB_BESTWORDS", SB_X + 35, 425);
+        sb_img(pt, "IMAGE_SB_STAGEBG", SB_X + 365, 75);
+        int ry = 75 + 295 - 6;
+        sb_box(g, SB_X + 375, ry, 290, 176);
+        static const char *const lab[3] = {"Time to Defeat:", "Best Time:", "Bonuses:"}; static const int ly[3] = {10, 30, 70};
+        for (int i = 0; i < 3; i++) opt_text_left(pt, "FONT_LARGE", lab[i], SB_X + 375 + 50, ry + ly[i] + 10, (Rgba){0, 0, 0, 255});
+    } else {
+        sb_img(pt, "IMAGE_SB_CHARS_SEEN", SB_X + 30, 400); sb_img(pt, "IMAGE_SB_TREASURES", SB_X + 30, 430);
+        sb_img(pt, "IMAGE_SB_GEMS", SB_X + 30, 460); sb_img(pt, "IMAGE_SB_SECRETS", SB_X + 30, 490);
+        sb_img(pt, "IMAGE_SB_STAGEBG", SB_X + 365, 75);
+        sb_box(g, SB_X + 375, 75 + 295 - 6, 290, 176);
+    }
     /* the script's page */
     Value o = sb_obj(), args[2] = {g, vnum(g_sb_sel)};
     if (o.t == T_TABLE) call_m(o, "Draw", args, 2, NULL);
