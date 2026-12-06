@@ -166,6 +166,15 @@ check(re.search(r"^arena scoreboard: open", out, re.M) is not None and re.search
       "arena: Continue -> the scoreboard -> the main menu")
 check(re.search(r"MISSING native|^FAIL", out, re.M) is None, "arena: no MISSING native or script error through the whole run")
 
+# 2j. Clips and Giggles (the Arena's first win fills profile MediaPlayer: _DefaultMP): the StatsBook as the media player lists 4 films and 10 songs; on the pad
+#     Up/Down only move, Cross plays (a film through the cutscene host, a song by its position), Circle leaves
+outc = run("DSBTUBRRAOJUUTIA", "wait 1;eval _DefaultMP();clips;tomekey up;tomekey up;tomekey up;tomekey up;tomekey cross;tomekey down;tomekey down;tomekey down;"
+           "tomekey down;tomekey down;tomekey cross;tomekey circle")
+check(re.search(r"^clips and giggles: open \(14 lines", outc, re.M) is not None and "tome: layout data/layout_mp.xml" in outc, "clips: the media player opens with 14 lines (layout_mp.xml)")
+check("clips and giggles: the film images/cutscenes/intro.swf" in outc and "cutscene: PlayCutScene(images/cutscenes/intro.swf" in outc, "clips: Cross on the first film hands it to the cutscene host")
+check(re.findall(r"^clips and giggles: the song at position (\d+)", outc, re.M) == ["0"], "clips: moving does not play; Cross on a song plays it")
+check("clips and giggles: closed" in outc and re.search(r"MISSING native|^FAIL", outc, re.M) is None, "clips: Circle closes it; no missing native or script error")
+
 # 2g. (T5) Spearman then Warrior to the end, played naturally (the best 3-letter word each turn, no health set): after the Spearman's death the arena moves on
 #     to the Warrior (stage 2), whose death brings stage 3. Found this way: Attack stayed grey for the whole second stage (Purify disables it after a win when
 #     no valid word is left; the scripts never re-enable it in a battle: the C++ recomputed it with the word)

@@ -12,7 +12,7 @@
 #include "painter.h"
 #include "pam.h"
 
-enum { MM_ADVENTURE, MM_MINIGAMES, MM_ARENA, MM_HALLOFFAME, MM_OPTIONS, MM_QUIT, MM_TOME, MM_CHANGE_USER, MM_COUNT };
+enum { MM_ADVENTURE, MM_MINIGAMES, MM_ARENA, MM_HALLOFFAME, MM_OPTIONS, MM_QUIT, MM_TOME, MM_CHANGE_USER, MM_CLIPS, MM_COUNT };   /* MM_CLIPS: the film reel (Clips and Giggles) */
 
 typedef struct {
     char name[64];              /* profile name shown in the bubble */

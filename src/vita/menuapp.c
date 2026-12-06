@@ -45,6 +45,7 @@ static void activate(int b) {
     if (b == MM_OPTIONS) { eng_options_open("the main menu"); return; }   /* T36 */
     if (b == MM_CHANGE_USER) { eng_users_open(); return; }               /* T38 */
     if (b == MM_TOME) { if (eng_tome_open() != 0) log_line("tome: could not open"); return; }   /* T45 */
+    if (b == MM_CLIPS) { if (eng_mp_open() != 0) log_line("clips and giggles: could not open"); return; }   /* the film reel, once the Arena is beaten */
     if (b == MM_MINIGAMES) {      /* T43: the hut once Book 2 is done (profile UnlockedMiniGames); locked, the menu's own scroll says so */
         char o[64]; eng_eval("return profile.Get('UnlockedMiniGames', false)", o, sizeof o);
         if (!strcmp(o, "true")) { if (eng_hut_open() != 0) log_line("hut: could not open"); } else log_line("mini-games: locked (UnlockedMiniGames is %s)", o);
@@ -696,7 +697,11 @@ int menuapp_run(const MenuAppCfg *cfg) {
         double t_upd = cfg->now();
         gfx_painter_frame(&gp);
         gfx_clear(0, 0, 0);
-        if (eng_tome_active()) { eng_tome_update(); eng_tome_draw(&gp.base); }   /* T45: the Tome over the whole screen */
+        if (eng_tome_active()) {                     /* T45: the Tome over the whole screen (also the Arena's scoreboard and Clips and Giggles) */
+            char cs[200];
+            if (eng_cutscene_take(cs, sizeof cs)) { log_flush("cutscene"); play_cutscene(cs); eng_cutscene_done(); continue; }   /* Clips and Giggles: a film */
+            eng_tome_update(); eng_tome_draw(&gp.base);
+        }
         else if (eng_hof_active()) eng_hof_draw(&gp.base);   /* T46 */
         else if (eng_hut_active()) { eng_hut_update(1.0 / 60); eng_hut_draw(&gp.base); }   /* T43: the mini-games menu */
         else mm_paint(&m, &gp.base);

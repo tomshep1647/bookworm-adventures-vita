@@ -24,6 +24,9 @@ static const Button B[MM_COUNT] = {
     [MM_QUIT] = {"quit", "IMAGE_MM_QUIT_OVER", 628, 478, 0, 0, 0},
     [MM_TOME] = {"tome", "IMAGE_MM_TOME_OVER", 320, 444, 1, 380, 520},
     [MM_CHANGE_USER] = {"changeuser", NULL, 0, 0, 0, 0, 0},
+    /* the film reel (Clips and Giggles, once the Arena is beaten: profile MediaPlayer): not in the background, drawn when unlocked (IMAGE_FILM_REEL, 150x125)
+     * and absent before (no padlock). Ours, TODO(verify) its place: on the grass between the tome and the boot. */
+    [MM_CLIPS] = {"clips", "IMAGE_MM_FILM_REEL_OVER", 488, 462, 0, 0, 0},
 };
 
 /* bubble text (measured): name in FONT_SMALL, link in FONT_MEDIUM, both centred on the bubble */
@@ -55,7 +58,8 @@ static int profile_flag(const char *key) {
 void mm_read_profile(MainMenu *m) {
     m->unlocked[MM_MINIGAMES] = profile_flag("UnlockedMiniGames");
     m->unlocked[MM_ARENA] = profile_flag("UnlockedArena");
-    m->unlocked[MM_TOME] = profile_flag("UnlockedBestiary");   /* "Bestiary unlocked" = Tome of Knowledge, TODO(verify) */
+    m->unlocked[MM_TOME] = profile_flag("UnlockedBestiary");
+    m->unlocked[MM_CLIPS] = profile_flag("MediaPlayer");       /* the exe: "_DefaultMP" / "Media player unlocked": the list of clips, set when the Arena is first beaten */   /* "Bestiary unlocked" = Tome of Knowledge, TODO(verify) */
 }
 
 /* The scripts' PAMAnimator.PAMListener restarts "idle" when it gets STOPPED (docs/pam.md Checkpoint 5), so the idle loop is this handler, not a rule of the player. */
@@ -79,7 +83,7 @@ int mm_load_anim(MainMenu *m) {
 /* T30: each item says its name when it becomes highlighted (the owner, 2026-11-22); the sounds' ids from resources.xml (MM_TOK = Tome of Knowledge,
  * MM_HS = Hall of Fame). Locked items say nothing. TODO(verify) whether the change-user link spoke. */
 static const char *const MM_VOICE[MM_COUNT] = {[MM_ADVENTURE] = "SOUND_MM_ADVENTURE", [MM_MINIGAMES] = "SOUND_MM_MINIGAMES", [MM_ARENA] = "SOUND_MM_ARENA",
-    [MM_HALLOFFAME] = "SOUND_MM_HS", [MM_OPTIONS] = "SOUND_MM_OPTIONS", [MM_QUIT] = "SOUND_MM_QUIT", [MM_TOME] = "SOUND_MM_TOK"};
+    [MM_HALLOFFAME] = "SOUND_MM_HS", [MM_OPTIONS] = "SOUND_MM_OPTIONS", [MM_QUIT] = "SOUND_MM_QUIT", [MM_TOME] = "SOUND_MM_TOK", [MM_CLIPS] = "SOUND_MM_CNG"};
 void mm_update(MainMenu *m, double dt) {
     if (m->lex) pam_anim_run(m->lex, dt);
     int h = m->focus >= 0 ? m->focus : m->hover;
@@ -118,6 +122,7 @@ void mm_paint(const MainMenu *m, Painter *c) {
     draw_id(c, "IMAGE_MM_BG", 0, 0);
     /* hovered building: its highlighted copy over the painted one */
     int h = m->hover >= 0 ? m->hover : m->focus;
+    if (m->unlocked[MM_CLIPS] && h != MM_CLIPS) draw_id(c, "IMAGE_FILM_REEL", B[MM_CLIPS].ox, B[MM_CLIPS].oy);
     if (h >= 0 && B[h].over && m->unlocked[h] && h != MM_TOME) draw_id(c, B[h].over, B[h].ox, B[h].oy);
     if (m->lex) pam_anim_draw(m->lex, c, (float)MM_LEX_X, (float)MM_LEX_Y, NULL);    /* above the buildings, below the tome */
     draw_id(c, h == MM_TOME && m->unlocked[MM_TOME] ? "IMAGE_MM_TOME_OVER" : "IMAGE_MM_TOME", 320, 444);
@@ -142,7 +147,7 @@ int mm_hit(const MainMenu *m, int x, int y) {
             return MM_CHANGE_USER;
     }
     /* buildings: the hover image's alpha at that point, front-most first (tome, quit, options, hall of fame, ...) */
-    static const int order[] = {MM_TOME, MM_QUIT, MM_OPTIONS, MM_HALLOFFAME, MM_MINIGAMES, MM_ARENA, MM_ADVENTURE};
+    static const int order[] = {MM_TOME, MM_CLIPS, MM_QUIT, MM_OPTIONS, MM_HALLOFFAME, MM_MINIGAMES, MM_ARENA, MM_ADVENTURE};
     for (size_t i = 0; i < sizeof order / sizeof order[0]; i++) {
         int b = order[i];
         if (!m->unlocked[b] || !B[b].over) continue;
@@ -306,7 +311,7 @@ int mm_nav(const MainMenu *m, int from, int dir) {
 }
 
 /* screen order for Tab, left to right by the hover images' x (docs/mainmenu.md), the link after the library */
-static const int ORDER[] = {MM_OPTIONS, MM_MINIGAMES, MM_ADVENTURE, MM_CHANGE_USER, MM_TOME, MM_ARENA, MM_HALLOFFAME, MM_QUIT};
+static const int ORDER[] = {MM_OPTIONS, MM_MINIGAMES, MM_ADVENTURE, MM_CHANGE_USER, MM_TOME, MM_CLIPS, MM_ARENA, MM_HALLOFFAME, MM_QUIT};
 #define NORDER ((int)(sizeof ORDER / sizeof ORDER[0]))
 int mm_key(MainMenu *m, int key) {
     if (key == MMK_ACTIVATE) {      /* with nothing selected (a touch clears the selection) the first press selects the default item, like the D-pad */

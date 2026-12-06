@@ -136,6 +136,7 @@ int main(int argc, char **argv) {
             } else if (!strncmp(cmd + strspn(cmd, " "), "fx", 2)) { int f, st, nf; if (eng_attack_fx_state(&f, &st, &nf)) printf("fx: frame %d of %d stopped %d\n", f, nf, st); else printf("fx: none\n");
             } else if (sscanf(cmd, " dict %31s", nm) == 1) printf("dict: %s => %d\n", nm, eng_dict_check(nm));
             else if (!strcmp(cmd + strspn(cmd, " "), "tome")) printf("tome: open %s\n", eng_tome_open() == 0 ? "ok" : "FAILED");   /* T45: the Tome over the engine */
+            else if (!strcmp(cmd + strspn(cmd, " "), "clips")) printf("clips: open %s\n", eng_mp_open() == 0 ? "ok" : "FAILED");   /* Clips and Giggles */
             else if (!strcmp(cmd + strspn(cmd, " "), "hut")) printf("hut: open %s\n", eng_hut_open() == 0 ? "ok" : "FAILED");   /* T43: the mini-games menu */
             else if (sscanf(cmd, " hutpng %31s", nm) == 1) { eng_hut_update(0.5); canvas_clear(&c, (Rgba){0, 0, 0, 255}); eng_hut_draw(&cp.base); canvas_write_png(&c, nm); printf("hutpng: %s\n", nm); }
             else if (sscanf(cmd, " hutkey %31s", nm) == 1 || sscanf(cmd, " hutclick %d %d", &x, &y) == 2) {
@@ -159,7 +160,7 @@ int main(int argc, char **argv) {
                 } else printf("hof: open %d\n", eng_hof_active());
             }
             else if (sscanf(cmd, " tomepng %31s", nm) == 1) { for (int k = 0; k < 30; k++) eng_tome_update(); canvas_clear(&c, (Rgba){0, 0, 0, 255}); eng_tome_draw(&cp.base); canvas_write_png(&c, nm); printf("tomepng: %s\n", nm); }
-            else if (sscanf(cmd, " tomekey %31s", nm) == 1) { eng_tome_key(!strcmp(nm, "down") ? GFX_KEY_DOWN : !strcmp(nm, "up") ? GFX_KEY_UP : !strcmp(nm, "right") ? GFX_KEY_RIGHT : !strcmp(nm, "circle") ? GFX_KEY_CIRCLE : GFX_KEY_OTHER); printf("tomekey: %s (open %d)\n", nm, eng_tome_active()); }
+            else if (sscanf(cmd, " tomekey %31s", nm) == 1) { eng_tome_key(!strcmp(nm, "down") ? GFX_KEY_DOWN : !strcmp(nm, "up") ? GFX_KEY_UP : !strcmp(nm, "right") ? GFX_KEY_RIGHT : !strcmp(nm, "circle") ? GFX_KEY_CIRCLE : !strcmp(nm, "cross") ? GFX_KEY_CROSS : GFX_KEY_OTHER); printf("tomekey: %s (open %d)\n", nm, eng_tome_active()); }
             else if (sscanf(cmd, " tomeclick %d %d", &x, &y) == 2) { eng_tome_mouse(x, y, 1); eng_tome_mouse(x, y, 0); printf("tomeclick: %d %d\n", x, y); }
             else if (sscanf(cmd, " png %31s", nm) == 1) { canvas_clear(&c, (Rgba){0, 0, 0, 255}); eng_battle_draw(&cp.base); canvas_write_png(&c, nm); printf("png: %s (state %s)\n", nm, eng_battle_state_name()); }
             else if (strstr(cmd, "frame")) { canvas_clear(&c, (Rgba){0, 0, 0, 255}); eng_battle_draw(&cp.base); int bh = 0, nd = eng_battle_word_drawn(&bh); printf("frame: word row tiles drawn %d%s\n", nd, nd && bh ? " behind the creatures" : ""); }

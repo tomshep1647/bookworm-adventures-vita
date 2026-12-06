@@ -75,6 +75,11 @@ static int a_DoArenaWinDialog(VM *Lx, Value *a, int n) {
     snprintf(g_sd.banner, sizeof g_sd.banner, "IMAGE_ARENA_WIN_BANNER");
     snprintf(g_sd.ok_label, sizeof g_sd.ok_label, "Continue");
     g_aw_first = n > 1 && a[1].t == T_BOOL && a[1].v.b; g_aw_on = 1; g_aw_have = 0;
+    if (table_gets(store(), "MediaPlayer").t == T_NIL) {      /* the first win opens Clips and Giggles: the exe's "_DefaultMP" / "Media player unlocked" (cheat.lua's
+                                                              * _DefaultMP fills profile MediaPlayer with the films and songs; the menu shows the film reel) */
+        Value f = global_v("_DefaultMP");
+        if (f.t == T_LFUNC) { call_fn("_DefaultMP", f, NULL, 0, NULL); eng_log("arena: Clips and Giggles unlocked (_DefaultMP: profile MediaPlayer)"); }
+    }
     aw_text();
     eng_log("arena: won (DoArenaWinDialog, first time %s, callback %s)", g_aw_first ? "yes" : "no", g_sd.cb);
     return 0;
