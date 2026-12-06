@@ -387,3 +387,10 @@ between two designs.
   so hits of 1 heart or less do nothing; anything larger negated would be a bug.
 - Gems: Scramble keeps them without new ones (63194d1); an overkill's gem appears on the board; a won chapter's board (letters + gems) starts the next.
 - Not yet stretch-aware: scripts/vita_agent/menu_check.sh and tome_check.sh still tap at the 4:3 positions.
+
+## Tooltips and arrow hints (the owner, 2026-12-06) [done]
+- Tooltips (src/engine/tooltip.inc): potions, XP bar, health bars, status icons, gem tiles, the mini-map; the mouse on the PC, the pad's focus (tile, potion)
+  on the Vita; Options' "Disable tooltips". Arrow hints now drawn in the battle and on the map too (minigame.inc's drawing, matched to the owner's frame):
+  a blocking hint takes the next click, a closeable one closes on a click on its box, R closes the one shown. In headless tests they close themselves (as
+  dialogs). Ran on the Vita (driven by the agent): the health potion's tooltip under the pad's focus. The tooltip box's look is ours, TODO(verify).
+- Options: Credits from the main menu (credits over the menu). Tome: opens with the first creature's page; the menu re-reads unlocks after a battle.
