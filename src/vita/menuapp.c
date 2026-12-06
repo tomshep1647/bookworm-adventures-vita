@@ -59,6 +59,7 @@ static void activate(int b) {
 }
 
 static int g_debug, g_have_touch, g_tx, g_ty;
+static int g_menu_visit;      /* counts the main menu's visits (eng_menu_announce once per visit) */
 void menuapp_toggle_debug(void) { g_debug = !g_debug; log_line("debug mode %s", g_debug ? "ON (crosshair + hit boxes; in battle: a full collection and a heap census every 10 s)" : "off"); }
 int menuapp_debug_on(void) { return g_debug; }
 /* debug mode, Triangle: Lex at a quarter heart, so the enemy's next hit is a defeat (the device loop tests the chapter restart with it). A no-op outside a battle. */
@@ -526,7 +527,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
                 else if (ev.type == GFX_EV_KEY) eng_battle_key(ev.key);
             }
         }
-        else while (gfx_poll(&ev) != GFX_EV_NONE) { if (ev.type == GFX_EV_QUIT) g_quit = 1; else if (eng_hof_active()) modal_event(&ev, eng_hof_mouse, eng_hof_key); else if (eng_hut_active()) modal_event(&ev, eng_hut_mouse, eng_hut_key); else if (eng_tome_active()) modal_event(&ev, eng_tome_mouse, eng_tome_key); else if (eng_users_active()) modal_event(&ev, eng_users_mouse, eng_users_key); else if (eng_reallyquit_active()) modal_event(&ev, eng_reallyquit_mouse, eng_reallyquit_key); else if (eng_options_active()) modal_event(&ev, eng_options_mouse, eng_options_key); else if (!g_want_battle) activate(handle(&m, &ev)); }   /* no menu input while the curtain closes */
+        else while (gfx_poll(&ev) != GFX_EV_NONE) { if (ev.type == GFX_EV_QUIT) g_quit = 1; else if (eng_menu_cp_active()) modal_event(&ev, eng_menu_cp_mouse, eng_menu_cp_key); else if (eng_hof_active()) modal_event(&ev, eng_hof_mouse, eng_hof_key); else if (eng_hut_active()) modal_event(&ev, eng_hut_mouse, eng_hut_key); else if (eng_tome_active()) modal_event(&ev, eng_tome_mouse, eng_tome_key); else if (eng_users_active()) modal_event(&ev, eng_users_mouse, eng_users_key); else if (eng_reallyquit_active()) modal_event(&ev, eng_reallyquit_mouse, eng_reallyquit_key); else if (eng_options_active()) modal_event(&ev, eng_options_mouse, eng_options_key); else if (!g_want_battle) activate(handle(&m, &ev)); }   /* no menu input while the curtain closes */
         if (g_quit) break;
         if (g_want_battle && !in_battle && curtain_state() == CURTAIN_CLOSED) {
             g_want_battle = 0;
@@ -622,7 +623,7 @@ int menuapp_run(const MenuAppCfg *cfg) {
             if (eng_battle_quit_wanted()) {         /* T9: Quit To Main Menu was confirmed and the curtain is closed: the main menu, the curtain opens on it */
                 log_line("battle: quit to the main menu after %d battle frames", bframes);
                 log_flush("quit to menu");
-                in_battle = 0; g_in_battle = 0; g_engine_used = 1; pf.valid = 0;
+                in_battle = 0; g_in_battle = 0; g_engine_used = 1; pf.valid = 0; g_menu_visit++;   /* the menu again: its announcements are checked again */
                 gfx_painter_scene(&gp, "mainmenu", TEX_BUDGET);     /* the battle's textures go; the menu's upload again */
                 eng_cursor_overlay = 0;
                 m.focus = -1;                                   /* touch only (the owner) */
@@ -700,6 +701,11 @@ int menuapp_run(const MenuAppCfg *cfg) {
         else if (eng_hut_active()) { eng_hut_update(1.0 / 60); eng_hut_draw(&gp.base); }   /* T43: the mini-games menu */
         else mm_paint(&m, &gp.base);
         if ((eng_hut_picked() || eng_hof_picked()) && !g_want_battle) { g_want_battle = 1; curtain_close(); }   /* T43: a game from the hut: the battle path starts it (unlocked mode) */
+        {   /* the menu's announcements (Lex: what a finished book unlocked): once per visit, when the curtain is open */
+            static int announced_visit = -1;
+            if (!in_battle && curtain_state() == CURTAIN_OPEN && announced_visit != g_menu_visit) { announced_visit = g_menu_visit; if (eng_menu_announce()) log_line("main menu: Lex announces what opened"); }
+            if (eng_menu_cp_active()) { eng_menu_cp_tick(1.0 / 60); eng_menu_cp_draw(&gp.base); }
+        }
         eng_options_draw(&gp.base);      /* T36 */
         eng_reallyquit_draw(&gp.base);   /* T37 */
         eng_users_tick(); eng_users_draw(&gp.base);   /* T38 */

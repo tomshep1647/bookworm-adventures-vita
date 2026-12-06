@@ -2652,6 +2652,52 @@ static void cp_draw(Painter *pt, Value g) {
     }
     if (g_cp_drw[0]) { char cb[96]; snprintf(cb, sizeof cb, "%s", g_cp_drw); call_named(cb, &g, 1); }
 }
+/* ---- the main menu's announcements (the C++ main menu; exe strings, in this order after the key names NeedsBestiaryDialog, NeedsMiniGamesDialog,
+ * NeedsArenaDialog, NeedsExpansionBossDialog, NeedsMPDialog). BookManager:ChapterCompleted sets the flags when a book ends; the menu has Lex say what opened,
+ * as a conversation panel (ours, TODO(verify) the original's look: a panel or Lex's bubble on the menu). The "I also ..." lines when more than one is due.
+ * NeedsMPDialog ('Clips and Giggles', the media player) is left set: that screen is not built yet. ---- */
+int eng_menu_announce(void) {
+    static const struct { const char *key, *a, *b, *also; } an[] = {
+        {"NeedsBestiaryDialog", "Sweet socks! I just unlocked the 'Tome of Knowledge' after defeating Book 1!",
+         "Click on the book icon to view a list of enemies, secrets and progress!", NULL},
+        {"NeedsMiniGamesDialog", "Sweet jumping monkeys! I just unlocked all the mini-games by defeating Book 2!", "Click on the purple hut to play one!",
+         "I also unlocked all the mini-games! Click the purple hut to play one!"},
+        {"NeedsArenaDialog", "Great dancing dingos! I just unlocked the Arena by completing Book 3 of Adventure mode!",
+         "Click the Arena icon to challenge the bosses to a fast-paced battle of literary proportions!", "Woo! I also opened up the Arena, for some fast-paced action against the bosses!"},
+        {"NeedsExpansionBossDialog", "I just added some bosses to battle in the Arena!", "Click the Arena icon to challenge them!", "I have also added some bosses to battle in the Arena!"},
+        {NULL, NULL, NULL, NULL}};
+    Value pages[8]; int np = 0;
+    for (int i = 0; an[i].key; i++) {
+        Value v = table_gets(store(), an[i].key);
+        if (!(v.t == T_BOOL && v.v.b)) continue;
+        if (np == 0 || !an[i].also) { pages[np++] = vstr(vm_cstr(an[i].a)); pages[np++] = vstr(vm_cstr(an[i].b)); }
+        else pages[np++] = vstr(vm_cstr(an[i].also));
+        table_sets(L, store(), an[i].key, vbool(0));
+        eng_log("main menu: %s", an[i].key);
+        if (np > 6) break;
+    }
+    if (!np) return 0;
+    Value com = global_v("common"), f = idx_get(com, "CPanelNew"), who = idx_get(com, "CPANEL_LEX"), args[10];
+    if (f.t != T_LFUNC) return 0;
+    args[0] = who; args[1] = vnum(1);
+    for (int i = 0; i < np; i++) args[2 + i] = pages[i];
+    if (call_fn("common.CPanelNew", f, args, 2 + np, NULL) < 0) return 0;
+    cp_Activate(L, NULL, 0);
+    if (eng_profile_file) eng_profile_write();
+    return 1;
+}
+int eng_menu_cp_active(void) { return g_cp_active; }
+void eng_menu_cp_tick(double dt) { cp_frame(dt); cp_tick(); }
+void eng_menu_cp_draw(Painter *pt) {
+    if (!g_cp_active || !pt) return;
+    Painter *keep = g_pt; g_pt = pt;
+    if (g_screen_g.t != T_TABLE) { g_screen_g = new_graphics(-1); table_sets(L, L->registry, "eng_screen_g", g_screen_g); }
+    EGfx *gx = SCREEN_GX_PTR(); gx->depth = 0; memset(&gx->st[0], 0, sizeof gx->st[0]); gx->st[0].color = (Rgba){255, 255, 255, 255}; gx->st[0].font = -1;
+    cp_draw(pt, g_screen_g);
+    g_pt = keep;
+}
+void eng_menu_cp_mouse(int x, int y, int down) { (void)x; (void)y; if (down == 0) cp_advance(); }
+void eng_menu_cp_key(int key) { if (key == GFX_KEY_CROSS || key == GFX_KEY_ENTER || key == GFX_KEY_SPACE || key == GFX_KEY_SQUARE) cp_advance(); }
 static void battle_register(void) {
     static const Reg app_b[] = {
         {"MakeTooltip", a_MakeTooltip}, {"BreakupString", a_BreakupString}, {"GetWordWrappedHeight", a_GetWordWrappedHeight}, {"RemoveTooltip", c_noop}, {"EnableTooltips", c_noop}, {"CloseCutScene", c_noop}, {"ClearUpdateBacklog", c_noop},

@@ -108,6 +108,12 @@ void eng_users_key(int gfx_key);
 void eng_users_tick(void);                           /* every frame: typed text into New User */
 int eng_users_take_switched(void);
 int eng_dialog_open(void);
+int eng_menu_announce(void);                          /* the main menu: Lex says what a finished book unlocked (profile Needs*Dialog); 1 = a panel is up */
+int eng_menu_cp_active(void);
+void eng_menu_cp_tick(double dt);
+void eng_menu_cp_draw(struct Painter *pt);
+void eng_menu_cp_mouse(int x, int y, int down);
+void eng_menu_cp_key(int gfx_key);
 int eng_tome_open(void);                             /* T45: the Tome of Knowledge (statsbook.inc) over the main menu: the scripts' StatsBook; 0 = open */
 int eng_tome_active(void);
 void eng_tome_update(void);                          /* every frame while open */
