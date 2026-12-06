@@ -41,7 +41,7 @@ static int g_in_battle;      /* T43: mirrors the loop's in_battle (the debug Squ
 static char g_debug_gem[32]; static int g_debug_hearts;   /* T36 device runs: the debug start's "hearts=N" (Lex at N hearts: a debug jump to a late chapter starts a level-1 Lex) */  /* T51: the debug start's gem for the whole board */     /* T9: a battle ran and was quit to the main menu: the next Adventure starts a fresh engine (eng_restart) */
 static void activate(int b) {
     if (b < 0) return;
-    log_line("activated %s%s", mm_name(b), b == MM_QUIT ? " -> Really Quit?" : b == MM_OPTIONS ? " -> the Options dialog" : b == MM_CHANGE_USER ? " -> Select a user" : b == MM_TOME ? " -> the Tome of Knowledge" : b == MM_HALLOFFAME ? " -> the Hall of Fame" : b == MM_ADVENTURE && menuapp_battle_enabled ? " -> the first battle (map and loading screen skipped)" : " -> not built yet");
+    log_line("activated %s%s", mm_name(b), b == MM_QUIT ? " -> Really Quit?" : b == MM_OPTIONS ? " -> the Options dialog" : b == MM_CHANGE_USER ? " -> Select a user" : b == MM_TOME ? " -> the Tome of Knowledge" : b == MM_HALLOFFAME ? " -> the Hall of Fame" : b == MM_ADVENTURE && menuapp_battle_enabled ? " -> the first battle (map and loading screen skipped)" : b == MM_ARENA && menuapp_battle_enabled ? " -> the Arena" : " -> not built yet");
     if (b == MM_OPTIONS) { eng_options_open("the main menu"); return; }   /* T36 */
     if (b == MM_CHANGE_USER) { eng_users_open(); return; }               /* T38 */
     if (b == MM_TOME) { if (eng_tome_open() != 0) log_line("tome: could not open"); return; }   /* T45 */
@@ -53,6 +53,9 @@ static void activate(int b) {
     if (b == MM_HALLOFFAME) { if (eng_hof_open() != 0) log_line("hof: could not open"); return; }   /* T46 */
     if (b == MM_QUIT) { eng_reallyquit_open(); return; }   /* T37: "Really Quit?" first */
     if (b == MM_ADVENTURE && menuapp_battle_enabled && !g_want_battle) { g_want_battle = 1; curtain_close(); }   /* the battle loads once the curtain is closed */
+    if (b == MM_ARENA && menuapp_battle_enabled && !g_want_battle) {      /* T44: the Arena (the colosseum is only clickable once UnlockedArena: Book 3 done) */
+        eng_arena = 1; g_want_battle = 1; curtain_close();
+    }
 }
 
 static int g_debug, g_have_touch, g_tx, g_ty;
@@ -550,7 +553,11 @@ int menuapp_run(const MenuAppCfg *cfg) {
                     int b = 0, pd = 0, nr = fscanf(df, "%d:%d:%d:%d", &c, &e, &b, &pd);   /* CHAPTER:ENEMY, BOOK:CHAPTER:ENEMY, or BOOK:CHAPTER:ENEMY:1 (earlier chapters done) */
                     if (nr >= 3) { int bk = c; c = e; e = b; b = bk; } else b = 1;
                     if (nr >= 2) { eng_debug_chapter = c; eng_debug_stage = e; eng_debug_book = b; eng_debug_prior_done = nr == 4 && pd; log_line("debug start: %s says chapter %d, enemy %d (book %d%s)", dp, c, e, b, nr == 4 && pd ? ", earlier chapters done" : ""); }
-                    else log_line("debug start: %s not understood (want CHAPTER:ENEMY)", dp);
+                    else {
+                        char l0[32] = ""; rewind(df);
+                        if (fgets(l0, sizeof l0, df) && !strncmp(l0, "arena", 5)) { eng_arena = 2; log_line("debug start: %s says the Arena (CurrentBook raised to 4: every boss)", dp); }   /* T44 */
+                        else log_line("debug start: %s not understood (want CHAPTER:ENEMY or arena)", dp);
+                    }
                     char ln[64];   /* T51: a line "gem=Amethyst" (Amethyst Crystal Diamond Emerald Garnet Ruby Sapphire; TopazTile is never loaded: only cheat.luc names it): every tile gets that gem once the battle is up */
                     while (fgets(ln, sizeof ln, df)) if (!strncmp(ln, "gem=", 4)) { sscanf(ln + 4, "%31[A-Za-z]", g_debug_gem); log_line("debug start: every tile a %s gem", g_debug_gem); }
                                             else if (!strncmp(ln, "hearts=", 7)) { g_debug_hearts = (int)strtol(ln + 7, NULL, 10); log_line("debug start: Lex at %d hearts", g_debug_hearts); }
