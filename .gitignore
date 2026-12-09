@@ -8,3 +8,13 @@ build/
 *.self
 __pycache__/
 reference/
+
+# local working notes and the device test loop (kept on disk, not published)
+CLAUDE.md
+TASKS.md
+NEEDS_HUMAN.md
+docs/vita_agent.md
+scripts/vita_agent_test.sh
+scripts/vita_agent/
+scripts/autorun.sh
+.claude/

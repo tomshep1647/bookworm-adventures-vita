@@ -56,3 +56,8 @@ overlay first, then the pak, then loose files (directory of the pak / the mounte
 `src/gfx/gfx.h`: init with a logical size (letterboxed), RGBA textures, draw sub-rects, fill rects, poll events.
 PC backend `gfx_sdl.c` (SDL2 renderer). `build/resview` (`make resview`) shows manifest images over a checkerboard.
 Screen size 800x600 is a placeholder: `gAppWidth`/`gAppHeight` come from the C++ engine, real values TODO(verify).
+
+## The dictionary (`data/compressed.txt`)
+CRLF lines, each an optional decimal prefix length plus a suffix: word = previous word's first *prefix* letters + suffix. When a line
+has no number, the previous line's prefix length carries over. Example lines `aah`, `3ed`, `ing`, `s`, `2l`, `3iis` decode to
+aah, aahed, aahing, aahs, aal, aaliis. Decoder: `src/engine/battle.inc` (the dictionary section).

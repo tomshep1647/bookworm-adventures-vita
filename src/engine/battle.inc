@@ -332,7 +332,7 @@ static Painter *zoom_wrap(ZoomPainter *z, Painter *in) {
 }
 static int c_SetScrambleDisabled(VM *Lx, Value *a, int n) { (void)Lx; g_scramble_disabled = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
 static int c_SetAttackDisabled(VM *Lx, Value *a, int n) { (void)Lx; g_attack_disabled = n > 1 && a[1].t == T_BOOL && a[1].v.b; return 0; }
-/* ---- the dictionary (data/compressed.txt, format verified in CLAUDE.md): optional decimal prefix length + suffix per line, the prefix carries over when
+/* ---- the dictionary (data/compressed.txt, format in docs/resources.md): optional decimal prefix length + suffix per line, the prefix carries over when
  * omitted; word = previous[:prefix] + suffix. Decoded once into one pool, in file order (alphabetical: binary search; checked at load). ---- */
 static char *g_dpool; static unsigned *g_doff; static unsigned g_dn; static int g_dict_state;   /* 0 not loaded, 1 loaded, -1 failed */
 static int dict_load(void) {

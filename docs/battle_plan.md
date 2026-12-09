@@ -44,7 +44,7 @@ first battle; not executed counts). "Have" is `engine.c` as of commit 0bc12f2.
 | `profile.` | 7 / 388 | all (in memory) | `Save` writes nothing yet; fine for now |
 | `IMAGE_/FONT_` | 8 names / 126 | all | - |
 | sound | 28 `PlaySample` + 10 `PlaySong` sites | stubs | no OGG decoder, no `music.mo3` decoder. Silent until after the battle works |
-| engine-side logic | - | - | the **dictionary** (`data/compressed.txt`, decoding is in CLAUDE.md) behind `gBoard:ValidateWord` and the `is_valid` flag; the **Lua hook callers**: `Tile:Draw/Update/CanSelect/Selected/Hilited`, `TileEngine:TileXChanged/YChanged/CanSelect/TileStartedMoving/TileStoppedMoving/SubmitPressed/ValidWordSpelled/DeselectedAllTiles` |
+| engine-side logic | - | - | the **dictionary** (`data/compressed.txt`, decoding is in docs/resources.md) behind `gBoard:ValidateWord` and the `is_valid` flag; the **Lua hook callers**: `Tile:Draw/Update/CanSelect/Selected/Hilited`, `TileEngine:TileXChanged/YChanged/CanSelect/TileStartedMoving/TileStoppedMoving/SubmitPressed/ValidWordSpelled/DeselectedAllTiles` |
 | PAM to the screen | - | PAM draws into an image only | `sexy.DrawPopAnim` to the frame target (arena backdrops, Lex, enemy) |
 
 ## 3. Milestone ladder (each step is a PNG from a proposed `make battleshot`, which does not exist yet, plus the live window)
