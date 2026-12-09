@@ -2651,7 +2651,7 @@ static void cp_draw(Painter *pt, Value g) {
     }
     Value fm = global_v("FONT_MEDIUM"); EFont *f2 = fm.t == T_TABLE ? font_get(hidden_id(fm, "__font")) : NULL;
     if (f2) {
-        const char *msg = "(Click anywhere to continue.)";
+        const char *msg = eng_text("click_continue", "(Tap to continue)");
         PTextCtx t = {pt, (Rgba){p->cont.r, p->cont.g, p->cont.b, 255}, g_man.res[f2->res].id, &f2->font};
         font_draw(&f2->font, msg, tx + (tw - font_string_width(&f2->font, msg)) / 2, 386 + dy, ptext_blit, &t);     /* the baseline */
     }
@@ -2662,22 +2662,21 @@ static void cp_draw(Painter *pt, Value g) {
  * as a conversation panel (ours, TODO(verify) the original's look: a panel or Lex's bubble on the menu). The "I also ..." lines when more than one is due.
  * NeedsMPDialog: 'Clips and Giggles' (the media player, statsbook.inc). ---- */
 int eng_menu_announce(void) {
-    static const struct { const char *key, *a, *b, *also; } an[] = {
-        {"NeedsBestiaryDialog", "Sweet socks! I just unlocked the 'Tome of Knowledge' after defeating Book 1!",
-         "Click on the book icon to view a list of enemies, secrets and progress!", NULL},
-        {"NeedsMiniGamesDialog", "Sweet jumping monkeys! I just unlocked all the mini-games by defeating Book 2!", "Click on the purple hut to play one!",
-         "I also unlocked all the mini-games! Click the purple hut to play one!"},
-        {"NeedsArenaDialog", "Great dancing dingos! I just unlocked the Arena by completing Book 3 of Adventure mode!",
-         "Click the Arena icon to challenge the bosses to a fast-paced battle of literary proportions!", "Woo! I also opened up the Arena, for some fast-paced action against the bosses!"},
-        {"NeedsExpansionBossDialog", "I just added some bosses to battle in the Arena!", "Click the Arena icon to challenge them!", "I have also added some bosses to battle in the Arena!"},
-        {"NeedsMPDialog", "I just unlocked the 'Clips and Giggles' feature after beating the Arena!", "Click the film reel icon to view all the movie clips and hear all the game music!", NULL},
-        {NULL, NULL, NULL, NULL}};
+    static const struct { const char *key, *a, *b, *also; } an[] = {      /* the lines: eng_text IDs (tools/exe_text.py), our wording as the fallback */
+        {"NeedsBestiaryDialog", "ann_tome_a", "ann_tome_b", NULL}, {"NeedsMiniGamesDialog", "ann_mg_a", "ann_mg_b", "ann_mg_also"},
+        {"NeedsArenaDialog", "ann_arena_a", "ann_arena_b", "ann_arena_also"}, {"NeedsExpansionBossDialog", "ann_exp_a", "ann_exp_b", "ann_exp_also"},
+        {"NeedsMPDialog", "ann_mp_a", "ann_mp_b", NULL}, {NULL, NULL, NULL, NULL}};
+    static const char *const fb[][3] = {{"Book 1 done: the Tome of Knowledge is open.", "The book icon on the main menu opens it.", NULL},
+        {"Book 2 done: the mini-games are open.", "The hut on the main menu opens them.", "The mini-games are open too."},
+        {"Book 3 done: the Arena is open.", "The Arena icon on the main menu opens it.", "The Arena is open too."},
+        {"New bosses are waiting in the Arena.", "The Arena icon on the main menu opens it.", "New bosses are waiting in the Arena too."},
+        {"Arena beaten: Clips and Giggles is open.", "The film reel on the main menu opens it.", NULL}};
     Value pages[8]; int np = 0;
     for (int i = 0; an[i].key; i++) {
         Value v = table_gets(store(), an[i].key);
         if (!(v.t == T_BOOL && v.v.b)) continue;
-        if (np == 0 || !an[i].also) { pages[np++] = vstr(vm_cstr(an[i].a)); pages[np++] = vstr(vm_cstr(an[i].b)); }
-        else pages[np++] = vstr(vm_cstr(an[i].also));
+        if (np == 0 || !an[i].also) { pages[np++] = vstr(vm_cstr(eng_text(an[i].a, fb[i][0]))); pages[np++] = vstr(vm_cstr(eng_text(an[i].b, fb[i][1]))); }
+        else pages[np++] = vstr(vm_cstr(eng_text(an[i].also, fb[i][2])));
         table_sets(L, store(), an[i].key, vbool(0));
         eng_log("main menu: %s", an[i].key);
         if (np > 6) break;

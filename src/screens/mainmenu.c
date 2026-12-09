@@ -34,7 +34,7 @@ static const Button B[MM_COUNT] = {
 #define NAME_BASE 192
 #define LINK_CX 401             /* 313 + 176 / 2; the bubble spans x 286..516 */
 #define LINK_BASE 212
-#define LINK_TEXT "(Click here to change users)"
+#define LINK_TEXT eng_text("change_user", "(Change user)")
 
 const char *mm_name(int b) { return b >= 0 && b < MM_COUNT ? B[b].name : "none"; }
 

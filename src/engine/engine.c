@@ -1186,6 +1186,26 @@ static Value app_object(void) {
 }
 
 static unsigned char *read_hook(const char *rel, size_t *len) { return fs_read(rel, len); }
+/* ---- the text the original's C++ side drew (menus, dialogs, Hall of Fame defaults). None of it is in this source: tools/exe_text.py finds each line
+ * in the player's own exe (by hash) and writes properties/exetext.txt ("ID<TAB>text") into the overlay. Without that file the fallback is shown. ---- */
+static char *g_xt_buf; static char *g_xt_id[128], *g_xt_tx[128]; static int g_xt_n, g_xt_loaded;
+const char *eng_text(const char *id, const char *fallback) {
+    if (!g_xt_loaded) {
+        g_xt_loaded = 1;
+        size_t n = 0; unsigned char *t = fs_read("properties/exetext.txt", &n);
+        if (t && (g_xt_buf = (char *)malloc(n + 1)) != NULL) {
+            memcpy(g_xt_buf, t, n); g_xt_buf[n] = 0;
+            for (char *q = strtok(g_xt_buf, "\r\n"); q && g_xt_n < 128; q = strtok(NULL, "\r\n")) {
+                char *tab = strchr(q, '\t');
+                if (tab) { *tab = 0; g_xt_id[g_xt_n] = q; g_xt_tx[g_xt_n++] = tab + 1; }
+            }
+        }
+        free(t);
+    }
+    for (int i = 0; i < g_xt_n; i++) if (!strcmp(g_xt_id[i], id)) return g_xt_tx[i];
+    return fallback;
+}
+
 
 /* a global that is not there: resource constants (IMAGE_, SOUND_, FONT_, MUSIC_ ...) asked for in another case resolve to the manifest's uppercase
  * name (treasures/ArtemisBow.lua builds "IMAGE_TREASURE_" .. book .. "_" .. n .. "_sml"; resources.xml has TREASURE_1_1_SML with idprefix IMAGE_, and the

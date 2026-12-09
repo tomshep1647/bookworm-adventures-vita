@@ -1,10 +1,8 @@
 /* users.inc - the users (T38), included by engine.c after reallyquit.inc (uses draw_nine, draw_button3, bm_text, opt_text_left, opt_blit_centred).
  *
  * The C++ main menu kept a users folder (exe strings: "users/<name>.bwa" (a wildcard), "users/%s.bwa") with one profile per user; the menu's "(Click here to change
- * users)" opens "SELECT A USER" (the owner's frame reference/native/User_menu.png) with NEW, DELETE, OK, CANCEL. Exe strings used here: "(Add A New User)",
- * "Welcome to the world of Bookworm Adventures! Enter your name so we can record your travels:", "You can't have a blank name.", "You can't have your
- * name be all spaces.", "Oops! The user name "%s" is already being used. Please choose a unique name.", "Are you sure you wish to delete all saved game
- * information for user "%s"? You can't undo this action.", "ARE YOU SURE?", "CANCEL". Images: IMAGE_DIALOG, IMAGE_DIALOG_BUTTON, IMAGE_DIALOG_BANNER_NEWUSER,
+ * users)" opens "SELECT A USER" (the owner's frame reference/native/User_menu.png) with NEW, DELETE, OK, CANCEL. The dialog lines (welcome, blank name,
+ * all spaces, name taken) come from the exe at runtime: eng_text IDs user_welcome, user_blank, user_spaces, user_taken (tools/exe_text.py). Images: IMAGE_DIALOG, IMAGE_DIALOG_BUTTON, IMAGE_DIALOG_BANNER_NEWUSER,
  * IMAGE_DIALOG_USER_ENTRY. Measured on the frame (800x600): the box (ribbon x 205..595 from y 105, frame x 227..572 down to y 490), the title centred at
  * (400,130) in FONT_LARGE_OUTLINE (its width matches), the list x 252..546, y 180..380 (dark, a 1 px black border), rows 20 px, the selected one red with
  * the name in yellow FONT_MEDIUM_BOLD; buttons 148 wide at x 242 / 410, y 399 and 446.
@@ -100,10 +98,14 @@ static void um_new_open(void) {
 static void um_new_ok(void) {
     const char *e = g_um_entry; int spaces = 1;
     for (const char *q = e; *q; q++) if (*q != ' ') spaces = 0;
-    if (!e[0]) { snprintf(g_um_problem, sizeof g_um_problem, "You can't have a blank name."); return; }
-    if (spaces) { snprintf(g_um_problem, sizeof g_um_problem, "You can't have your name be all spaces."); return; }
+    if (!e[0]) { snprintf(g_um_problem, sizeof g_um_problem, "%s", eng_text("user_blank", "Please enter a name.")); return; }
+    if (spaces) { snprintf(g_um_problem, sizeof g_um_problem, "%s", eng_text("user_spaces", "A name needs more than spaces.")); return; }
     for (int i = 0; i < g_um_n; i++)
-        if (!um_icmp(g_um[i].name, e)) { snprintf(g_um_problem, sizeof g_um_problem, "Oops! The user name \"%s\" is already being used. Please choose a unique name.", e); return; }
+        if (!um_icmp(g_um[i].name, e)) {     /* the line has one %s for the name: spliced, never used as a format */
+            const char *t = eng_text("user_taken", "The name \"%s\" is taken. Please choose another."), *ps = strstr(t, "%s");
+            if (ps) snprintf(g_um_problem, sizeof g_um_problem, "%.*s%s%s", (int)(ps - t), t, e, ps + 2); else snprintf(g_um_problem, sizeof g_um_problem, "%s", t);
+            return;
+        }
     int k = g_um_n++;
     snprintf(g_um[k].name, sizeof g_um[0].name, "%s", e);
     char hex[2 * UM_NAME + 1]; int o = 0;
@@ -267,7 +269,7 @@ void eng_users_draw(struct Painter *pt) {
         }
     } else if (g_um_state == UM_NEW) {
         opt_blit_centred(pt, g_um_welcome ? "IMAGE_DIALOG_BANNER_WELCOME" : "IMAGE_DIALOG_BANNER_NEWUSER", 400, 130);
-        um_wrap(pt, "FONT_MEDIUM", "Welcome to the world of Bookworm Adventures! Enter your name so we can record your travels:", 400, 200, 280, 18, ink);
+        um_wrap(pt, "FONT_MEDIUM", eng_text("user_welcome", "Enter your name:"), 400, 200, 280, 18, ink);
         opt_blit_centred(pt, "IMAGE_DIALOG_USER_ENTRY", 400, 328);
         {   char shown[UM_NAME + 2]; snprintf(shown, sizeof shown, "%s%s", g_um_entry, (g_um_ticks / 30) & 1 ? "_" : "");
             bm_text(pt, "FONT_LARGE", shown, 400, 328, (Rgba){0, 0, 0, 255}); }

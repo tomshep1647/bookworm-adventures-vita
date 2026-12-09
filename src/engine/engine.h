@@ -100,6 +100,7 @@ int eng_reallyquit_take_quit(void);                  /* 1 once after Quit was ch
 extern const char *eng_users_dir;                   /* T38: the users' folder (Vita: ux0:data/bookworm); NULL = one profile in memory (the tests) */
 void eng_users_load(void);                           /* the list; sets eng_profile_file to the current user's; before eng_boot */
 const char *eng_users_current_name(void);
+const char *eng_text(const char *id, const char *fallback); /* the original's menu/dialog line ID from properties/exetext.txt (tools/exe_text.py); fallback if absent */
 void eng_users_open(void);                           /* "SELECT A USER" (users.inc); drawn and fed like Options */
 int eng_users_active(void);
 void eng_users_draw(struct Painter *pt);

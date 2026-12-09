@@ -460,7 +460,7 @@ check(re.search(r"^map: DoCSToGameTransition: chapter 4", out43c, re.M) is not N
 check(re.search(r"MISSING native|^FAIL", out43c, re.M) is None, "T43: no missing native or script error through Letter Rip")
 # T46. The Hall of Fame: SECTION spelled and attacked (the scripts record it in TopWordsEverSpelled and WordLengthsEverSpelled), then the Hall of Fame: Lex's
 #      word heads the Top 10 Words over the exe's defaults (ROBOTS 6 the longest); the power rating by the exe's formula (avg length * 100 + XPLevel
-#      - 10 * TotalDeaths: 700 + 3 - 10 = 693, grade cel 10 = A++) heads the ratings over Tysen's 600 and is written to HOFPower; the pages by the pad.
+#      - 10 * TotalDeaths: 700 + 3 - 10 = 693, grade cel 10 = A++) heads the ratings over the top default's 600 and is written to HOFPower; the pages by the pad.
 cl46, _ = clicks("DESCRIPTIONAMLKU", "SECTION")
 out46 = run("DESCRIPTIONAMLKU", "eval gBattleEngine.mEnemyPtr:SetHealth(40, 40);" + cl46 + ";key enter;wait 6;eval profile.Set('XPLevel', 3);eval profile.Set('TotalDeaths', 1);"
             "hof;hofkey right;hofkey r;eval return profile.Get('HOFPower');hofkey circle")

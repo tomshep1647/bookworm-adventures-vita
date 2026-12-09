@@ -58,8 +58,7 @@ static char g_aw_stat[5][40]; static int g_aw_first, g_aw_on, g_aw_have;   /* th
 static void aw_text(void) {
     static const char *const lab[5] = {"Time To Clear", "Potions Left", "Words Spelled", "Final Level", "Average Word Length"};
     char t[900]; int o = 0;
-    if (g_aw_first) o += snprintf(t + o, sizeof t - o, "^7d5732^By defeating Arena Mode you have unlocked the ^f15022^'Clips and Giggles'^7d5732^ feature. "
-                                  "Click on the ^f15022^film reel ^7d5732^icon from the ^f15022^main menu!%s", g_aw_have ? "\n\n" : "");
+    if (g_aw_first) o += snprintf(t + o, sizeof t - o, "%s%s", eng_text("arena_unlock", "Clips and Giggles is now open: the film reel on the main menu."), g_aw_have ? "\n\n" : "");
     for (int i = 0; g_aw_have && i < 5 && o < (int)sizeof t - 80; i++) o += snprintf(t + o, sizeof t - o, "^7d5732^%s: ^000000^%s\n", lab[i], g_aw_stat[i]);
     free(g_sd.text); g_sd.text = strdup(t);
     sd_layout();
@@ -70,7 +69,7 @@ static int a_DoArenaWinDialog(VM *Lx, Value *a, int n) {
     free(g_sd.text);
     memset(&g_sd, 0, sizeof g_sd);
     g_sd.active = 1; g_sd.down = -1;
-    snprintf(g_sd.title, sizeof g_sd.title, "You've defeated Arena Mode!");
+    snprintf(g_sd.title, sizeof g_sd.title, "%s", eng_text("arena_title", "Arena complete!"));
     snprintf(g_sd.cb, sizeof g_sd.cb, "%s", cb ? cb : "");
     snprintf(g_sd.banner, sizeof g_sd.banner, "IMAGE_ARENA_WIN_BANNER");
     snprintf(g_sd.ok_label, sizeof g_sd.ok_label, "Continue");

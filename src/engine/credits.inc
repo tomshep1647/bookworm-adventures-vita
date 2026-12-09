@@ -219,7 +219,7 @@ static void credits_draw(Painter *pt) {
             cr_text(pt, "FONT_LARGE", e->name, (int)e->nx, (int)e->ny, (Rgba){255, 255, 255, 255}, e->alpha * pa / 255);
         }
     }
-    hof_text(pt, "FONT_MEDIUM", "(Click anywhere to skip.)", 400, 534, 0, (Rgba){160, 160, 160, 255});
+    hof_text(pt, "FONT_MEDIUM", eng_text("click_skip", "(Tap to skip)"), 400, 534, 0, (Rgba){160, 160, 160, 255});
     curtain_draw(pt);
 }
 static void credits_input(void) { if (g_cr_on && !g_quitting) credits_end("skipped (a click)"); }

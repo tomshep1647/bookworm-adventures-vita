@@ -1,17 +1,15 @@
 /* hof.inc - the Hall of Fame (T46; included into engine.c after cutscene.inc). C++ in the original (class Sexy::HallOfFame; no script draws it).
  * Evidence: the owner's frames reference/native/Hall of Fame/{Adventure,Arena,MiniGame}HOF.png (800x600), data/hof_{adventure,arena,mg}.xml (the layout), and the
  * exe (the owner allows reading it; the real program is a second PE inside BookwormAdventures.exe, at file offset 0x911a1; addresses below are in it):
- *  - Top 10 Words: every user's profile TopWordsEverSpelled ({mValue = the length, mWord}) with ten defaults (0x460f20: ROBOTS/Architekt 6, CRAZY/Ticus,
- *    VEGAN/Isaac, CIVET/MikeR, NEURO/Andrea, GAMES/PopCap, PANTS/Shawn 5, SPAZ/Tommy 4, MAC/Chad, TOP/Sukhtek 3), longest first.
+ *  - Top 10 Words: every user's profile TopWordsEverSpelled ({mValue = the length, mWord}) with ten defaults (0x460f20: word/name pairs, lengths 6 to 3;
+ *    the text via eng_text hof_word0.. / hof_wname0..), longest first.
  *  - Power Rating: per user (0x462b00) power = (int)(avg * 100 + XPLevel - 10 * TotalDeaths), avg = the mean length of WordLengthsEverSpelled ({mLength,
- *    mFreq}, lengths below 17), XPLevel 1 and TotalDeaths 0 when missing; written back as the profile's HOFPower. Defaults (0x4624c0): Tysen 600, Julie 550,
- *    Tessa 500, Dan 450, Esmo 400, Justin 350, Komai 300, Sara 200, Steve 100, Russ 0. The grade (0x463050): IMAGE_HOF_POWER_RATING cel 0 below 100, 1 below
- *    200, 2 below 300, then one cel per 50 up to 11 at 700 and over (F F+ D D+ C C+ B B+ A A+ A++ A+++). The owner's frame agrees (Tysen A+, Komai D+).
+ *    mFreq}, lengths below 17), XPLevel 1 and TotalDeaths 0 when missing; written back as the profile's HOFPower. Defaults (0x4624c0): ten names (eng_text
+ *    hof_power0..) with 600, 550, 500, 450, 400, 350, 300, 200, 100, 0. The grade (0x463050): IMAGE_HOF_POWER_RATING cel 0 below 100, 1 below
+ *    200, 2 below 300, then one cel per 50 up to 11 at 700 and over (F F+ D D+ C C+ B B+ A A+ A++ A+++). The owner's frame agrees (the first default A+, the seventh D+).
  *  - Arena (the owner: the arena itself is left out; the page shows what the profiles hold): Boss Achievement TM_Top10Times ({mTime in 1/100 s, mStage}) with
- *    defaults Bill 120000/11, Steve 102000/10, Walter 89000/9, Matt 72000/8, Rich 60000/7, Ben 39000/5, Brian 30000/4, Jason 21000/3, John 12000/2,
- *    Shanon 6000/1; the boss from main.GetArenaBossNameFromStageNum / GetArenaImageStrFromStageNum / GetArenaCelFromStageNum. Skill Rating TM_Top10Bonuses
- *    ({mXP, mNumBonuses}) with defaults DRoberts 100/5, Dave Haas 90/2, James 80/0, Kathy 70/1, Hans 60/6, Rachael 50/2, Charlie 40/1, Dennis 30/0,
- *    Nick 20/4, Chako 10/3.
+ *    ten defaults (eng_text hof_boss0..; times and stages in the table below); the boss from main.GetArenaBossNameFromStageNum / GetArenaImageStrFromStageNum / GetArenaCelFromStageNum. Skill Rating TM_Top10Bonuses
+ *    ({mXP, mNumBonuses}) with ten defaults (eng_text hof_skill0..; values in the table below).
  *  - Mini-games: per MINIGAME_REG_TABLE entry (mBannerImage, mClass) the users' Best<Class>Score ({mScore, mWords}, the scripts keep 10) with ten "Adventurer"
  *    defaults (1000..100 by 100, words 5 5 4 4 3 3 2 2 1 1, the owner's frame).
  * After a game from the hut (gCApp:DoHighScoreScreenFromMG) the Mini-Games page comes up with Main Menu and Play Again (the layout's MultiMMBtn / MultiPlayBtn).
@@ -126,18 +124,20 @@ static void hof_collect(void) {
         }
     }
     table_sets(L, L->registry, "eng_hof_prof", NILV);
-    static const struct { const char *w, *n; } dw[] = {{"ROBOTS", "Architekt"}, {"CRAZY", "Ticus"}, {"VEGAN", "Isaac"}, {"CIVET", "MikeR"}, {"NEURO", "Andrea"},
-        {"GAMES", "PopCap"}, {"PANTS", "Shawn"}, {"SPAZ", "Tommy"}, {"MAC", "Chad"}, {"TOP", "Sukhtek"}};
-    for (int i = 0; i < 10 && nw < HOF_CAND; i++) hof_set(&cw[nw++], dw[i].n, dw[i].w, (int)strlen(dw[i].w), 0);
-    static const char *const dp[] = {"Tysen", "Julie", "Tessa", "Dan", "Esmo", "Justin", "Komai", "Sara", "Steve", "Russ"};
+    /* the default rows: the original's names and words come from the exe at runtime (eng_text IDs hof_word0.., hof_wname0.., hof_power0.., hof_boss0..,
+     * hof_skill0..; tools/exe_text.py); fallback "Adventurer" and our own words */
+    char id[24];
+    static const char *const fbw[] = {"BOOKWORM", "LIBRARY", "LETTER", "STORY", "PAGES", "WORDS", "READ", "TALE", "INK", "PEN"};
+    for (int i = 0; i < 10 && nw < HOF_CAND; i++) {
+        snprintf(id, sizeof id, "hof_word%d", i); const char *w = eng_text(id, fbw[i]);
+        snprintf(id, sizeof id, "hof_wname%d", i); hof_set(&cw[nw++], eng_text(id, "Adventurer"), w, (int)strlen(w), 0);
+    }
     static const int dpv[] = {600, 550, 500, 450, 400, 350, 300, 200, 100, 0};
-    for (int i = 0; i < 10 && np < HOF_CAND; i++) hof_set(&cp[np++], dp[i], NULL, dpv[i], 0);
-    static const char *const db[] = {"Bill", "Steve", "Walter", "Matt", "Rich", "Ben", "Brian", "Jason", "John", "Shanon"};
+    for (int i = 0; i < 10 && np < HOF_CAND; i++) { snprintf(id, sizeof id, "hof_power%d", i); hof_set(&cp[np++], eng_text(id, "Adventurer"), NULL, dpv[i], 0); }
     static const int dbt[] = {120000, 102000, 89000, 72000, 60000, 39000, 30000, 21000, 12000, 6000}, dbs[] = {11, 10, 9, 8, 7, 5, 4, 3, 2, 1};
-    for (int i = 0; i < 10 && nb < HOF_CAND; i++) hof_set(&cb[nb++], db[i], NULL, dbs[i], dbt[i]);
-    static const char *const ds[] = {"DRoberts", "Dave Haas", "James", "Kathy", "Hans", "Rachael", "Charlie", "Dennis", "Nick", "Chako"};
+    for (int i = 0; i < 10 && nb < HOF_CAND; i++) { snprintf(id, sizeof id, "hof_boss%d", i); hof_set(&cb[nb++], eng_text(id, "Adventurer"), NULL, dbs[i], dbt[i]); }
     static const int dsx[] = {100, 90, 80, 70, 60, 50, 40, 30, 20, 10}, dsb[] = {5, 2, 0, 1, 6, 2, 1, 0, 4, 3};
-    for (int i = 0; i < 10 && ns < HOF_CAND; i++) hof_set(&cs[ns++], ds[i], NULL, dsx[i], dsb[i]);
+    for (int i = 0; i < 10 && ns < HOF_CAND; i++) { snprintf(id, sizeof id, "hof_skill%d", i); hof_set(&cs[ns++], eng_text(id, "Adventurer"), NULL, dsx[i], dsb[i]); }
     for (int g = 0; g < g_hof.ngames; g++) for (int i = 0; i < 10 && nm[g] < HOF_CAND; i++) hof_set(&cm[g][nm[g]++], "Adventurer", NULL, 1000 - 100 * i, 5 - i / 2);
     hof_top(cw, nw, g_hof.words, &g_hof.nwords, 0);
     hof_top(cp, np, g_hof.power, &g_hof.npower, 0);

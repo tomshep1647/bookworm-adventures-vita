@@ -152,6 +152,7 @@ overlay: $(B)/restest
 	mkdir -p $(B)/overlay/properties
 	[ ! -f input/BookwormAdventures.exe ] || python3 tools/exe_letterfreq.py input/BookwormAdventures.exe $(B)/overlay/properties/letterfreq.txt
 	[ ! -f input/BookwormAdventures.exe ] || python3 tools/exe_loadtips.py input/BookwormAdventures.exe $(B)/overlay/properties/loadingtips.txt
+	[ ! -f input/BookwormAdventures.exe ] || python3 tools/exe_text.py input/BookwormAdventures.exe $(B)/overlay/properties/exetext.txt
 	$(B)/restest $(if $(wildcard input/main.pak),input/main.pak,$(B)/extracted) $(B)/overlay | grep -E '^(overlay|images|timing|FAIL|[0-9]+ passed)'
 
 test: all

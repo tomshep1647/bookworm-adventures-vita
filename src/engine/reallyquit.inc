@@ -45,7 +45,7 @@ void eng_reallyquit_draw(struct Painter *pt) {
     if (w) pt->blit(pt, "IMAGE_MM_REALLY_QUIT_WEEPY", w, 0, 0, w->w, w->h, 407 - w->w / 2, 40, NULL);
     draw_nine(pt, "IMAGE_DIALOG", 200, 300, 432, 210);
     opt_blit_centred(pt, "IMAGE_MM_REALLY_QUIT_BANNER", 407, 345);
-    bm_text(pt, "FONT_MEDIUM", "Quit? Can you really say no to such an adorable face?", 412, 415, (Rgba){26, 18, 8, 255});
+    bm_text(pt, "FONT_MEDIUM", eng_text("quit_text", "Really quit?"), 412, 415, (Rgba){26, 18, 8, 255});
     static const char *const lab[2] = {"Quit", "Play!"};
     for (int i = 0; i < 2; i++) {
         int bx, by, bw, bh; rq_button_rect(i, &bx, &by, &bw, &bh);
