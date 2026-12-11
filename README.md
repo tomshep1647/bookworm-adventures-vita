@@ -25,47 +25,40 @@ automated tests, so expect the odd bug there.
 ## What you need
 
 - **A hacked Vita:** HENkaku or h-encore with taiHEN. No extra plugins are needed.
-- **Your own copy of Bookworm Adventures Deluxe for Windows:** it must be the original 2006 release, not Volume 2.
-  From its install folder you need `main.pak`, `BookwormAdventures.exe` and the cutscene files `intro.swf`,
-  `Book2Intro.swf`, `Book3Intro.swf` and `Book3End.swf`.
-- **A Linux PC, or WSL2 on Windows,** to build the VPK and convert the data.
-
-## Building
-
-1. **Install the tools on the PC:**
-   ```sh
-   # Ubuntu / Debian
-   sudo apt install build-essential python3 libopenjp2-tools ffmpeg libsdl2-dev
-   ```
-   You also need [VitaSDK](https://vitasdk.org) with its `sdl2` package, installed with `vdpm`.
-2. **Copy your game files** into `input/`: `main.pak`, `BookwormAdventures.exe` and the four `.swf` files.
-3. **Build:**
-   ```sh
-   make extract     # unpack main.pak into build/extracted
-   make overlay     # convert what the Vita can't read directly (JPEG 2000 images, the tracker music, text from the exe)
-   make cutscenes   # render the Flash cutscenes to H.264 videos
-   make test        # optional: the test suite
-   make vita        # build/vita/bookworm-test.vpk
-   ```
-
-What each step makes:
-- **`make extract`** writes the pak's files into `build/extracted`.
-- **`make overlay`** writes PNGs, OGG music and a text file into `build/overlay`. It needs `ffmpeg` with libopenmpt
-  (Ubuntu's build has it).
-- **`make cutscenes`** writes H.264 videos into `build/overlay`.
-- **`make vita`** writes the VPK. If `BookwormAdventures.exe` is in `input/`, the app's icon and LiveArea are made
-  from the game's own art.
+- **Your own copy of Bookworm Adventures Deluxe for Windows:** the original 2006 release, not Volume 2. From its
+  install folder you need:
+  - `main.pak`
+  - `BookwormAdventures.exe` (for the menu text)
+  - the cutscene files `intro.swf`, `Book2Intro.swf`, `Book3Intro.swf` and `Book3End.swf` (optional: without them the
+    cutscenes are skipped)
+- **A Linux PC, or WSL2 on Windows,** for a one-time data step. The Vita can't read some of the game's files directly
+  (JPEG 2000 images, tracker music, Flash cutscenes), so the PC converts them once.
 
 ## Installing
 
-1. Install `build/vita/bookworm-test.vpk` with VitaShell.
-2. Copy to the Vita (VitaShell's FTP or USB mode works):
-   - `input/main.pak` to `ux0:data/bookworm/main.pak`
-   - the contents of `build/overlay/` to `ux0:data/bookworm/overlay/`
-3. Launch **Bookworm Adventures Deluxe** from the LiveArea.
+1. **Install the app:** download `BookwormAdventuresVita.vpk` from the
+   [Releases](../../releases) page and install it with VitaShell.
+2. **Prepare the data on the PC** (one time):
+   ```sh
+   sudo apt install build-essential python3 libopenjp2-tools ffmpeg     # Ubuntu / Debian / WSL2
+   git clone https://github.com/tomshep1647/bookworm-adventures-vita
+   cd bookworm-adventures-vita
+   # copy main.pak, BookwormAdventures.exe and the .swf files from your game folder into input/
+   make
+   make vita-data
+   ```
+   This makes the folder `build/vita-data/bookworm/`, which contains `main.pak` and `overlay/`.
+3. **Copy that `bookworm` folder** to `ux0:data/` on the Vita, so you end up with `ux0:data/bookworm/main.pak`.
+   VitaShell's FTP or USB mode both work.
+4. **Launch Bookworm Adventures Deluxe** from the LiveArea.
 
 Saves and the log are kept in `ux0:data/bookworm/`. If something goes wrong, `ux0:data/bookworm/log.txt` says what
 happened.
+
+### Building the VPK yourself
+
+You need [VitaSDK](https://vitasdk.org) with its `sdl2` package, installed with `vdpm`. Then run
+`make vita RELEASE=1`. The VPK is written to `build/vita/bookworm-test.vpk`. `make test` runs the test suite.
 
 ## Controls
 

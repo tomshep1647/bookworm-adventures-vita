@@ -261,10 +261,16 @@ $(VB)/param.sfo: $(VB)/name.stamp
 VITA_EXE := input/BookwormAdventures.exe
 VITA_LA  := $(VB)/sce_sys
 VITA_LA_FILES := icon0.png livearea/contents/bg.png livearea/contents/startup.png livearea/contents/template.xml
+# Otherwise, and always with RELEASE=1 (the public VPK), our own icon and LiveArea from src/vita/livearea (tools/public_livearea.sh): nothing from the game.
+VITA_PUB := src/vita/livearea
+VITA_LA_DEP  := $(VITA_PUB)/icon0.png
+VITA_LA_ARGS := -a $(VITA_PUB)/icon0.png=sce_sys/icon0.png $(foreach f,bg.png startup.png template.xml,-a $(VITA_PUB)/$(f)=sce_sys/livearea/contents/$(f))
+ifeq ($(RELEASE),)
 ifneq ($(wildcard $(VITA_EXE)),)
 ifneq ($(wildcard build/overlay/images/mainmenu/mainmenu_bg.png),)
 VITA_LA_DEP  := $(VITA_LA)/icon0.png
 VITA_LA_ARGS := $(foreach f,$(VITA_LA_FILES),-a $(VITA_LA)/$(f)=sce_sys/$(f))
+endif
 endif
 endif
 $(VITA_LA)/icon0.png: tools/vita_livearea.sh src/vita/livearea/template.xml $(VITA_EXE)
@@ -278,3 +284,16 @@ vita-preview: $(RESSRC) src/vita/*.c src/vita/*.h | $(B)
 	$(CC) $(CFLAGS) -std=gnu99 -D_DEFAULT_SOURCE -Isrc/res -Isrc/vita -Ithird_party/stb -I$(VFONT_DIR) \
 	  $(RESSRC) src/vita/swfb.c src/vita/font8x8.c src/vita/viewer.c src/vita/applog.c src/vita/preview_pc.c -o $(B)/vita-preview -lm
 	$(B)/vita-preview $(if $(wildcard input/main.pak),input,$(B)/extracted) $(B)/vita-preview.ppm
+
+# The data for the Vita in one step, from the player's own copy in input/ (main.pak, BookwormAdventures.exe, the four .swf cutscenes):
+# build/vita-data/bookworm/ holds main.pak and overlay/; copy that folder to ux0:data/ on the Vita. Never shared: it is the game's data.
+.PHONY: vita-data
+vita-data:
+	@test -f input/main.pak || { echo "vita-data: put your game's main.pak (and BookwormAdventures.exe and the .swf files) into input/ first"; exit 1; }
+	$(MAKE) extract
+	$(MAKE) overlay
+	@if ls input/*.swf >/dev/null 2>&1; then $(MAKE) cutscenes; else echo "vita-data: no .swf files in input/: the cutscenes will be skipped"; fi
+	rm -rf $(B)/vita-data && mkdir -p $(B)/vita-data/bookworm
+	cp input/main.pak $(B)/vita-data/bookworm/
+	cp -r $(B)/overlay $(B)/vita-data/bookworm/overlay
+	@echo "vita-data: done. Copy the folder $(B)/vita-data/bookworm to ux0:data/ on your Vita (so you have ux0:data/bookworm/main.pak)."
