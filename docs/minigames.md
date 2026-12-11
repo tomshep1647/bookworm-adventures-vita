@@ -48,7 +48,7 @@ the tiles (gTileEngine:Draw), DrawAboveTiles, Submit, Menu, DrawOverlay, hints, 
 Arrow hints (the tutorial's "Hint!" bubbles) are drawn in mini-games from IMAGE_HINT_ARROW_* (measured on the owner's MiniGame1LetterRip.png); a click closes the
 top one and calls its callback. The end: MiniGame:MouseDown -> DoCurtainTransition(true, "gMiniGame:Cleanup") -> ReturnToChapterSelect(true) -> the map (the host
 leaves mini-game mode), then the opening's callback MiniGame.DoConvPanel (Moxie's line). attack_test 2v'.
-Ran on the Vita (driven by the agent, 2026-11-25, scripts/vita_agent_test.sh --start 100:1 --minigame, a fresh profile): Letter Rip on PLANETS, the welcome, three hints
+Ran on the Vita (driven by the agent, 2026-11-25, the device test loop (not in this repo), a fresh profile): Letter Rip on PLANETS, the welcome, three hints
 closed by taps, the countdown, LATENS tapped in and submitted with Square (listed, the first prize lit, the clock at 36), the clock run out, "Well Done!" with two
 potions, a tap, the map with Moxie's line. Found there: the clock ran below zero when the debug start skipped enabling the mini-game (fixed: the debug start enables it).
 Word Master and Link 'n Spell ran on the Vita too (driven by the agent, 2026-11-25, --start 1:200:1 / 1:300:1 --minigame): Word Master TABER then SHINY (the
@@ -62,7 +62,7 @@ IMAGE_MINIMENU_TITLE, "Welcome back, <user>!", "Choose a mini-game to continue!"
 the background's lower panel (ours, TODO(verify): no frame of the original's hut yet). A game: the curtain, a fresh engine, main.StartMinigameFromMainMenu(class)
 (unlocked mode: the "helpful tooltips?" question, score and multipliers); its end: gCApp:UnlockedMiniGameComplete -> the curtain -> gMiniGame:Cleanup ->
 gCApp:DoHighScoreScreenFromMG (the high-score screen is not built) -> the hut again. Debug mode (Select) + Square on the main menu unlocks it (device tests).
-Ran on the Vita (driven by the agent, scripts/vita_agent_test.sh --hut): the hut, Letter Rip from it (STROLLING, ROLLINGS for 800 points), the clock out, a tap,
+Ran on the Vita (driven by the agent, the device test loop (not in this repo)): the hut, Letter Rip from it (STROLLING, ROLLINGS for 800 points), the clock out, a tap,
 the hut again. attack_test 2v5. Not built: the floating bonus text (AddBonusText), the high-score screen.
 
 ## Plan (one step per commit, PC test first, then the Vita)
@@ -72,13 +72,13 @@ the hut again. attack_test 2v5. Not built: the floating bonus text (AddBonusText
 4. [done 2026-11-25, PC] Word Master (GridGetTile on the pool, tile SetXY, tiles drawn in batches of 16), then Link 'n Spell (no new natives). Each book
    has all three (Book:AddMiniGame(n, ...) numbers them 100 * n: Book 1 = Letter Rip 100, Word Master 200, Link 'n Spell 300). attack_test 2v'' and 2v4.
 5. The hut from the main menu (unlocked mode, layout_minihut.xml), high scores.
-Layout comes from the scripts and data; frames of the original (NEEDS_HUMAN A4) only refine it.
+Layout comes from the scripts and data; frames of the original, if any turn up, only refine it.
 
 ## The pad (2026-11-25, ours: the original was played with the mouse)
 minigame.inc "the pad in a mini-game": a cursor over the live tiles moved by position (the battle's frame), Down past the tiles = Submit (lit) or Menu,
 Up back. Cross: dialog / hint / the end scene's click anywhere / the button / a click on the tile; Circle: the word's last letter clicked away
 (mSelectedTiles, Word Master's current line); Triangle: the original's right click (MouseDown click_count -1, every game clears the word); Square: Submit.
 Greyed tiles (mDisabled) are skipped; the first press lands on the pool, not Word Master's given letter. attack_test 2v6.
-Ran on the Vita (driven by the agent, 2026-11-25, `scripts/vita_agent_test.sh --start 1:100:1 --minigame --pad`, buttons only): Letter Rip on SELECTION, Cross on
+Ran on the Vita (driven by the agent, 2026-11-25, the device test loop (not in this repo), buttons only): Letter Rip on SELECTION, Cross on
 the welcome and the three hints, Right/Cross picked S L E (the frame moved off each greyed letter), Circle took back E, Triangle cleared, Down to Menu
 (Submit grey), Up back, the clock out, Cross on the end scene -> the map.

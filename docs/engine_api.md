@@ -41,7 +41,7 @@ Limits of the method:
   - `sexy.DebugDialog`, `sexy.PrintConsole`, `sexy.PrintError`, `sexy.IncResLoadedCount`, `profile.GetName`;
   - the class names `sexy.Graphics`, `sexy.Widget`, `sexy.WidgetContainer`, `sexy.WidgetManager`.
   - Low priority.
-- **Correction to the earlier engine list (CLAUDE.md):**
+- **Correction to an earlier engine list:**
   - `WrapWidget` is Lua (`LuaApp.lua`), not engine.
   - `sexy.GetFilesInDirectory` is on the boot path: `main.LoadRequiredScripts` lists `scripts/packs/*.luc` and
     `scripts/books/*.LUC` with it and compares the results upper-cased with `"DEFAULT.LUC"`, so it returns bare file

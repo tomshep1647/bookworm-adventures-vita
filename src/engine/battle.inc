@@ -794,7 +794,7 @@ static void puzzle_ensure(const char *why) {
     }
     if (changed) { eng_battle_board(bd); eng_log("riddle: %d letter(s) placed for the answer %s (%s): %s", changed, w.v.s->s, why, bd); }
 }
-/* The submitted word (TASKS.md T1, the owner, 2026-11-19): it disappears when Attack is pressed (not drawn from the next frame, eng_battle_draw) and is not on
+/* The submitted word (the owner, 2026-11-19): it disappears when Attack is pressed (not drawn from the next frame, eng_battle_draw) and is not on
  * screen during Lex's attack. Its tiles are deleted here, when the attack is over (the BattleEngine leaves BE_ATTACK), and the board refills (M6).
  * Script evidence: no script draws or keeps the submitted tiles (BattleEngine:SubmitTiles only copies them into mSubmittedTileTables for scoring and the
  * profile's EnemyTopWords); the row was the C++ Board's. */
@@ -1083,7 +1083,7 @@ static void stun_dismiss(const char *how) {
     eng_log("stunned: the stun screen dismissed (%s): Lex's turn is skipped, the letters stay", how);
     tile_round("a lost turn");
 }
-/* one log line when the stun screen comes up (the device loop waits for it, scripts/vita_agent/battle_run.py) */
+/* one log line when the stun screen comes up (the device test loop waits for it) */
 static int g_stun_shown;
 static void stun_screen_tick(void) {
     int up = g_be_state == 2 && !g_submitted && !g_scrambling && player_stunned();
@@ -1110,7 +1110,7 @@ static int c_Scramble(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; boa
  * The C++ in-game menu (docs/engine_api.md: 6 in-game menu strings in the exe; reference/INDEX.md: "Menu" with Options / Quit To Main Menu / Return To Game,
  * and "Are you sure?" with YES / NO). Drawn from the pak's dialog parts: IMAGE_DIALOG (the box), IMAGE_DIALOG_BANNER_MENU / _RUSURE (the titles on its
  * ribbon), IMAGE_DIALOG_BUTTON (4 cels). The game is paused while it is open. TODO(verify) all placement, the fonts, the cel meanings (0 normal, 1 hover,
- * 2 pressed, 3 disabled) and the dimming: no frame of the original's menu yet (NEEDS_HUMAN). Options opens the Options dialog (options.inc, T36).
+ * 2 pressed, 3 disabled) and the dimming: no frame of the original's menu yet (an open question). Options opens the Options dialog (options.inc, T36).
  * Quit: the profile is saved, the curtain closes and the host goes back to the main menu (eng_battle_quit_wanted); Adventure then starts a fresh engine. */
 enum { BM_CLOSED, BM_MENU, BM_CONFIRM };
 static int g_bmenu_sel, g_bmenu_down = -1;
@@ -2078,7 +2078,7 @@ static int a_DoCurtainTransition(VM *Lx, Value *a, int n) {   /* (self, close, c
 static int a_DoingCurtainTransition(VM *Lx, Value *a, int n) { (void)Lx; (void)a; (void)n; return vm_ret(L, vbool(curtain_state() != CURTAIN_OPEN)); }
 /* gCApp:ReturnToChapterSelect(lexWon, fromOptions, dontPlayMusic, returningFromMM): the C++ swapped the battle screen for the map (BookManager's widget) and
  * called gBookManager:ReturnToChapterSelect with the same arguments. Both a win and a loss go to the map (map_enter, once the curtain is closed). A win
- * (the owner, 2026-11-21): the map, the hall of treasure, the next chapter (TASKS.md T10). A loss (the owner, 2026-11-25, replacing the restart of
+ * (the owner, 2026-11-21): the map, the hall of treasure, the next chapter. A loss (the owner, 2026-11-25, replacing the restart of
  * 2026-11-20): the map with the lost chapter still the one to pick (the script's ChapterCompleted(lex_won = false) leaves it open), then the hall. */
 static int g_rtcs_n;
 /* the board carries from a won chapter into the next (the owner, 2026-11-26): letters and gems, not ailments (smashed, locked, poison, fire). Kept outside
@@ -2492,7 +2492,7 @@ static int a_BreakupString(VM *Lx, Value *a, int n) {
  * Activate. A click (or Cross) shows the next page, then the next panel; after the last the callbacks fire (finished, generic completion, inactive: the order
  * is a guess) on the next update. Active() is true meanwhile; the board takes no input. The panel has no image in the pak: a box in the speaker's inner colour,
  * the portrait (200x200, IMAGE_TUT_PIC_*) on the `dir` side (1 = left, -1 = right, TODO(verify)), the text in FONT_HUGE, "(Click to continue.)" in the
- * continue colour. All placement TODO(verify): no frame of the original's panel yet (NEEDS_HUMAN). */
+ * continue colour. All placement TODO(verify): no frame of the original's panel yet (an open question). */
 #define CP_PANELS 16
 #define CP_PAGES 12
 typedef struct { int dir; Rgba inner, cont; int has_img; char *page[CP_PAGES]; int npage; } CPanel;

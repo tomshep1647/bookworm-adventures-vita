@@ -7,7 +7,7 @@
  * (400,130) in FONT_LARGE_OUTLINE (its width matches), the list x 252..546, y 180..380 (dark, a 1 px black border), rows 20 px, the selected one red with
  * the name in yellow FONT_MEDIUM_BOLD; buttons 148 wide at x 242 / 410, y 399 and 446.
  *
- * Ours (no frame of these yet, NEEDS_HUMAN A3): the New User dialog's layout (the banner, the welcome line wrapped, the entry box, OK / CANCEL, a problem
+ * Ours (no frame of these yet, an open question): the New User dialog's layout (the banner, the welcome line wrapped, the entry box, OK / CANCEL, a problem
  * shown in red under the box); the delete question with YES / NO; at most 10 users (the rows the list shows; the exe's MaxProfiles default is not known);
  * the last user can be deleted (DELETE is live with one user in the frame); then New User comes up as "Welcome" (IMAGE_DIALOG_BANNER_WELCOME) and cannot be cancelled. Storage: eng_users_dir/users.txt lists the users and their files; a user's profile is our profile format in
  * user_<name in hex>.dat (the first user, made from the single-profile builds, keeps profile.dat). Text comes from the host's text entry (the Vita's

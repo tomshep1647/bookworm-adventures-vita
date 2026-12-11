@@ -8,7 +8,7 @@
  * data/layout_bestiary.xml (MAIN at x 51, 698x587, IMAGE_SB_BGX; the list 280x289 at +25,+97 with the IMAGE_SB_CHARACTER / IMAGE_SB_AREA headers at
  * +25,+72 and +250,+72; the left stats box (IMAGE_UI_BOOK_END_STATS_BOX, 320x150 at +25,+385) with IMAGE_SB_CHARS_SEEN / _TREASURES / _GEMS / _SECRETS at
  * +5,+15/45/75/105 inside it; the portrait backdrop IMAGE_SB_STAGEBG at +365,+75; the right stats box 290x176 at +375 under the portrait (nudge -6); the
- * Continue button 244x52 centred under MAIN (nudge -40)). Ours, TODO(verify) against a frame (NEEDS_HUMAN A6): the list's font, colours and row height,
+ * Continue button 244x52 centred under MAIN (nudge -40)). Ours, TODO(verify) against a frame (an open question): the list's font, colours and row height,
  * the highlight (IMAGE_SB_HILIGHT_BAR) and the scroll arrows' places, the Continue button's art (IMAGE_SB_BUTTON_MENU, 4 cels) and label, the pad. */
 #define SB_MAXLINES 256
 #define SB_X 51

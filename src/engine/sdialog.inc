@@ -6,7 +6,7 @@
  *   (perhaps which button is the default); not used.
  * The text carries "^RRGGBB^" colour codes and '\n' (drawn with the shared word wrap, ww_layout).
  * Drawn from the game's dialog parts as the battle menu is (IMAGE_DIALOG nine-sliced, IMAGE_DIALOG_BUTTON); the box grows with the text. The placement, fonts and
- * colours are ours, TODO(verify) against a frame of the original (NEEDS_HUMAN). The game keeps updating behind it; only the input goes to the dialog.
+ * colours are ours, TODO(verify) against a frame of the original (an open question). The game keeps updating behind it; only the input goes to the dialog.
  * Pad (ours): Left/Right choose, Cross presses, Circle = NO (or OK). */
 #define SD_W 460
 #define SD_TEXT_W (SD_W - 90)

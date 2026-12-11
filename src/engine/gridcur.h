@@ -13,7 +13,7 @@ enum { GC_NONE, GC_LEFT, GC_RIGHT, GC_UP, GC_DOWN };
 int gridcur_move(const unsigned char *occ, int w, int h, int cur, int dir);       /* the new cell, or cur */
 int gridcur_nearest(const unsigned char *occ, int w, int h, int from, int lastdir); /* from itself if it is occupied; -1 on an empty board */
 
-/* Focus on the buttons below the grid (TASKS.md T2). A focus value is a cell (0..w*h-1) or one of the GC_FOCUS_* buttons, left to right on screen.
+/* Focus on the buttons below the grid. A focus value is a cell (0..w*h-1) or one of the GC_FOCUS_* buttons, left to right on screen.
  * en: which buttons can take the focus (GC_EN_* bits); a grey button is skipped (the owner's choice).
  * From a cell: Down with nothing below (gridcur_move stays) leaves the grid and *grid_col remembers the cell's column: to Attack if it is enabled, else to the
  *   enabled button on the cell's side (Scramble for the left half, Menu for the right half), else the other one; with none enabled the focus stays.

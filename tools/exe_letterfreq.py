@@ -3,7 +3,7 @@
 
 The exe is a PopCap CD-protect wrapper; the game image follows its PE sections uncompressed. Its data holds one table of 26 u32 per letter A..Z
 in fixed point (value << 8), stored many times back to back. Found by shape, not by known values: a run of 26 positive multiples of 256, repeated
-consecutively at least 4 times, whose largest entry is E. No disassembly: a data scan (the owner allowed reading the exe, NEEDS_HUMAN 11).
+consecutively at least 4 times, whose largest entry is E. No disassembly: a data scan (the owner allowed reading the exe).
 Writes OUT as 26 lines "LETTER WEIGHT" (weight = value >> 8). Nothing from the exe goes into git: OUT lives under build/overlay.
 """
 import struct, sys

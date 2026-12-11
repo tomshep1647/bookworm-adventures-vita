@@ -221,7 +221,7 @@ Pressing Attack (button, Enter, 4, or □) on a valid word runs the game's own L
   - tile **`GetRow`/`GetCol`/`IsFalling`**, **`gTileEngine.mCObj:CreateTile/DeleteTile`** (scratch tiles for the best-words scroll after an enemy dies; argument meaning unknown),
     **`Image:GetCelRect`**, **`Graphics:GetColorizeImages`**, silent stubs `sexy.PlaySample` and `Tooltip:SlideActivationRegion`.
   - `DeselectAllTiles` is ignored while a submitted word is in play (the death path calls it mid-attack; it used to put the word back).
-- **The word** (TASKS.md T1, the owner, 2026-11-19, from the original game): it disappears when Attack is pressed (not drawn from the next frame) and
+- **The word** (the owner, 2026-11-19, from the original game): it disappears when Attack is pressed (not drawn from the next frame) and
   is not on screen during Lex's attack. The tile objects live on (the scripts hold them in `mSubmittedTileTables`) until the BattleEngine leaves `BE_ATTACK`,
   then they are deleted and the board refills (M6); their cells show as gaps meanwhile. Script evidence: no script draws or keeps the submitted tiles. Input is
   ignored while the word is out; Attack is dim. Test: `attack_test.py` (`frame` command: word-row tiles drawn).
@@ -242,7 +242,7 @@ unlinked) and the board refills (`refill` in battle.inc; no script does this, it
   grid's top edge so the new ones come out from behind it (a new `clip` hook on the painters: canvas, SDL GPU, and the Vita-mode software backend).
 - **Letters:** a **placeholder** draw, one letter at a time from the same Scrabble weights as the first board (question 9). TODO(verify).
 - **Then `gBattleEngine:CreateBonusTiles(new tiles...)`**, as the C++ called it: with the profile's `AllowGems` (not in chapter 1) it puts a gem on one new tile for a long word.
-- **Pad focus on the buttons (TASKS.md T2, ours):** grey buttons are skipped (the owner's choice). Down from the bottom grid row (or wherever nothing is below)
+- **Pad focus on the buttons (ours):** grey buttons are skipped (the owner's choice). Down from the bottom grid row (or wherever nothing is below)
   goes to Attack when it is lit, else to the enabled button on that half (Scramble left, Menu right), else the other; Left/Right go to the next enabled button
   (no wrap); Up returns to the grid (Attack: the tile nearest the column the focus left; Scramble: bottom-left; Menu: bottom-right). If the focused button turns
   grey (Attack after the submit, or the word stops being valid) the focus returns to the grid. The focused button gets the cursor's pulsing yellow frame (the
@@ -275,7 +275,7 @@ unlinked) and the board refills (`refill` in battle.inc; no script does this, it
   the callback calls `gCApp:ReturnToChapterSelect(...)` then reopens the curtain. Built: the curtain as a stand-in fade to black (0.6 s, TODO(verify) art
   and timing; `CURTAIN_ANIM` under cutscenes/ is a candidate), `DoingCurtainTransition()` true while it runs, the callback string called when closed.
   The map screen is not built, so `ReturnToChapterSelect` stops the battle and the screen stays black with one placeholder line of our own text. What a
-  defeat should lead to on the Vita is the owner's call (NEEDS_HUMAN.md).
+  defeat should lead to on the Vita is the owner's call.
 - **Missing natives:** none reached in a turn or through Lex's death. `GetImage(path, tag)` returns a separate copy under the tag plus `is_new`; the
   scripts convert it themselves with the new `gCApp:MakeSepia` (Book.lua, the chapters' mini-maps) and `gCApp:MakeGrayscale` + `img:SetNumCols`
   (BattleEngine, the status icons, timed mode only). Colour weights TODO(verify).
@@ -289,7 +289,7 @@ unlinked) and the board refills (`refill` in battle.inc; no script does this, it
   Reached on the Vita with a 10-letter word (they were MISSING).
 - **The RIP marker:** the gravestone ("enemy defeated") appears where the enemy fell, and the arena scrolls on to the next enemy (PC frames).
 - attack_test plays 9 turns of 3-letter words: Spearman (stage 1) dies, Warrior (stage 2) dies, War Hound (stage 3) arrives, Lex alive, no MISSING native.
-- **Vita** (`VITA_SLOW_PROF=2 scripts/vita_agent_test.sh --enemies 2 --short --turns 12`): 6 turns, the Spearman and the Warrior both killed, the
+- **Vita** (the device test loop (not in this repo)): 6 turns, the Spearman and the Warrior both killed, the
   enemies' attacks took Lex's hearts down by quarters, both stage changes reached IDLE, no MISSING native.
 - **Stage-change frame (T3) still over 50 ms on the Vita:** 54 ms without the profiler (update tick 44 ms). With the profiler on, the tick's time is
   `AnimationClass:new` x241 (the gravestone's and scroll's animations), `WordScroll` line 42 (one call, mostly natives) and `Gravestone` line 5.
@@ -316,7 +316,7 @@ unlinked) and the board refills (`refill` in battle.inc; no script does this, it
 - **Defeat = chapter restart** (the owner's choice): `ReturnToChapterSelect(lost)` keeps the curtain closed; the host calls `eng_restart` (profile
   values kept except chapter progress; Health = MaxHealth; a fresh VM after `battle_reset` clears every battle global), preloads, and opens the
   curtain on stage 1. XP: the scripts themselves reset it on the defeat. A chapter won (its last enemy) still stops on a placeholder line.
-- **Vita (driven by the agent), `scripts/vita_agent_test.sh --defeat`:** curtain and loading screen from the menu; debug mode (Select) + Triangle sets Lex
+- **Vita (driven by the agent), the device test loop (not in this repo):** curtain and loading screen from the menu; debug mode (Select) + Triangle sets Lex
   to a quarter heart; the Spearman's hit, the death, the curtain closing, restart in 5.64 s, the curtain opening on a new board with Lex at 3 hearts.
   No memory growth from the restart (malloc 69.6 MB after vs 77.5 MB after the first preload).
 
@@ -331,7 +331,7 @@ What broke, in the order the chapter found it:
   boss sequence. The conversation panel now skips each dialog but fires its finished / generic completion / inactive callbacks on the next update.
 - **The chapter's end waited for a click:** clicks now also go to the scripts' Board (`gLuaBoard:MouseDown/MouseUp` -> `gBattleEngine`), as the C++
   board did; on the pad, Cross (or Square, Enter) at END_CHAPTER is a click in the middle of the screen. Then the treasure dialog's callback, the
-  curtain and `ReturnToChapterSelect(won)`: the placeholder line (what comes next is the owner's call, NEEDS_HUMAN.md).
+  curtain and `ReturnToChapterSelect(won)`: the placeholder line (what comes next is the owner's call).
 - **Errors now carry the Lua call chain** (`errtrace`, logged with FAIL): it found the ArtemisBow line at once.
 
 ## 16. T10: the map between chapters (the owner's answer, 2026-11-21; PC: attack_test; **not yet run on the Vita**: it was charging)
@@ -354,7 +354,7 @@ there is one), then the next chapter. Both screens are scripts (BookManager + Bo
   also the base for T8's save file) and plays `eng_battle_chapter()` (the map's choice). Book:Init reads CompletedChapters from the profile, so the new
   engine knows chapter 1 is done.
 - **The hall of treasure** (`mCObj:DoTreasureTransition`) is only reached with more than 3 treasures (BookManager:SetupChapter); it logs "not built"
-  for now. The owner remembers it after chapter 1 (NEEDS_HUMAN asks).
+  for now. The owner remembers it after chapter 1 (an open question).
 - Also needed: `loadstring("NAME = nil")` (Book:EndChapter unloads the chapter's classes this way; the subset compiler now has `Name = exp`),
   Graphics `DrawImageRotated`/`DrawImageRotatedF` (the map's chapter highlight) and `DrawImageMirror`, `CObj:MarkDirty` (no-op).
 
@@ -373,4 +373,4 @@ there is one), then the next chapter. Both screens are scripts (BookManager + Bo
 - **Which chapter:** when the saved profile has the chapter done, the battle starts on the first open chapter (the main menu's Adventure starts a battle
   directly; the original went to the map first).
 - **Seen along the way:** Lex's XP stays 0 through chapter 1 in our runs (XPLevel 1). The XP bar is enabled by a tutorial step we skip (AllowXPBar,
-  section on the profile defaults); whether XP is also not awarded without it needs a look (TASKS.md).
+  section on the profile defaults); whether XP is also not awarded without it needs a look.

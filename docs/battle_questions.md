@@ -22,7 +22,7 @@ logs `board rule: ...` when it is reached. References are the owner's frames in 
 9. **Letter frequencies / board generation.** *M6:* the refill after an attack draws each new tile's letter from the same placeholder weights, one letter at a time
    **2026-11-23 (T32):** no longer a placeholder draw: English letter frequency x 100 plus the treasures' `GetExtraLetterFreq` (the exe calls it; Hope of
    Qua adds 600 for Q, so the exe's table sums to ~10,000), a vowel balance aiming at ~40%, the scripts' forced tutorial boards first. The exe's own table and
-   board rule are still unknown (NEEDS_HUMAN 11).
+   board rule are still unknown (an open question).
    **T34:** the exe's table is now used (tools/exe_letterfreq.py -> the overlay, not in git). Still unknown: the board rule (our vowel balance stays) and
    whether a nearby 2/3/4-per-letter row is a per-letter cap.
    (`draw_letter` in battle.inc, high bits of the scripts' NextRand generator), with no vowel rule; TODO(verify) everything about it. No script or readme text. *Now:* a placeholder draw (Scrabble weights, at least 5 vowels with Y counted as the scripts' VOWELS list does); is Y a vowel for the original's board rule, and is there a minimum at all? The C++ chose letters (and avoided bad boards?). `GetInitialChapterLetterDistro` only returns a forced 16-letter string for tutorials. *Meanwhile:* the M2 board is a fixed test board copied from the reference frame.

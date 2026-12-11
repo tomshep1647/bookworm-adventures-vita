@@ -1043,7 +1043,7 @@ static int a_StartLoadChapterResources(VM *Lx, Value *a, int n);
  * 39, win boss 40, death 158; Book2: 42/67/72; Book3: 102/128/133; TimedMode reuses 0/27/32; MUSIC_FADE_SPEED 0.005 per update). Our music is the module
  * rendered per subsong to OGG (tools/music_render.sh -> the overlay's music/subsong_NN.ogg). The 16 subsongs follow the module's order, so the positions map
  * in order (the lengths agree: battles 3-4 min, maps and bosses ~40-60 s, the jingles 2.5-12.5 s, death last). Subsongs 8 and 12-14 have no script position:
- * one is the main menu's song, which the C++ played; 8 is the guess. TODO(verify) by ear (NEEDS_HUMAN). */
+ * one is the main menu's song, which the C++ played; 8 is the guess. TODO(verify) by ear (an open question). */
 #include "audio.h"
 typedef struct { const char *what; double pos; int subsong; } MusicPos;
 #define MENU_POS (-1)                                       /* ours: the main menu's song (no script position) */
